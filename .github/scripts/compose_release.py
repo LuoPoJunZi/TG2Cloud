@@ -118,8 +118,8 @@ def publish_index(image, commit, amd64, arm64):
         # Validate the children before creating any public version tag.
         for architecture, digest in (("amd64", amd64), ("arm64", arm64)):
             native_identity(repository, digest, architecture, commit, image.rsplit(":", 1)[1])
-        subprocess.run(["docker", "buildx", "imagetools", "create", "--annotation",
-                        "index:org.opencontainers.image.revision=" + commit, "--tag", image,
+        # Both OCI indexes and Docker manifest lists use the verified child labels.
+        subprocess.run(["docker", "buildx", "imagetools", "create", "--tag", image,
                         repository + "@" + amd64, repository + "@" + arm64], check=True)  # nosec B603 B607 - fixed executable and validated inputs
         data, manifest = index(image)
     if manifest is None:

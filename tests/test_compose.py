@@ -276,14 +276,19 @@ class RegistryTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             release.NoRedirect().redirect_request(None, None, 302, "", {}, "https://untrusted.invalid/")
 
-    def test_new_index_must_be_verified_after_creation(self):
+    def test_new_docker_manifest_list_is_created_without_annotations_and_verified(self):
         manifest = self.manifest()
+        manifest["mediaType"] = "application/vnd.docker.distribution.manifest.list.v2+json"
+        del manifest["annotations"]
         data = json.dumps(manifest).encode()
         with patch.object(release, "index", side_effect=[(None, None), (data, manifest)]), patch.object(release, "native_identity") as identity, patch.object(release.subprocess, "run") as run:
             release.publish_index("ghcr.io/owner/tg2cloud:1.2.3", "b" * 40, "sha256:" + "a" * 64, "sha256:" + "c" * 64)
         self.assertEqual(run.call_count, 1)
         self.assertEqual(identity.call_count, 4)
-        self.assertIn("imagetools", run.call_args.args[0])
+        run.assert_called_once_with([
+            "docker", "buildx", "imagetools", "create", "--tag", "ghcr.io/owner/tg2cloud:1.2.3",
+            "ghcr.io/owner/tg2cloud@sha256:" + "a" * 64, "ghcr.io/owner/tg2cloud@sha256:" + "c" * 64,
+        ], check=True)
 
 
     def test_docker_list_without_annotations_requires_both_exact_native_identities(self):
