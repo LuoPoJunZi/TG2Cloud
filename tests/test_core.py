@@ -1513,7 +1513,11 @@ class PayloadTests(unittest.TestCase):
         self.assertIn("{{.HostConfig.NetworkMode}}", repair)
         self.assertIn('network_mode: " network_mode', repair)
         self.assertIn("http://127.0.0.1:19798/dav", repair)
-        self.assertIn("for url_key in WEBDAV_URL_B64 CD2_WEBDAV_URL_B64", repair)
+        self.assertIn(
+            'update_env_keys WEBDAV_URL_B64 "$CD2_HOST_URL_B64" CD2_WEBDAV_URL_B64 "$CD2_HOST_URL_B64"',
+            repair,
+        )
+        self.assertIn('mv -f -- "$ENV_STAGE" "$INSTALL_DIR/.env"', repair)
         self.assertIn('CD2_ENDPOINT_HOST="127.0.0.1"', repair)
         self.assertIn("recover_webdav_credentials", repair)
         self.assertIn("/opt/tg2cloud-clouddrive2-backups", repair)

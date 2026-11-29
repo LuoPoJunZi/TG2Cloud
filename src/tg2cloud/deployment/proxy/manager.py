@@ -990,10 +990,16 @@ if path.exists() or path.is_symlink():
                 self._validate_environment(self.probe(domain))
                 self._activate(previous, candidate=domain)
                 self._obtain_certificate(domain, validate_email(email))
-            self._activate(target)
-            code, _ = self._compose("up -d certbot", timeout=180)
-            if code:
-                raise RuntimeError("共享续期配置未启动。")
+            if has_routes(target):
+                self._activate(target)
+                code, _ = self._compose("up -d certbot", timeout=180)
+                if code:
+                    raise RuntimeError("共享续期配置未启动。")
+            else:
+                self._install_config(target)
+                code, _ = self._compose("stop nginx certbot", timeout=90)
+                if code:
+                    raise RuntimeError("停止空闲共享代理失败。")
             if verify_remaining:
                 self._verify_remaining_routes(target)
             if verify:

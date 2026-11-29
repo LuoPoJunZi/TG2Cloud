@@ -3,12 +3,15 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from functools import wraps
 
-_actor = ContextVar("tg2cloud_actor", default=None)
+_UNSET = object()
+_actor = ContextVar("tg2cloud_actor", default=_UNSET)
 
 
 def current_user(admin_id: int) -> int:
     value = _actor.get()
-    return admin_id if value is None else value
+    if value is _UNSET:
+        return admin_id
+    return 0 if value is None else value
 
 
 @contextmanager

@@ -64,7 +64,8 @@ def _retry_task(self, task: dict[str, Any]) -> bool:
     if task.get("cancel_requested"):
         # A manual retry withdraws the cancellation intent, not its paths.
         self.db.update(task_id, cancel_requested=0)
-        self.db.recover(self.settings.download_dir, task_id=task_id)
+        if state not in FAILED_STATES:
+            self.db.recover(self.settings.download_dir, task_id=task_id)
         task = self.db.get(task_id) or task
         state = task["state"]
     if state in FAILED_STATES:

@@ -34,9 +34,6 @@ class SafeLog:
                         pass
 
     def clean(self, text: str) -> str:
-        for secret in sorted(self.secrets, key=len, reverse=True):
-            if secret:
-                text = text.replace(secret, "[REDACTED]")
         text = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", text)
         text = re.sub(r"[0-9]{6,12}:[A-Za-z0-9_-]{20,}", "[REDACTED_BOT_TOKEN]", text)
         text = re.sub(r"(?i)(https?://)[^\s/:@]+:[^\s/@]+@", r"\1[REDACTED]@", text)
@@ -46,6 +43,9 @@ class SafeLog:
             r'''secret)["']?\s*[:=]|密码\s*[:：]).*$''',
             "[REDACTED]", text,
         )
+        for secret in sorted(self.secrets, key=len, reverse=True):
+            if secret:
+                text = text.replace(secret, "[REDACTED]")
         return text
 
     def __call__(self, text: str) -> None:

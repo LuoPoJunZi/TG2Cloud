@@ -1750,6 +1750,29 @@ class ListenerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(row["cursor"], 50)
         self.assertGreater(row["polled_at"], 0)
 
+    async def test_private_channel_link_accepts_different_id_widths(self):
+        for channel in (123456789, 1234567890):
+            await self.listener._resolve(f"https://t.me/c/{channel}/15")
+            self.assertEqual(self.checked.await_args.args[1], -(10**12 + channel))
+
+    async def test_gap_seeks_once_and_keeps_window_boundary_without_journaling_old_media(self):
+        self.db._conn.execute("UPDATE listener_sources SET cursor=10,polled_at=?", (time.time() - 8 * 3600,))
+        self.listener.client.get_messages.return_value = [message(500)]
+        async def empty_page(chat, **bounds):
+            self.assertEqual(bounds["min_id"], 500)
+            if False:
+                yield None
+        self.listener.client.iter_messages = empty_page
+        await self.listener.poll(self.repo.source(self.admin, self.source["id"]))
+        self.assertEqual(self.repo.source(self.admin, self.source["id"])["cursor"], 500)
+        self.assertEqual(self.db._conn.execute("SELECT count(*) FROM listener_events").fetchone()[0], 0)
+
+    async def test_unchanged_first_chunk_still_delivers_last_keyboard(self):
+        from telethon.errors import MessageNotModifiedError
+        event = NS(data=b"card", edit=AsyncMock(side_effect=MessageNotModifiedError(None)), respond=AsyncMock())
+        await planning.output(event, "x" * 3501, buttons=["last"])
+        event.respond.assert_awaited_once_with("x", buttons=["last"], parse_mode=None)
+
     async def test_long_offline_gap_is_visible_even_without_new_messages(self):
         self.db._conn.execute(
             "UPDATE listener_sources SET polled_at=?", (time.time() - 7 * 3600,)
@@ -1796,6 +1819,17 @@ class ListenerTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn(
             "第02讲", self.repo.get(self.admin, p2["id"])["payload"]["file_name"]
         )
+
+    async def test_reply_in_flight_preserves_next_input(self):
+        item = message(51, chat=self.admin)
+        plan = self.repo.create(self.admin, rules.facts(item), name_plan("one.mp4", "", "one.mp4"), batch="test")[0]
+        next_input = (time.monotonic() + 300, ("add",))
+        async def open_another_card(*_):
+            planning.interactions(self.owner)[self.admin] = next_input
+        with user_scope(self.admin), patch.object(planning, "plan_card", side_effect=open_another_card):
+            planning.interactions(self.owner)[self.admin] = (time.monotonic() + 300, ("rename", plan["id"], plan["revision"]))
+            await planning.text(self.owner, event(self.admin), "新名称.mp4")
+        self.assertIs(planning.interactions(self.owner)[self.admin], next_input)
 
     async def test_batch_edit_rolls_back_all_members_when_one_revision_is_stale(self):
         m1, m2 = message(31, chat=self.admin), message(32, chat=self.admin)
@@ -2307,6 +2341,59 @@ class AccountPermissionsTests(unittest.TestCase):
             p.symlink_to(root / "bot.session")
             with self.assertRaises(ValueError), account.session_lock(settings):
                 pass
+
+
+class EventCapTrimTests(unittest.IsolatedAsyncioTestCase):
+    async def test_trim_events_reclaims_nonpending_events_under_cap(self):
+        from tg2cloud.listening.service import Listener
+        from tg2cloud.persistence.plans import Plans
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            db = TaskDB(root / "test.db")
+            try:
+                repo = Plans(db, 1)
+                source = repo.save_source(1, account=42, chat=-1001, title="群组", cursor=0, config={
+                    "rules": {"all_attachments": True},
+                    "confirmation": True,
+                    "directory": "",
+                    "profile": {},
+                })
+                repo.change_source(1, source["id"], source["revision"], enabled=True)
+                source = repo.source(1, source["id"])
+                db._conn.execute("BEGIN IMMEDIATE")
+                try:
+                    db._conn.executemany(
+                        "INSERT INTO listener_events(account,chat,message,source,result,plan,created,is_attachment) "
+                        "VALUES(42,-1001,?,?,'无附件',NULL,1.0,0)",
+                        ((i, source["id"]) for i in range(1, 20001)),
+                    )
+                    pending = db._conn.execute(
+                        "INSERT INTO transfer_plans(owner,source,identity,chat,message,batch,payload,status,created,expires) "
+                        "VALUES(1,?,'listener:42',-1001,1,'batch','{}','pending',1,9999999999)", (source["id"],)
+                    ).lastrowid
+                    db._conn.execute("UPDATE listener_events SET plan=? WHERE message=1", (pending,))
+                    db._conn.execute("COMMIT")
+                except BaseException:
+                    db._conn.execute("ROLLBACK")
+                    raise
+                owner = NS(
+                    settings=NS(allowed_user_id=1, cd2_target=""),
+                    db=db,
+                    _stop=NS(is_set=lambda: False),
+                    _notify=AsyncMock(),
+                    _authorized=lambda uid: uid == 1,
+                )
+                listener = Listener(owner)
+                listener.client = AsyncMock()
+                with patch("tg2cloud.listening.service.verified_chat", new=AsyncMock()), \
+                     patch("tg2cloud.listening.service.account.state", return_value={"account": 42, "enabled": True}):
+                    m = NS(id=20005, chat_id=-1001, media=None, file=None, document=None, photo=None, caption="")
+                    await listener.receive(source, m)
+                self.assertIsNotNone(db._conn.execute("SELECT 1 FROM listener_events WHERE plan=?", (pending,)).fetchone())
+                self.assertLess(db._conn.execute("SELECT count(*) FROM listener_events").fetchone()[0], 20000)
+            finally:
+                db.close()
 
 
 if __name__ == "__main__":

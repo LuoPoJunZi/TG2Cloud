@@ -22,7 +22,7 @@ from tg2cloud.listening.service import (
     source_error,
     verified_chat,
 )
-from tg2cloud.persistence.plans import Plans
+from tg2cloud.persistence.plans import Plans, trim_events
 
 MAX_TEMPLATES = 8
 RECOVERY_BATCH = 5
@@ -262,6 +262,8 @@ async def register_history(owner, actor, preview):
                 raise PlanningError("预览附件不属于此来源；本批未登记。")
             if duplicate(owner, source, item):
                 continue
+            if repo.c.execute("SELECT count(*) FROM listener_events").fetchone()[0] >= 20000:
+                trim_events(repo.c, limit=20000, batch=1000)
             if (owner.db.count_states(("queued", "reserved", "downloading", "streaming")) >= 100
                     or repo.c.execute("SELECT count(*) FROM listener_events").fetchone()[0] >= 20000):
                 raise PlanningError("接收队列或记录达到上限；本批未登记，请先处理现有任务。")

@@ -8,8 +8,11 @@ import getpass
 import json
 import os
 import re
+import sqlite3
 import stat
-from contextlib import contextmanager
+import tempfile
+from contextlib import closing, contextmanager
+from pathlib import Path
 
 from tg2cloud.config import Settings
 
@@ -111,6 +114,18 @@ def client(settings, path):
     )
 
 
+def replace_session(staged, target):
+    # SQLite's online backup commits the destination as one transaction,
+    # including when the existing session uses WAL.
+    with closing(sqlite3.connect(staged.as_uri() + "?mode=ro", uri=True)) as source:
+        if source.execute("PRAGMA quick_check").fetchall() != [("ok",)]:
+            raise ValueError("新授权数据库未通过完整性检查")
+        if not source.execute("SELECT 1 FROM sessions WHERE length(auth_key) > 0").fetchone():
+            raise ValueError("新授权数据库缺少账号密钥")
+        with closing(sqlite3.connect(target.as_uri() + "?mode=rw", uri=True)) as dest:
+            source.backup(dest)
+
+
 async def login(settings, db):
     if not os.isatty(0) or not os.isatty(1):
         raise ValueError("监听登录必须在交互终端执行；不要把验证码发送给 Bot")
@@ -129,8 +144,15 @@ async def login(settings, db):
                 await asyncio.sleep(1)
         old_umask = os.umask(0o077)
         personal = None
+        previous = state(db).get("account")
+        target_session = path.with_suffix(".session")
+        reauth = previous is not None and target_session.is_file()
+        login_path = path
         try:
-            personal = client(settings, path)
+            if reauth:
+                private = stack.enter_context(tempfile.TemporaryDirectory(dir=path.parent))
+                login_path = Path(private) / "personal"
+            personal = client(settings, login_path)
 
             def phone():
                 value = input("个人账号手机号: ").strip()
@@ -146,11 +168,14 @@ async def login(settings, db):
             me = await personal.get_me()
             if not me or getattr(me, "bot", None) is not False:
                 raise ValueError("必须使用个人 Telegram 账号，不能使用 Bot")
-            previous = state(db).get("account")
             if previous is not None and previous != me.id:
                 raise ValueError(
                     "监听账号身份已变化；保留原来源和任务，不能切换身份读取"
                 )
+            if reauth:
+                await personal.disconnect()
+                personal = None
+                replace_session(login_path.with_suffix(".session"), target_session)
             write_state(db, account=me.id, enabled=False, status="已登录，监听停用")
             print(
                 "个人账号授权已保存；在 Bot 的监听管理中启用。原 Bot Session 保持不变。"

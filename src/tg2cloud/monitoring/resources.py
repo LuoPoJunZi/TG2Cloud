@@ -22,6 +22,7 @@ class ResourceSnapshot:
     sampled_at: float
     filesystems: tuple[tuple[str, int], ...] = ()
     memory_limit: int | None = None
+    monotonic_at: float | None = None
 
 
 class ResourceMonitor:
@@ -52,10 +53,13 @@ class ResourceMonitor:
                 filesystems[device] = ([label], int(free))
         net = psutil.net_io_counters()
         elapsed = max(0.001, now - self._last_time)
-        network_delta = (net.bytes_recv - self._last_net.bytes_recv) + (
-            net.bytes_sent - self._last_net.bytes_sent
-        )
-        network_rate = max(0.0, network_delta / elapsed)
+        if net is not None and self._last_net is not None:
+            network_delta = (net.bytes_recv - self._last_net.bytes_recv) + (
+                net.bytes_sent - self._last_net.bytes_sent
+            )
+            network_rate = max(0.0, network_delta / elapsed)
+        else:
+            network_rate = 0.0
         self._last_net = net
         self._last_time = now
         return ResourceSnapshot(
@@ -67,6 +71,7 @@ class ResourceMonitor:
             sampled_at=time.time(),
             filesystems=tuple(("/".join(labels), free) for labels, free in filesystems.values()),
             memory_limit=memory_limit,
+            monotonic_at=now,
         )
 
 

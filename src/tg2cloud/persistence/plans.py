@@ -642,3 +642,19 @@ class Plans:
                 "UPDATE naming_feedback SET operation='明确保存为来源前缀规则' WHERE id=?",
                 (feedback_id,),
             )
+
+
+def trim_events(conn, limit: int = 20000, batch: int = 1000) -> int:
+    """Reclaim non-pending listener events before enforcing the 20,000 cap."""
+    total = conn.execute("SELECT count(*) FROM listener_events").fetchone()[0]
+    if total < limit:
+        return 0
+    return conn.execute(
+        """DELETE FROM listener_events WHERE rowid IN (
+            SELECT e.rowid FROM listener_events e
+            LEFT JOIN transfer_plans p ON p.id = e.plan
+            WHERE e.plan IS NULL OR p.id IS NULL OR p.status != 'pending'
+            ORDER BY e.created ASC LIMIT ?
+        )""",
+        (batch,),
+    ).rowcount

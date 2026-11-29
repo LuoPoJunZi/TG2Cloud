@@ -42,11 +42,11 @@ def failure_kind(error: BaseException | str) -> str:
     if isinstance(error, RemoteReviewRequired) or text.startswith(("REMOTE_REVIEW:", "MOVE_UNCERTAIN:")):
         return "remote_conflict"
     for pattern, kind in (
-        (r"\b401\b|unauthorized", "authentication"),
-        (r"\b403\b|forbidden", "permission"),
-        (r"\b429\b|too many requests", "rate_limited"),
-        (r"\b5\d\d\b", "server"),
-        (r"\b409\b|\b412\b|immutable|already exists", "remote_conflict"),
+        (r"\b401\b(?!\s*(?:秒|分钟|小时|字节|MB|GB|[!=<>]))|unauthorized", "authentication"),
+        (r"\b403\b(?!\s*(?:秒|分钟|小时|字节|MB|GB|[!=<>]))|forbidden", "permission"),
+        (r"\b429\b(?!\s*(?:秒|分钟|小时|字节|MB|GB|[!=<>]))|too many requests", "rate_limited"),
+        (r"\b5\d\d\b(?!\s*(?:秒|分钟|小时|字节|MB|GB|[!=<>]))", "server"),
+        (r"\b409\b(?!\s*(?:秒|分钟|小时|字节|MB|GB|[!=<>]))|\b412\b(?!\s*(?:秒|分钟|小时|字节|MB|GB|[!=<>]))|immutable|already exists", "remote_conflict"),
     ):
         if re.search(pattern, text, re.IGNORECASE):
             return kind
@@ -64,12 +64,17 @@ FAILURE_MESSAGES = {
     "network": "传输连接或验证失败；已保留任务信息供重试",
 }
 
+_SAFE_MESSAGES = frozenset((*FAILURE_MESSAGES.values(), *SourceTemporaryError.MESSAGES.values(), "本地文件不可访问；请检查磁盘"))
+
+
 def safe_failure(error: BaseException | str) -> str:
     """Never persist/forward external stderr, URLs, tokens or passwords."""
     if isinstance(error, DownloadStalledError):
         return str(error)
     if isinstance(error, SourceTemporaryError):
         return SourceTemporaryError.MESSAGES[error.kind]
+    if isinstance(error, str) and error in _SAFE_MESSAGES:
+        return error
     kind = failure_kind(error)
     prefix = "REMOTE_REVIEW: " if kind == "remote_conflict" else ""
     return prefix + FAILURE_MESSAGES[kind]
@@ -82,7 +87,17 @@ def needs_review(task: dict) -> bool:
 def redact_text(text: str, settings) -> str:
     # Mask labelled values before exact replacement can obscure the label itself.
     text = re.sub(r"https?://[^\s\"'<>]+", "[URL]", text)
-    text = re.sub(r"(?i)(authorization|token|password|cookie)([=:]\s*)[^\s,;]+",
+    text = re.sub(
+        r"(?i)(authorization\s*[:=]\s*(?:(?:basic|bearer|digest|token)\s+)?)[^\s,;\r\n]+",
+        r"\1[REDACTED]",
+        text,
+    )
+    text = re.sub(
+        r"(?i)((?:set-)?cookie\s*[:=]\s*)[^\r\n]+",
+        r"\1[REDACTED]",
+        text,
+    )
+    text = re.sub(r"(?i)(token|password)([=:]\s*)[^\s,;]+",
                   r"\1\2[REDACTED]", text)
     for key in ("bot_token", "api_hash", "cd2_password"):
         value = getattr(settings, key, "")

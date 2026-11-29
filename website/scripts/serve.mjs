@@ -21,7 +21,8 @@ const server=http.createServer(async(req,res)=>{
     const info=await stat(target);
     if(info.isDirectory()){
       if(!pathname.endsWith('/')){
-        res.writeHead(308,{Location:encodeURI(pathname+'/')});res.end();return;
+        const safePath = pathname.replace(/^\/+/, '/');
+        res.writeHead(308,{Location:encodeURI(safePath+'/')});res.end();return;
       }
       target=join(target,'index.html');
     }

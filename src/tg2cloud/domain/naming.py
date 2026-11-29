@@ -94,14 +94,32 @@ def safe_file_name(name: str, fallback: str) -> str:
                         and (ord(c) < 128 or unicodedata.category(c) != "Cc"))
         # Retain the established basename/illegal-character policy, including
         # sanitizing the fallback itself. Never return a raw fallback path.
-        return re.sub(r"[\x00-\x1f\x7f<>:\"/\\|?*]+", "_", Path(value).name).strip(" .")
+        return re.sub(r"[\x00-\x1f\x7f<>:\"/\\|?*]+", "_", Path(value).name)
 
-    candidate = clean(name) or clean(fallback) or "file"
-    suffix = truncate_utf8(Path(candidate).suffix, 24)
-    stem_budget = max(1, 180 - len(suffix.encode("utf-8")))
-    stem = truncate_utf8(Path(candidate).stem, stem_budget)
+    def split_name(raw_value: str) -> tuple[str, str]:
+        cleaned = clean(raw_value).strip()
+        if not cleaned:
+            return "", ""
+        trimmed = cleaned.rstrip(" .")
+        dot = trimmed.rfind(".")
+        if dot != -1:
+            raw_ext = trimmed[dot:]
+            if re.fullmatch(r"\.[A-Za-z0-9]{1,15}", raw_ext):
+                return trimmed[:dot].strip(" ."), truncate_utf8(raw_ext, 24)
+        return trimmed.strip(" ."), ""
+
+    stem, suffix = split_name(name)
+    fb_stem, fb_suffix = split_name(fallback)
+    if not stem and not suffix:
+        stem, suffix = fb_stem, fb_suffix
+    elif not stem:
+        stem = fb_stem
     if not stem:
         stem = "file"
+    if re.fullmatch(r"(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])", stem, re.IGNORECASE):
+        stem = f"_{stem}"
+    stem_budget = max(1, 180 - len(suffix.encode("utf-8")))
+    stem = truncate_utf8(stem, stem_budget).rstrip(" .") or "file"
     return f"{stem}{suffix}"
 
 
@@ -507,6 +525,6 @@ def album_file_name(title: str, kind: str, number: int | None, extension: str) -
         extension = ".bin"
     tail = extension if number is None else f"-{kind}{number:02d}{extension}"
     title = _CAPTION_SUFFIX.sub("", title)
-    clean = safe_file_name(_title_path_separators(title), "media")
-    clean = truncate_utf8(clean, 180 - len(tail.encode("utf-8"))).rstrip(" .")
+    clean_stem = safe_file_name(_title_path_separators(title) + ".bin", "media.bin").removesuffix(".bin")
+    clean = truncate_utf8(clean_stem, 180 - len(tail.encode("utf-8"))).rstrip(" .") or "media"
     return f"{clean}{tail}"

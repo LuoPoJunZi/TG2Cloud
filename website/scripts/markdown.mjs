@@ -32,7 +32,23 @@ export const slugify = (text) => text.normalize('NFKC').toLowerCase()
   .replace(/[`*]/g, '').replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '') || 'section';
 
 function splitCells(line) {
-  return line.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map(x => x.trim());
+  const trimmed = line.trim().replace(/^\|/, '').replace(/\|$/, '');
+  const cells = [];
+  let current = '', inCode = false;
+  for (let idx = 0; idx < trimmed.length; idx++) {
+    const ch = trimmed[idx];
+    if (ch === '`') {
+      inCode = !inCode;
+      current += ch;
+    } else if (ch === '|' && !inCode) {
+      cells.push(current.trim());
+      current = '';
+    } else {
+      current += ch;
+    }
+  }
+  cells.push(current.trim());
+  return cells;
 }
 
 export function renderMarkdown(markdown, {legacyAnchors={}}={}) {
@@ -58,7 +74,7 @@ export function renderMarkdown(markdown, {legacyAnchors={}}={}) {
       const base = slugify(title), n = usedIds.get(base) || 0;
       usedIds.set(base, n + 1);
       const id = n ? `${base}-${n}` : base;
-      headings.push({level, title: title.replace(/[`*]/g, ''), id});
+      headings.push({level, title: title.replace(/\[([^\]]+)\]\([^)]+\)/g, '$1').replace(/[`*]/g, ''), id});
       html.push(`<h${level} id="${escapeHtml(id)}">${inline(title)}${level > 1 ? `<a class="heading-anchor" href="#${encodeURIComponent(id)}" aria-label="链接到本节：${escapeHtml(title)}">#</a>` : ''}</h${level}>`);
       i++; continue;
     }

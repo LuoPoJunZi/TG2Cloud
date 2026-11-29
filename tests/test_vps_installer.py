@@ -740,6 +740,17 @@ class ConfigPayloadTests(unittest.TestCase):
         for key in ("api_hash", "bot_token", "webdav_password", "admin_password"):
             self.assertNotIn(VALUES[key], result)
 
+    def test_short_registered_secret_and_invalid_destination_config(self):
+        from tg2cloud.storage import verify_destination
+        log = SafeLog()
+        log.register({"WEBDAV_PASSWORD_B64": tgdep_configuration.encoded("abc")})
+        self.assertNotIn("abc", log.clean("prefix abc suffix"))
+        with patch.object(verify_destination.Settings, "from_env", side_effect=ValueError("private-config")) as load, patch("sys.stderr", new_callable=io.StringIO) as errors:
+            self.assertEqual(verify_destination.main(), 1)
+        load.assert_called_once()
+        self.assertIn("TG2CLOUD_DESTINATION=FAILED", errors.getvalue())
+        self.assertNotIn("private-config", errors.getvalue())
+
     def test_numeric_and_control_validators(self):
         for value in ("0", "-1", "$(id)"):
             with self.subTest(value=value), self.assertRaises(ValueError):
@@ -768,6 +779,67 @@ class ConfigPayloadTests(unittest.TestCase):
         tgdep_instances.check_foreign_gateway(product, session)
 
 
+class UpgradeConfigRetentionTests(unittest.TestCase):
+    def apply_base_with_config(self, edition, mode, original, saved, *, accepted):
+        with tempfile.TemporaryDirectory() as directory, ExitStack() as stack:
+            root = Path(directory).resolve()
+            env = root / ".env"
+            env.write_bytes(original)
+            env.chmod(0o600)
+            instance = tgdep_instances.Instance(
+                PRODUCTS[edition], root, True, raw_config=original, gateway_network_mode=mode,
+            )
+            plan = tgdep_install.Plan(instance, "upgrade", Mock())
+
+            def installer(*args, **kwargs):
+                env.write_bytes(saved)
+                return 0, "TG2CLOUD_RESULT=SUCCESS\nTG2CLOUD_BOT_HEALTH=healthy\n"
+
+            session = Mock()
+            session.run.side_effect = installer
+            stack.enter_context(patch.object(architecture, "check_docker"))
+            stack.enter_context(patch.object(architecture, "check_container"))
+            stack.enter_context(patch.object(tgdep_payload, "build_payload"))
+            stack.enter_context(patch("tg2cloud.deployment.proxy.external_entry.apply_payload_network"))
+            # The fixture is owned by the runner, which may not be root.
+            stack.enter_context(patch.object(tgdep_configuration, "regular_private", side_effect=Path.read_bytes))
+            if accepted:
+                tgdep_install.apply_base(plan, RELEASE, ROOT, session, SafeLog(lambda _: None))
+                record = json.loads((root / "tg2cloud-release.json").read_text(encoding="utf-8"))
+                self.assertEqual(record["tag"], RELEASE.tag)
+            else:
+                with self.assertRaisesRegex(RuntimeError, "字节发生变化"):
+                    tgdep_install.apply_base(plan, RELEASE, ROOT, session, SafeLog(lambda _: None))
+                self.assertFalse((root / "tg2cloud-release.json").exists())
+            session.run.assert_called_once()
+            self.assertEqual(env.read_bytes(), saved)
+
+    def test_openlist_upgrade_accepts_crlf_normalization_only(self):
+        original = b"# historical comment\r\nWEBDAV_TARGET=Videos\r\n"
+        for saved, accepted in (
+            (b"# historical comment\nWEBDAV_TARGET=Videos\n", True),
+            (b"# changed comment\nWEBDAV_TARGET=Videos\n", False),
+            (b"# historical comment\nWEBDAV_TARGET=Other\n", False),
+        ):
+            with self.subTest(accepted=accepted, saved=saved):
+                self.apply_base_with_config("openlist", "bridge", original, saved, accepted=accepted)
+
+    def test_clouddrive_network_repair_preserves_last_line_and_limits_changes(self):
+        url = tgdep_configuration.encoded("http://127.0.0.1:19798/dav").encode()
+        original = b"# historical comment\r\nWEBDAV_URL_B64=b2xk\r\nWEBDAV_TARGET=Videos"
+        repaired = b"# historical comment\nWEBDAV_URL_B64=" + url + b"\nWEBDAV_TARGET=Videos\nCD2_WEBDAV_URL_B64=" + url + b"\n"
+        for mode in ("host", "container:fixture"):
+            with self.subTest(mode=mode):
+                self.apply_base_with_config("clouddrive2", mode, original, repaired, accepted=True)
+                self.apply_base_with_config(
+                    "clouddrive2", mode, original, repaired.replace(b"Videos\n", b"Videos"), accepted=False,
+                )
+                self.apply_base_with_config(
+                    "clouddrive2", mode, original, repaired.replace(b"Videos", b"Other"), accepted=False,
+                )
+        self.apply_base_with_config("clouddrive2", "bridge", original, repaired, accepted=False)
+
+
 class InstanceTests(unittest.TestCase):
     def setUp(self):
         # Orchestration fixtures have no daemon. Native platform refusal and
@@ -780,10 +852,13 @@ class InstanceTests(unittest.TestCase):
         self.addCleanup(self.private.cleanup)
         # Windows hosted runners may expose TEMP through an 8.3 alias or a
         # junction. Canonicalize fixtures, not the production fail-closed checks.
-        self.directory = Path(self.private.name).resolve() / "install"
-        self.product = PRODUCTS["openlist"]
+        self.setup_instance("openlist")
+
+    def setup_instance(self, edition):
+        self.directory = Path(self.private.name).resolve() / edition
+        self.product = PRODUCTS[edition]
         tgdep_payload.build_payload(ROOT, self.product, self.directory)
-        for name in ("data", "config", "downloads", "logs", "openlist/data"):
+        for name in ("data", "config", "downloads", "logs", *(source for _, source in self.gateway_mounts())):
             (self.directory / name).mkdir(parents=True)
         self.raw = ("# retained comment\r\n" + "\r\n".join(k + "=" + v for k, v in tgdep_configuration.new_config(self.product, VALUES).items()) + "\r\n").encode()
         (self.directory / ".env").write_bytes(self.raw)
@@ -798,6 +873,19 @@ class InstanceTests(unittest.TestCase):
         self.assertEqual(tgdep_upgrade.action_for(self.instance, tgdep_releases.Release("v1.0.0", "b" * 40)), "newer")
         with self.assertRaises(ValueError):
             tgdep_upgrade.action_for(self.instance, tgdep_releases.Release("v2.0.0", "b" * 40))
+
+    def test_repaired_compose_must_match_discovered_gateway(self):
+        root = self.directory.parent / "cd2"
+        product = PRODUCTS["clouddrive2"]
+        tgdep_payload.build_payload(ROOT, product, root)
+        instance = tgdep_instances.Instance(product, root, True, gateway_network_mode="host")
+        file = root / "docker-compose.yml"
+        expected = file.read_text(encoding="utf-8")
+        file.write_text(tgdep_upgrade._clouddrive_repair_compose(expected, "host"), encoding="utf-8")
+        tgdep_upgrade.assert_unmodified(instance, ROOT)
+        instance.gateway_network_mode = "bridge"
+        with self.assertRaisesRegex(ValueError, "docker-compose"):
+            tgdep_upgrade.assert_unmodified(instance, ROOT)
 
     def test_official_payload_with_crlf_is_not_a_local_edit(self):
         tgdep_upgrade.assert_unmodified(self.instance, ROOT)
@@ -825,20 +913,28 @@ class InstanceTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             tgdep_instances.docker_inventory(session)
 
+    def gateway_mounts(self):
+        if self.product.is_openlist:
+            return (("/opt/openlist/data", "openlist/data"),)
+        return (("/Config", "clouddrive/config"), ("/CloudNAS", "clouddrive/mounts"))
+
     def containers(self):
         labels = {"com.docker.compose.project.working_dir": str(self.directory),
-                  "com.docker.compose.project": "tg2cloud-openlist", "com.docker.compose.service": self.product.bot_service}
+                  "com.docker.compose.project": "tg2cloud-" + self.product.key, "com.docker.compose.service": self.product.bot_service}
         bot = {"labels": labels, "image": "bot", "image_id": "sha256:" + "a" * 64, "running": False, "mounts": [
             {"Type": "bind", "Destination": "/" + name, "Source": str(self.directory / name)}
             for name in ("data", "config", "downloads", "logs")
         ]}
-        gateway = {"labels": {**labels, "com.docker.compose.service": "openlist"}, "image": self.instance.gateway_image, "image_id": "sha256:" + "b" * 64,
-                   "mounts": [{"Type": "bind", "Destination": "/opt/openlist/data", "Source": str(self.directory / "openlist/data")}]}
+        gateway = {"labels": {**labels, "com.docker.compose.service": self.product.key},
+                   "image": self.instance.gateway_image, "image_id": "sha256:" + "b" * 64,
+                   "mounts": [{"Type": "bind", "Destination": target, "Source": str(self.directory / source)}
+                              for target, source in self.gateway_mounts()]}
         return bot, gateway
 
     def discover(self, bot, gateway, actual=None):
         session = Mock()
-        services = {self.product.bot_service: {"container_name": self.product.bot_container}, "openlist": {"container_name": self.product.storage_container}}
+        services = {self.product.bot_service: {"container_name": self.product.bot_container},
+                    self.product.key: {"container_name": self.product.storage_container}}
         def query(command, **_kwargs):
             if command.startswith("docker image inspect "):
                 self.assertTrue(command.endswith((bot["image_id"], gateway["image_id"])))
@@ -852,16 +948,79 @@ class InstanceTests(unittest.TestCase):
         result = self.discover(*self.containers())
         self.assertEqual(result.raw_config, self.raw)
         self.assertNotIn(VALUES["admin_password"], repr(result))
-        # CD2's installer normalizes env line endings: refuse before writing.
-        self.product = PRODUCTS["clouddrive2"]
+
+    def test_clouddrive_legacy_crlf_is_preserved_at_discovery_and_accepted_after_upgrade(self):
+        self.setup_instance("clouddrive2")
+        env = self.directory / ".env"
         bot, gateway = self.containers()
-        gateway["labels"]["com.docker.compose.service"] = "clouddrive2"
-        gateway["mounts"] = []
-        for destination, relative in (("/Config", "clouddrive/config"), ("/CloudNAS", "clouddrive/mounts")):
-            (self.directory / relative).mkdir(parents=True)
-            gateway["mounts"].append({"Type": "bind", "Destination": destination, "Source": str(self.directory / relative)})
-        with self.assertRaisesRegex(ValueError, "CRLF"):
-            self.discover(bot, gateway)
+        inventory = {self.product.bot_container, self.product.storage_container}
+        containers = {self.product.bot_container: bot, self.product.storage_container: gateway}
+        services = {self.product.bot_service: {"container_name": self.product.bot_container},
+                    self.product.key: {"container_name": self.product.storage_container}}
+        manager = Mock(external_plan=None)
+        manager.read_state.return_value = {"version": 1, "domains": {}}
+        manager.status.return_value = report()
+        normalized = self.raw.replace(b"\r\n", b"\n")
+        actions = []
+
+        def command_runner(command, **_kwargs):
+            if command.startswith("docker container inspect "):
+                name = shlex.split(command)[-1]
+                return 0, json.dumps(containers[name])
+            if command.startswith("docker image inspect "):
+                return 0, json.dumps({"os": "linux", "arch": architecture.normalize_architecture(architecture.platform.machine())})
+            if command.startswith("docker compose -f "):
+                return 0, json.dumps({"services": services})
+            if command.startswith(("command -v docker", "docker compose version")):
+                return 0, ""
+            if command.startswith("docker ps -a"):
+                return 0, "\n".join(sorted(inventory))
+            if command.startswith("INSTALL_DIR="):
+                self.assertEqual(env.read_bytes(), self.raw)
+                candidate = Path(shlex.split(command)[-1])
+                self.assertEqual(candidate.read_text(encoding="utf-8"), "TG2CLOUD_REDEPLOY_APPLY_CONFIG=false\n")
+                actions.append("upgrade")
+                env.write_bytes(normalized)
+                return 0, "TG2CLOUD_RESULT=SUCCESS\nTG2CLOUD_BOT_HEALTH=healthy\n"
+            self.fail(f"unexpected command: {command}")
+
+        session = Mock()
+        session.run.side_effect = command_runner
+        with (
+            patch.object(tgdep_configuration, "checked_directory", return_value=self.directory),
+            patch.object(tgdep_configuration, "regular_private", side_effect=Path.read_bytes),
+            patch.object(tgdep_install, "DomainProxyManager", return_value=manager),
+            patch.object(tgdep_install, "edition_lock", return_value=nullcontext()),
+            patch.object(tgdep_preflight, "resource_check"),
+            patch.object(tgdep_install.readiness, "inspect", return_value=None),
+            patch.object(tgdep_install.diagnostics, "inspect_container_logs", return_value=None),
+        ):
+            original = tgdep_instances.discover(self.product, inventory, session, self.log)
+            self.assertEqual(original.raw_config, self.raw)
+            self.assertEqual(original.config, self.instance.config)
+            plan = tgdep_install.make_plan(original, RELEASE, ROOT, ROOT, session, self.log, Mock())
+            self.assertEqual(plan.action, "upgrade")
+            self.assertEqual(env.read_bytes(), self.raw)
+            tgdep_install.execute_plan(plan, RELEASE, ROOT, ROOT, session, self.log, Mock())
+
+        self.assertEqual(actions, ["upgrade"])
+        self.assertEqual(env.read_bytes(), normalized)
+        self.assertEqual(plan.feedback.checks["config"], "ok")
+        self.assertEqual(json.loads((self.directory / "tg2cloud-release.json").read_text())["commit"], RELEASE.commit)
+
+    def test_clouddrive_rejects_carriage_returns_outside_crlf(self):
+        self.setup_instance("clouddrive2")
+        env = self.directory / ".env"
+        bot, gateway = self.containers()
+        for unsafe in (
+            self.raw.replace(b"# retained comment", b"# retained\rcomment"),
+            self.raw.rstrip(b"\n"),
+        ):
+            with self.subTest(raw=unsafe[:20]):
+                env.write_bytes(unsafe)
+                with self.assertRaisesRegex(ValueError, "非 CRLF 的回车"):
+                    self.discover(bot, gateway)
+                self.assertEqual(env.read_bytes(), unsafe)
 
     def test_compose_bot_or_gateway_is_rejected_before_config_or_commands(self):
         for product in PRODUCTS.values():

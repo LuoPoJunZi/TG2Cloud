@@ -18,7 +18,7 @@ for(const [file,html] of cache){
   if(new Set(ids).size!==ids.length)errors.push(`${file}: duplicate IDs`);
   for(const match of html.matchAll(/\b(?:href|src)="([^"]+)"/g)){
     const href=match[1].replaceAll('&amp;','&');
-    if(!href.startsWith('/')&&!href.startsWith('#'))continue;
+    if(/^(?:https?:|mailto:|tel:|data:|javascript:)/i.test(href))continue;
     links++;
     const u=new URL(href,'https://docs.local/'+file.slice(root.length).replaceAll('\\','/'));
     let path=decodeURIComponent(u.pathname),target=join(root,path);

@@ -14,7 +14,7 @@ from tg2cloud.deployment.profiles import ProductProfile
 
 def inspect_container(session: LocalSession, name: str) -> dict:
     template = ('{"image":{{json .Config.Image}},"running":{{json .State.Running}},'
-                '"labels":{{json .Config.Labels}},"mounts":{{json .Mounts}},"image_id":{{json .Image}}}')
+                '"labels":{{json .Config.Labels}},"mounts":{{json .Mounts}},"image_id":{{json .Image}},"network_mode":{{json .HostConfig.NetworkMode}}}')
     code, output = session.run(
         "docker container inspect --format " + shlex.quote(template) + " " + shlex.quote(name), timeout=15,
     )
@@ -43,6 +43,7 @@ class Instance:
     gateway_image: str = ""
     config: dict[str, str] = field(default_factory=dict, repr=False)
     raw_config: bytes = field(default=b"", repr=False)
+    gateway_network_mode: str = ""
 
 
 def discover(
@@ -100,8 +101,10 @@ def discover(
                 or not child.is_dir() or child.resolve() != child):
             raise ValueError("云网关持久化挂载与安装目录不一致")
     raw = configuration.regular_private(directory / ".env")
-    if not product.is_openlist and b"\r" in raw:
-        raise ValueError("CloudDrive2 .env 含 CRLF/回车；现有安装器会规范化它，为保留原始字节已停止，请人工核对")
+    # Discovery preserves the original for comparison and rollback. During
+    # upgrade the existing installer can normalize Windows line endings.
+    if not product.is_openlist and b"\r" in raw.replace(b"\r\n", b""):
+        raise ValueError("CloudDrive2 .env 含非 CRLF 的回车字符；请人工核对配置")
     config = configuration.parse_config(raw)
     log.register(config)
     backend = config.get("TG2CLOUD_STORAGE_BACKEND", config.get("TG115_STORAGE_BACKEND"))
@@ -138,7 +141,8 @@ def discover(
         expected_fingerprint = deployed_fingerprint(directory / "app")
         if actual.get("version") != version or actual.get("fingerprint") != expected_fingerprint:
             raise ValueError("运行代码与磁盘程序不一致；不会猜测或自动覆盖")
-    return Instance(product, directory, True, version, bool(bot.get("running")), gateway["image"], config, raw)
+    return Instance(product, directory, True, version, bool(bot.get("running")), gateway["image"], config, raw,
+                    gateway.get("network_mode", ""))
 
 
 def check_foreign_gateway(product: ProductProfile, session: LocalSession) -> None:

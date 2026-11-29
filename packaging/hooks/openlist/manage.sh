@@ -64,7 +64,7 @@ redact_runtime_logs() {
   # OpenList may print the one-time initial administrator password on first boot.
   # Keep routine support output useful without echoing that credential.
   sed -E \
-    -e '/[Pp]assword|密码/ s/(:|=)[^:=]*$/\1 [REDACTED]/' \
+    -e 's/(([Pp]assword|passwd|密码)[[:space:]]*[:=：][[:space:]]*).*/\1[REDACTED]/' \
     -e 's/([A-Z0-9_]*(PASSWORD|TOKEN|API_HASH|SECRET)[A-Z0-9_]*=)[^[:space:]]+/\1[REDACTED]/g' \
     -e 's/[0-9]{6,12}:[A-Za-z0-9_-]{20,}/[REDACTED_BOT_TOKEN]/g' \
     -e 's#(https?://)[^[:space:]/:@]+:[^[:space:]/@]+@#\1[REDACTED]@#g'
@@ -73,6 +73,9 @@ redact_runtime_logs() {
 create_backup() (
   local config_backup="" database_backup="" openlist_backup=""
   local db_temp_name="" database_name="" services_stopped=false exit_code
+  local openlist_was_running=false bot_was_running=false
+  [[ "$(docker inspect --format '{{.State.Running}}' "$OPENLIST_CONTAINER" 2>/dev/null || true)" == true ]] && openlist_was_running=true
+  [[ "$(docker inspect --format '{{.State.Running}}' "$BOT_CONTAINER" 2>/dev/null || true)" == true ]] && bot_was_running=true
 
   # Invoked indirectly by the signal/error trap below.
   # ShellCheck 0.9 reports the trap body as unreachable (SC2317), while newer
@@ -92,8 +95,8 @@ create_backup() (
     [[ -z "$openlist_backup" || ! -f "$openlist_backup" ]] \
       || rm -f -- "$openlist_backup"
     if [[ "$services_stopped" == true ]]; then
-      docker compose up -d "$OPENLIST_SERVICE" "$BOT_SERVICE" >/dev/null 2>&1 \
-        || true
+      [[ "$openlist_was_running" == true ]] && { docker compose up -d "$OPENLIST_SERVICE" >/dev/null 2>&1 || true; }
+      [[ "$bot_was_running" == true ]] && { docker compose up -d "$BOT_SERVICE" >/dev/null 2>&1 || true; }
     fi
     printf 'TG2CLOUD_BACKUP=FAILED\n' >&2
     exit "$exit_code"
@@ -113,8 +116,13 @@ create_backup() (
     database_backup="$(mktemp "$BACKUP_DIR/database-XXXXXXXX.db")"
     rm -f -- "$database_backup"
     db_temp_name=".manual-backup-$$.db"
-    docker compose exec -T "$BOT_SERVICE" python -m app.backup_database \
-      "/data/$database_name" "/data/$db_temp_name"
+    if [[ "$bot_was_running" == true ]]; then
+      docker compose exec -T "$BOT_SERVICE" python -m app.backup_database \
+        "/data/$database_name" "/data/$db_temp_name"
+    else
+      docker compose run --rm --no-deps --user 10001:10001 --entrypoint python "$BOT_SERVICE" \
+        -m app.backup_database "/data/$database_name" "/data/$db_temp_name"
+    fi
     install -m 600 "$INSTALL_DIR/data/$db_temp_name" "$database_backup"
     rm -f -- "$INSTALL_DIR/data/$db_temp_name"
     db_temp_name=""
@@ -130,9 +138,14 @@ create_backup() (
     tar -tzf "$openlist_backup" >/dev/null
     chmod 600 "$openlist_backup"
   fi
-  docker compose up -d "$OPENLIST_SERVICE" "$BOT_SERVICE" >/dev/null
-  wait_openlist
-  wait_healthy
+  if [[ "$openlist_was_running" == true ]]; then
+    docker compose up -d "$OPENLIST_SERVICE" >/dev/null
+    wait_openlist
+  fi
+  if [[ "$bot_was_running" == true ]]; then
+    docker compose up -d "$BOT_SERVICE" >/dev/null
+    wait_healthy
+  fi
   services_stopped=false
   trap - ERR INT TERM HUP
 
@@ -148,6 +161,8 @@ apply_config() {
   local candidate="${2:-}" backup staged restarted=false
   [[ -f "$candidate" && "$candidate" == /* ]] \
     || { echo "请提供新配置文件的绝对路径" >&2; return 2; }
+  [[ -f .env && ! -L .env ]] \
+    || { echo "当前实例缺少有效 .env 配置" >&2; return 1; }
   install -d -m 700 "$BACKUP_DIR"
   backup="$(mktemp "$BACKUP_DIR/env-XXXXXXXX.env")"
   install -m 600 .env "$backup"

@@ -375,7 +375,13 @@ class LifecycleTests(unittest.TestCase):
         self.adapter.entry["certificates"][domain]["loaded"] = "d" * 64
         self.adapter.disk_fingerprint = Mock(return_value="d" * 64)
         self.adapter.certbot = Mock()
+        self.current["entry"] = copy.deepcopy(self.adapter.entry)
+        initial = copy.deepcopy(self.current)
+        self.manager._commit_state = Mock(side_effect=AssertionError("unexpected persistent write"))
         self.adapter.maintain(dry_run=True)
+        self.assertEqual(self.current, initial)
+        self.assertEqual(self.adapter.entry, initial["entry"])
+        self.manager._commit_state.assert_not_called()
         self.assertIn("--dry-run", self.adapter.certbot.call_args.args[0])
         self.assertEqual(self.current["entry"]["certificates"][domain]["last_change"], 0)
         self.adapter.docker.reload.assert_not_called()

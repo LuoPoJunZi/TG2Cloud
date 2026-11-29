@@ -7,6 +7,7 @@ import uuid
 from collections.abc import Callable
 
 from tg2cloud.config import Settings
+from tg2cloud.domain.errors import redact_text
 from tg2cloud.storage.policies import policy_for
 from tg2cloud.storage.rclone import MoveUncertainError, RcloneClient
 
@@ -44,13 +45,13 @@ async def verify_destination(
         try:
             await rclone.verify_authentication()
         except Exception as exc:
-            raise DestinationVerificationError(stage, str(exc)) from exc
+            raise DestinationVerificationError(stage, redact_text(str(exc), settings)) from exc
         emit("TG2CLOUD_WEBDAV_AUTH=OK")
         stage = "LIST"
         try:
             await rclone.prepare_destination()
         except Exception as exc:
-            raise DestinationVerificationError(stage, str(exc)) from exc
+            raise DestinationVerificationError(stage, redact_text(str(exc), settings)) from exc
         emit("TG2CLOUD_WEBDAV_LIST=OK")
         emit("TG2CLOUD_WEBDAV=OK")
         stage = "WRITE"
@@ -98,7 +99,7 @@ async def verify_destination(
         raise
     except Exception as exc:
         move_uncertain = isinstance(exc, MoveUncertainError)
-        raise DestinationVerificationError(stage, str(exc)) from exc
+        raise DestinationVerificationError(stage, redact_text(str(exc), settings)) from exc
     finally:
         try:
             local_path.unlink(missing_ok=True)
@@ -113,7 +114,7 @@ async def verify_destination(
                     await rclone.remove(remote_path)
                 except Exception as exc:  # noqa: BLE001 - best-effort cleanup
                     print(
-                        f"TG2CLOUD_CLEANUP_WARNING={remote_path}: {exc}",
+                        f"TG2CLOUD_CLEANUP_WARNING={remote_path}: {redact_text(str(exc), settings)}",
                         file=sys.stderr,
                     )
 
@@ -144,8 +145,8 @@ def main() -> int:
             print(f"TG2CLOUD_{aggregate}=FAILED", file=sys.stderr)
         print(f"TG2CLOUD_DESTINATION=FAILED: {exc}", file=sys.stderr)
         return 1
-    except Exception as exc:  # noqa: BLE001 - CLI error boundary
-        print(f"TG2CLOUD_DESTINATION=FAILED: {exc}", file=sys.stderr)
+    except Exception:  # noqa: BLE001 - configuration may be unavailable
+        print("TG2CLOUD_DESTINATION=FAILED: 请检查配置与网关连接", file=sys.stderr)
         return 1
 
 

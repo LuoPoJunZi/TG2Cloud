@@ -7,6 +7,7 @@ import secrets
 import time
 
 from telethon import Button
+from telethon.errors import MessageNotModifiedError
 
 from tg2cloud.domain.actors import current_user
 from tg2cloud.domain.planning import PlanningError, name_plan, profile
@@ -61,7 +62,12 @@ async def output(event, text, buttons=None):
             send = event.edit if hasattr(event, "data") else event.reply
         else:
             send = event.respond
-        await send(chunk, buttons=keyboard, parse_mode=None)
+        try:
+            await send(chunk, buttons=keyboard, parse_mode=None)
+        except MessageNotModifiedError:
+            if index != 0 or not hasattr(event, "data"):
+                raise
+            continue
 
 
 async def ask(owner, event, action, prompt):
@@ -308,6 +314,7 @@ async def command(owner, event, text):
     actor = current_user(owner.settings.allowed_user_id)
     try:
         store(owner).authorize(actor, admin=command == "/listen")
+        interactions(owner).pop(actor, None)
         if command == "/listen":
             await listening(owner, event)
         elif command == "/pending":
@@ -315,7 +322,6 @@ async def command(owner, event, text):
         elif command == "/transfer":
             await settings(owner, event)
         else:
-            interactions(owner).pop(actor, None)
             await output(event, "已取消文本设置；转存任务保持不变。")
     except (ValueError, PermissionError):
         await output(event, "无权操作，或设置暂不可用；请刷新菜单。")
@@ -326,6 +332,7 @@ async def callback(owner, event):
     raw = bytes(event.data)
     if raw == b"menu:listen":
         await event.answer()
+        interactions(owner).pop(current_user(owner.settings.allowed_user_id), None)
         try:
             await listening(owner, event)
         except PermissionError:
@@ -333,6 +340,7 @@ async def callback(owner, event):
         return True
     if raw == b"menu:transfer":
         await event.answer()
+        interactions(owner).pop(current_user(owner.settings.allowed_user_id), None)
         await settings(owner, event)
         return True
     if not raw.startswith(b"planui:"):
@@ -369,6 +377,8 @@ async def callback(owner, event):
             "save-feedback",
         }:
             owner.listener.require_admin(actor)
+        if action in {"listen", "settings", "source", "pending", "view"}:
+            interactions(owner).pop(actor, None)
         if action == "listen-tool":
             from tg2cloud.telegram import listening_tools
             await listening_tools.callback(owner, event, args)
@@ -707,7 +717,8 @@ async def text(owner, event, value):
                 value,
                 {"rules": rules.defaults(), "confirmation": True},
             )
-            interactions(owner).pop(actor, None)
+            if interactions(owner).get(actor) is pending_action:
+                interactions(owner).pop(actor, None)
             await source_card(owner, event, source["id"])
             return True
         if action in {"rules", "profile", "source-directory"}:
@@ -724,9 +735,14 @@ async def text(owner, event, value):
                 else json.loads(value)
             )
             repo.change_source(actor, *args, config=config)
+            if interactions(owner).get(actor) is pending_action:
+                interactions(owner).pop(actor, None)
             await source_card(owner, event, args[0])
         elif action == "rename":
-            await plan_card(owner, event, repo.edit(actor, *args, name=value))
+            edited = repo.edit(actor, *args, name=value)
+            if interactions(owner).get(actor) is pending_action:
+                interactions(owner).pop(actor, None)
+            await plan_card(owner, event, edited)
         elif action in {"batch-name", "batch-directory"}:
             from tg2cloud.domain.planning import fields
 
@@ -752,15 +768,20 @@ async def text(owner, event, value):
                         name=name,
                         directory_alias=value if action == "batch-directory" else None,
                     )
+            if interactions(owner).get(actor) is pending_action:
+                interactions(owner).pop(actor, None)
             await pending(owner, event)
         elif action == "preferences":
             repo.preferences(actor, {"profile": json.loads(value)})
+            if interactions(owner).get(actor) is pending_action:
+                interactions(owner).pop(actor, None)
             await settings(owner, event)
         elif action == "aliases":
             data = json.loads(value)
             repo.set_directory(actor, **data)
+            if interactions(owner).get(actor) is pending_action:
+                interactions(owner).pop(actor, None)
             await output(event, "目录别名已保存；只作用于新选择，不更改已入队任务。")
-        interactions(owner).pop(actor, None)
     except PlanningError as exc:
         await output(event, "设置未保存：" + str(exc),
                      [[token_button(owner, actor, "返回监听管理" if action == "add" else "返回转存设置",
@@ -784,7 +805,14 @@ async def text(owner, event, value):
 
 
 async def manual(
-    owner, event, message, file_name, *, created_at=None, classification_options=None
+    owner,
+    event,
+    message,
+    file_name,
+    *,
+    created_at=None,
+    classification_options=None,
+    album_name: str | None = None,
 ):
     repo = store(owner)
     actor = current_user(owner.settings.allowed_user_id)
@@ -805,8 +833,8 @@ async def manual(
     if prefs["profile"]["mode"] == "compatible" and not any(
         prefs["profile"][key] for key in ("prefixes", "suffixes", "label")
     ):
-        naming["file_name"] = file_name
-    plan, _ = repo.create(
+        naming["file_name"] = album_name or file_name
+    plan, created = repo.create(
         actor,
         item,
         naming,
@@ -816,7 +844,8 @@ async def manual(
         classification_options=classification_options,
     )
     if prefs["confirmation"]:
-        await plan_card(owner, event, plan)
+        if created:
+            await plan_card(owner, event, plan)
     else:
         task, _ = repo.submit(actor, plan["id"], plan["revision"])
         await output(

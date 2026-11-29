@@ -86,7 +86,7 @@ def pack(snapshot: Path, archive: Path, edition: str, source_version: str) -> No
             raise ValueError("snapshot coverage incomplete")
         paths = [source] if source.is_file() else source.rglob("*")
         for path in paths:
-            if path.is_symlink() or any(p.is_symlink() for p in path.parents if p != snapshot.parent):
+            if path.is_symlink() or any(p.is_symlink() for p in path.parents if p not in snapshot.parents):
                 raise ValueError("snapshot links unsupported")
             if path.is_dir():
                 continue

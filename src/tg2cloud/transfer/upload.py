@@ -7,14 +7,48 @@ from typing import Any
 
 from tg2cloud.domain.actors import task_actor
 from tg2cloud.domain.errors import (
+    STAGING_PATTERN,
     RemoteReviewRequired,
     failure_kind,
+    needs_review,
     safe_failure,
 )
 from tg2cloud.domain.naming import (
     safe_file_name,
 )
+from tg2cloud.domain.states import FAILED_STATES
 from tg2cloud.storage.rclone import MoveUncertainError
+
+
+async def _reconcile_uncommitted_remote(service, task_id: int, *, stream: bool = False) -> dict[str, Any]:
+    """Reconcile an unmaterialized reserved final path before entering failure."""
+    current = service.db.get(task_id)
+    if not current or needs_review(current):
+        return {}
+    if current.get("failure_kind") in {"authentication", "permission", "rate_limited"}:
+        return {}
+    final_path = str(current.get("remote_final_path") or "")
+    legacy_path = str(current.get("remote_path") or "")
+    target = final_path or (
+        legacy_path
+        if legacy_path and not STAGING_PATTERN.fullmatch(legacy_path.rsplit("/", 1)[-1])
+        else ""
+    )
+    if not target:
+        return {}
+    try:
+        exists = await service.rclone.exists(target)
+    except Exception:  # noqa: BLE001 - preserve target when remote state cannot be verified
+        return {}
+    if not exists:
+        return {"remote_path": None, "remote_final_path": None}
+    if stream:
+        return {}
+    return {
+        "failure_kind": "remote_conflict",
+        "error": safe_failure(RemoteReviewRequired("远端预留正式路径已存在文件；保留现场等待核对")),
+        "wait_reason": "已停止自动重试；请核对远端文件",
+    }
 
 
 async def _choose_remote_final(self, file_name: str, task_id: int) -> str:
@@ -114,6 +148,15 @@ async def _complete_cloud_receive(
 
 @task_actor
 async def _upload_one(self, task_id: int) -> None:
+    try:
+        await _execute_upload_one(self, task_id)
+    finally:
+        release = getattr(self.db, "release_upload_slot", None)
+        if callable(release):
+            release(task_id)
+
+
+async def _execute_upload_one(self, task_id: int) -> None:
     task = self.db.get(task_id)
     if not task or task.get("cancel_requested") or task.get("state") in {"completed", "confirmed", "cancelled"}:
         return
@@ -309,10 +352,12 @@ async def _upload_one(self, task_id: int) -> None:
                 )
                 if attempt + 1 < self.settings.max_retries:
                     await asyncio.sleep(min(120, 3 ** (attempt + 1)))
+        extra = await _reconcile_uncommitted_remote(self, task_id)
         self.db.transition(
             task_id,
             "upload_failed_retained",
-            error="上传重试次数已经用完；本地完整文件已保留",
+            error=extra.pop("error", "上传重试次数已经用完；本地完整文件已保留"),
+            **extra,
         )
         await self._notify(
             f"❌ 上传失败但本地文件已保留\n任务：#{task_id}\n"
@@ -320,7 +365,15 @@ async def _upload_one(self, task_id: int) -> None:
         )
     except asyncio.CancelledError:
         current = self.db.get(task_id)
-        if current and current["state"] not in {"cancelled", "cleanup_pending", "completed", "confirmed"}:
+        if current and current["state"] not in {
+            "cancelled",
+            "cleanup_pending",
+            "completed",
+            "confirmed",
+            "queued",
+            "waiting_upload",
+            *FAILED_STATES,
+        }:
             self.db.transition(task_id, "waiting_upload")
         raise
     except Exception as exc:

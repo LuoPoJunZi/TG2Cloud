@@ -223,6 +223,7 @@ server {{
 
     location = /dav {{ return 403; }}
     location ^~ /dav/ {{ return 403; }}
+    location ~* ^/dav(?:/|$) {{ return 403; }}
 
     location / {{
         proxy_pass http://127.0.0.1:{route.backend_port};

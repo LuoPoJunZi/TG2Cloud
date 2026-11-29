@@ -249,7 +249,7 @@ Session 位于现有实例 `data/listener/personal.session`，不替换 `data/bo
 
 升级核对不可变源码及可信载荷基线，不仅凭版本文本接受未知代码。旧业务 schema 2 会事务迁移至 **schema 3**，保留历史任务、名称和目录，原任务默认 `bot` 读取身份。当前整理不新增迁移；旧 schema 2 仍须经过既有迁移。无新增必填环境变量或 Compose 服务。
 
-升级前按[备份指南](BACKUP-RESTORE.md)保存匹配的程序／镜像、配置和 `data/tg2cloud.db` 一致性快照。个人 Session 是额外敏感文件：停用监听、等待释放后再备份 `data/listener/personal.session`；离线实例快照包会将存在的该 Session 纳入完整性清单，拒绝活跃 SQLite 旁文件。现有升级不删除监听目录，原数据库备份包含新增表；数据库快照不等于已备份 Session。
+升级前按[备份指南](/operations/backup/)保存匹配的程序／镜像、配置和 `data/tg2cloud.db` 一致性快照。个人 Session 是额外敏感文件：停用监听、等待释放后再备份 `data/listener/personal.session`；离线实例快照包会将存在的该 Session 纳入完整性清单，拒绝活跃 SQLite 旁文件。现有升级不删除监听目录，原数据库备份包含新增表；数据库快照不等于已备份 Session。
 
 回退必须还原旧程序和匹配的升级前数据库快照，不让旧代码打开 schema 3，不删表降级；先停用监听及 Bot，避免两套实例同时处理任务。不要覆盖尚未验证的可用数据。实际生产恢复和真实授权未在本轮执行。
 

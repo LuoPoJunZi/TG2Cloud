@@ -122,10 +122,39 @@ class RcloneUploadStream:
     async def write(self, data: bytes) -> int:
         if self._finished:
             raise RcloneError("rclone 流式写入已经结束")
-        self.stdin.write(data)
-        await self.stdin.drain()
+        try:
+            self.stdin.write(data)
+            await self.stdin.drain()
+        except (BrokenPipeError, ConnectionResetError, OSError) as exc:
+            await self._raise_broken_pipe(exc)
         self.bytes_written += len(data)
         return len(data)
+
+    async def _raise_broken_pipe(self, exc: BaseException) -> None:
+        self._finished = True
+        try:
+            if self.process.returncode is None:
+                await asyncio.wait_for(self.process.wait(), timeout=2)
+        except TimeoutError:
+            try:
+                self.process.terminate()
+            except ProcessLookupError:
+                pass
+            try:
+                await asyncio.wait_for(self.process.wait(), timeout=2)
+            except TimeoutError:
+                try:
+                    self.process.kill()
+                except ProcessLookupError:
+                    pass
+                await self.process.wait()
+        stdout, stderr = await asyncio.gather(
+            self._stdout_task, self._stderr_task, return_exceptions=True
+        )
+        err_text = stderr if isinstance(stderr, str) else ""
+        out_text = stdout if isinstance(stdout, str) else ""
+        detail = err_text or out_text or str(exc)
+        raise RcloneError(f"rclone 流式写入中断：{detail}") from exc
 
     def tell(self) -> int:
         return self.bytes_written
@@ -246,13 +275,13 @@ class RcloneClient:
             await process.wait()
             raise RcloneError(f"rclone 超时：{' '.join(args[:2])}") from exc
         finally:
+            if process.returncode is None:
+                try:
+                    process.kill()
+                except ProcessLookupError:
+                    pass
+                await process.wait()
             if readers:
-                if process.returncode is None:
-                    try:
-                        process.kill()
-                    except ProcessLookupError:
-                        pass
-                    await process.wait()
                 await asyncio.gather(*readers, return_exceptions=True)
         if check and process.returncode != 0:
             raise RcloneError(

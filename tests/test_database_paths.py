@@ -187,6 +187,52 @@ class CanonicalShellTests(unittest.TestCase):
         fixture.assert_database(archives[0], 1)
         self.assertFalse((fixture.installation / "data/tg115.db").exists())
 
+    def test_post_start_rollback_reports_only_verified_snapshots(self):
+        from tg2cloud.deployment.uninstall import backup_targets
+        for edition in PRODUCTS:
+            for mode in ("ok", "post-stop-copy-fail", "post-stop"):
+                with self.subTest(edition=edition, mode=mode):
+                    fixture = self.fixture()
+                    script = (ROOT / "packaging/hooks" / edition / "remote_install.sh").read_text(encoding="utf-8")
+                    prefix = script.split('[[ "$(id -u)" -eq 0 ]]', 1)[0]
+                    with patch.object(shell, "PREFIX", prefix):
+                        result, _ = fixture.execute("rollback_install\n", mode, before="BOT_STARTED=true\n")
+                    self.assertNotEqual(result.returncode, 0)
+                    files = list((fixture.root / "backups").glob("database-post-start-*.db"))
+                    self.assertEqual(len(files), int(mode == "post-stop"), result.stdout + result.stderr)
+                    self.assertEqual(list((fixture.root / "backups").iterdir()), files)
+                    if files:
+                        fixture.assert_database(files[0], 1)
+                        pattern = backup_targets((edition,), {}, False)[Path(PRODUCTS[edition].backup_dir)]
+                        self.assertIsNotNone(pattern.fullmatch(files[0].name))
+
+    def test_post_start_snapshot_cleans_stage_and_unpublished_output(self):
+        cases = (
+            ("post-stop-partial", 1),
+            ("post-stop-invalid-final", 1),
+            ("post-stop-signal-INT", 130),
+            ("post-stop-signal-TERM", 143),
+            ("post-stop-signal-HUP", 129),
+        )
+        for edition in PRODUCTS:
+            script = (ROOT / "packaging/hooks" / edition / "remote_install.sh").read_text(encoding="utf-8")
+            prefix = script.split('[[ "$(id -u)" -eq 0 ]]', 1)[0]
+            for mode, code in cases:
+                with self.subTest(edition=edition, mode=mode):
+                    fixture = self.fixture()
+                    backup = fixture.root / "backups" / "database-OLD12345.db"
+                    backup.write_bytes(fixture.snapshot.read_bytes())
+                    with patch.object(shell, "PREFIX", prefix):
+                        result, _ = fixture.execute(
+                            'status=0; snapshot_stopped_database || status=$?; exit "$status"\n', mode,
+                        )
+                    self.assertEqual(result.returncode, code, result.stdout + result.stderr)
+                    if mode == "post-stop-invalid-final":
+                        self.assertIn("TG2CLOUD_DATABASE_CHECK=FAILED", result.stderr)
+                    self.assertEqual(list(backup.parent.iterdir()), [backup])
+                    fixture.assert_database(backup, 2)
+                    fixture.assert_database(fixture.database, 1)
+
     def test_each_edition_rollback_preserves_canonical_identity(self):
         for edition in PRODUCTS:
             fixture = self.fixture()

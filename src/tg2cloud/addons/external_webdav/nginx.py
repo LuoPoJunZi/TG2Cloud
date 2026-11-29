@@ -24,7 +24,7 @@ limit_req_zone ${prefix}_listing zone={prefix}_propfind:1m rate=2r/s;
     access_log off;
     error_log /dev/null;
     location ^~ /.well-known/acme-challenge/ {{ root /var/www/certbot; try_files $uri =404; }}
-    location / {{ return 308 https://{domain}$uri; }}
+    location / {{ return 308 https://{domain}$request_uri; }}
 }}
 """
     guards = r"""

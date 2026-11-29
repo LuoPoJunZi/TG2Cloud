@@ -2,13 +2,13 @@
 from __future__ import annotations
 
 import json
-import math
 import os
 import re
 import secrets
 import shutil
 import subprocess  # nosec B404
 import tempfile
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 from tg2cloud.cli.management import choose
@@ -31,9 +31,15 @@ def validate_resources(config):
     pids = config.get("TG2CLOUD_BOT_PIDS_LIMIT", "256")
     if not re.fullmatch(r"[1-9][0-9]{1,4}", pids) or not 32 <= int(pids) <= 65536:
         raise ValueError("Bot 进程数限制须为 32～65536")
-    cpu = float(config.get("TG2CLOUD_BOT_CPUS", "0"))
-    if not math.isfinite(cpu) or not 0 <= cpu <= 1024:
+    raw_cpu = config.get("TG2CLOUD_BOT_CPUS", "0")
+    if not re.fullmatch(r"0|(?:0|[1-9][0-9]{0,3})(?:\.[0-9]{1,9})?", raw_cpu):
         raise ValueError("CPU 配额须为 0～1024 的有限数字；0 表示不限制")
+    try:
+        cpu = Decimal(raw_cpu)
+    except InvalidOperation:
+        raise ValueError("CPU 配额须为 0～1024 的有限数字；0 表示不限制") from None
+    if cpu != 0 and not Decimal("0.01") <= cpu <= Decimal(1024):
+        raise ValueError("CPU 配额须为 0 或 0.01～1024；0 表示不限制")
 
 
 def verify_resource_limits(manager, config):
@@ -45,7 +51,8 @@ def verify_resource_limits(manager, config):
         actual = [json.loads(value) for value in output.strip().split()]
         memory = config.get("TG2CLOUD_BOT_MEMORY_LIMIT", "0")
         amount = 0 if memory == "0" else int(memory[:-1]) * (1024**3 if memory[-1].lower() == "g" else 1024**2)
-        expected = [amount, int(float(config.get("TG2CLOUD_BOT_CPUS", "0")) * 10**9), int(config.get("TG2CLOUD_BOT_PIDS_LIMIT", "256"))]
+        expected_cpus = int((Decimal(config.get("TG2CLOUD_BOT_CPUS", "0")) * Decimal(10**9)).to_integral_value())
+        expected = [amount, expected_cpus, int(config.get("TG2CLOUD_BOT_PIDS_LIMIT", "256"))]
         if any(type(item) is not int for item in actual) or actual != expected:
             raise ValueError
     except (ValueError, TypeError):

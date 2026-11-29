@@ -57,6 +57,9 @@ def main(argv=None):
                 raise ValueError("请先安装并启动所选 Edition")
             stage = "个人监听账号操作"
             return account_command(product, args.action, docker=docker)
+    except (KeyboardInterrupt, EOFError):
+        log("监听操作已中断。")
+        return 130
     except (ValueError, RuntimeError, OSError):
         log("监听操作未完成：" + stage + "未通过；未显示凭据或内部异常。")
         return 1

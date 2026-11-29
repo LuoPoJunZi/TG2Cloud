@@ -1,6 +1,6 @@
 # 资料来源与验证边界
 
-本文源码版本为 **v1.6.0**，核对日期 **2026 年 11 月 19 日**；[正式版下载](https://github.com/LuoPoJunZi/TG2Cloud/releases/tag/v1.6.0)的源码、共享镜像与两版 Compose 包已核验。CI、SHA256 及未执行的真实 VPS 项目见[本版记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/docs/development/V160-ACCEPTANCE.md)，历史证据继续按各版本保留。
+本文源码版本为 **v1.6.1**，核对日期为 **2026 年 11 月 29 日**。本版待发布，现行下载仍使用 [v1.6.0 正式版](https://github.com/LuoPoJunZi/TG2Cloud/releases/tag/v1.6.0)。
 
 ## 主要来源
 

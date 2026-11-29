@@ -356,6 +356,8 @@ class CommandHandlers:
         parts = text.split()
         command = parts[0].split("@", 1)[0].lower()
         actor = current_user(self.settings.allowed_user_id)
+        if hasattr(self, "_plan_interactions"):
+            self._plan_interactions.pop(actor, None)
         if actor != self.settings.allowed_user_id and command in {"/pause", "/resume", "/doctor", "/orphans"}:
             await event.reply("此操作仅限管理员；你可以转存和管理自己的任务。")
             return
@@ -497,9 +499,46 @@ class CommandHandlers:
         if task_id is None:
             await event.reply("用法：/stream <任务编号>")
             return
-        result, task = self.db.request_stream(task_id)
+        actor = current_user(self.settings.allowed_user_id)
+        if (
+            task_id in getattr(self, "_cancelling", set())
+            or task_id in self.download_tasks
+            or task_id in self.upload_tasks
+        ):
+            active = self.db.get(task_id)
+            if active is None or active.get("sender_id") != actor:
+                await event.reply("没有找到这个任务。用法：/stream <任务编号>")
+                return
+            await event.reply(
+                self._format_operation_result(
+                    status="没有执行",
+                    operation="切换流式传输",
+                    note="当前任务正在传输或取消清理中，暂不支持切换流式模式",
+                    task=active,
+                )
+            )
+            return
+        result, task = self.db.request_stream(task_id, sender_id=actor)
         if result == "missing" or task is None:
             await event.reply("没有找到这个任务。用法：/stream <任务编号>")
+        elif result == "review_required":
+            await event.reply(
+                self._format_operation_result(
+                    status="没有执行",
+                    operation="切换流式传输",
+                    note="远端状态待核对，请先核对或使用 /recover 换名恢复",
+                    task=task,
+                )
+            )
+        elif result == "quota_exceeded":
+            await event.reply(
+                self._format_operation_result(
+                    status="没有执行",
+                    operation="切换流式传输",
+                    note="个人配额或排队额度不足，可使用 /quota 查看详情",
+                    task=task,
+                )
+            )
         elif result == "retained":
             await event.reply(
                 self._format_operation_result(

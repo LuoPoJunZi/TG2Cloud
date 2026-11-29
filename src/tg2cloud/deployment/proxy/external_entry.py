@@ -311,20 +311,21 @@ class ExternalEntry:
         if not output.split() or output.split()[0] != checksum(read(source)):
             raise ValueError("Nginx 容器读取的认证哈希不匹配。")
 
-    def check_backend(self, edition):
+    def check_backend(self, edition, *, instance_dir: str | None = None):
         product = PRODUCTS[edition]
+        expected_dir = instance_dir or product.install_dir
         gateway = self.docker.inspect(product.storage_container)
         labels = gateway.get("labels") or {}
         if (labels.get("com.docker.compose.service") != edition or
                 not labels.get("com.docker.compose.project") or
-                labels.get("com.docker.compose.project.working_dir") != product.install_dir):
+                labels.get("com.docker.compose.project.working_dir") != expected_dir):
             raise ValueError("真实存储网关的 Compose 归属不匹配。")
         if self.entry["network"]["mode"] == "bridge":
             network = self.entry["network"]["name"]
             links = gateway.get("networks") or {}
             if network not in links or links[network].get("NetworkID") != self.entry["network"]["id"]:
                 raise ValueError("存储网关缺少持久化入口网络，不能只用临时 network connect 修复。")
-            source = Path(product.install_dir) / "docker-compose.yml"
+            source = Path(expected_dir) / "docker-compose.yml"
             canonical(source)
             if "    name: " + network + "\n" not in source.read_text():
                 raise ValueError("网络连接未写入受管 Compose；拒绝宣称可持久化。")
@@ -399,7 +400,8 @@ class ExternalEntry:
             return
         editions = set(state["domains"]) | set(state.get("external_webdav", {}))
         for edition in editions:
-            self.check_backend(edition)
+            custom_dir = state.get("external_webdav", {}).get(edition, {}).get("instance_dir")
+            self.check_backend(edition, instance_dir=custom_dir)
         for route in routes_from_state(state):
             self.check_route(route.domain)
         for route in state.get("external_webdav", {}).values():
@@ -463,13 +465,13 @@ class ExternalEntry:
         # Private, file-scoped recovery material is durable before publication.
         previous_files = dict(self.entry["files"])
         desired = self.files(target, bootstrap=domain) if domain and not self.certificate_valid(domain, self.entry["certificates"][domain]) else self.files(target)
-        transaction = SiteTransaction(self.directory, self.journal, previous_files, desired)
-        self.active_files = set(previous_files) | set(desired)
-        # Store the immutable candidate identity outside user Nginx directories.
-        # A unique commit token distinguishes a no-op candidate from an old
-        # committed state having exactly the same file hashes after a crash.
-        self.entry["revision"] = uuid.uuid4().hex
-        atomic(self.root / "state/external-context.json", json.dumps(self.entry, sort_keys=True).encode())
+        # Store the immutable candidate identity outside user Nginx directories
+        # before creating the file journal under an interruption-deferred scope.
+        with defer_interruptions():
+            self.entry["revision"] = uuid.uuid4().hex
+            atomic(self.root / "state/external-context.json", json.dumps(self.entry, sort_keys=True).encode())
+            transaction = SiteTransaction(self.directory, self.journal, previous_files, desired)
+            self.active_files = set(previous_files) | set(desired)
         committed = False
         try:
             transaction.publish()
@@ -635,6 +637,14 @@ class ExternalEntry:
         return str(path) + "；元数据／专属站点摘要" + ("及隔离解包" if drill else "") + "通过；不含私钥，不等于服务可恢复。"
 
     def maintain(self, *, dry_run=False):
+        if dry_run:
+            from copy import copy, deepcopy
+            probe = copy(self)
+            probe.entry = deepcopy(self.entry)
+            return probe._maintain(dry_run=True)
+        return self._maintain(dry_run=False)
+
+    def _maintain(self, *, dry_run):
         from .manager import proxy_lock_command
         with self.session.hold_lock(proxy_lock_command()):
             state = self.manager.read_state()
@@ -645,26 +655,49 @@ class ExternalEntry:
                 cert = self.entry["certificates"][domain]
                 if cert["owner"] != "tg2cloud":
                     continue
-                cert["last_attempt"] = int(time.time())
+                if not dry_run:
+                    cert["last_attempt"] = int(time.time())
                 try:
                     before = self.disk_fingerprint(cert)
                     args = ["renew", "--cert-name", domain, "--non-interactive", "--no-random-sleep-on-renew", "--no-directory-hooks"]
                     if dry_run:
                         args += ["--dry-run"]
                     self.certbot(args, timeout=540)
-                    after = self.disk_fingerprint(cert)
-                    cert["last_success"] = int(time.time())
-                    if after != before:
-                        cert["last_change"] = int(time.time())
-                    cert["pending_load"] = after != cert["loaded"]
+                    if not dry_run:
+                        after = self.disk_fingerprint(cert)
+                        cert["last_success"] = int(time.time())
+                        if after != before:
+                            cert["last_change"] = int(time.time())
+                        cert["pending_load"] = after != cert["loaded"]
                 except (ValueError, OSError, RuntimeError):
                     failures.append(domain)
+            if dry_run:
+                self.verify(dict(state, entry=self.entry))
+                if failures:
+                    raise ValueError("部分证书演练续期失败；请检查证书日志。")
+                return "证书演练续期检查完成；未修改生产证书、加载指纹或代理状态。"
             # Persist a pending-load state before reload, including on failure.
             state["entry"] = self.entry
             self.manager._commit_state(state)
-            if any(self.entry["certificates"][name]["pending_load"] for name in certificate_domains(state)):
+            if not dry_run and any(self.entry["certificates"][name]["pending_load"] for name in certificate_domains(state)):
                 self.docker.reload(item)
-            self.verify(state)
+            try:
+                self.verify(state)
+            except Exception:
+                # Even if an unrelated backend is stopped, persist served certs already loaded.
+                if not dry_run:
+                    for domain in certificate_domains(state):
+                        cert = self.entry["certificates"][domain]
+                        try:
+                            disk_fp = self.disk_fingerprint(cert)
+                            if self.served_fingerprint(domain) == disk_fp:
+                                cert["loaded"] = disk_fp
+                                cert["pending_load"] = False
+                        except (ValueError, OSError, RuntimeError):
+                            pass
+                    state["entry"] = self.entry
+                    self.manager._commit_state(state)
+                raise
             self.manager._commit_state(state)
             if failures:
                 raise ValueError("部分证书续期失败；有效证书未删除，请检查证书日志。")

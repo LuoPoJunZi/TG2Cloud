@@ -61,7 +61,7 @@ async def failures(owner, event, sid, before=0, notice=""):
     buttons, candidates = [], []
     for task in rows[:5]:
         reason = service.recovery_reason(task)
-        text += f"\n#{task['id']} {task['file_name'][:80]}\n{safe_failure(task.get('error') or '')}\n{reason}\n"
+        text += f"\n#{task['id']} {task['file_name'][:80]}\n{safe_failure(task.get('error') or '未记录具体错误')}\n{reason}\n"
         buttons.append([Button.inline(f"查看任务 #{task['id']}", data=f"task:view:{task['id']}".encode())])
         if reason in {"可确认重试", "旧版下载失败；确认后仍需重新核验来源"}:
             snapshot = (task["id"], task["updated_at"])

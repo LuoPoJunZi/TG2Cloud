@@ -38,7 +38,7 @@ FAILED_STATES = ("download_failed", "upload_failed_retained", "verification_fail
 # inventing a synthetic state. Recovery edges are explicit because they are
 # part of the supported crash-recovery contract, not unrestricted overrides.
 LEGAL_TRANSITIONS = {
-    "queued": {"reserved", "cancelled"},
+    "queued": {"reserved", "download_failed", "cancelled"},
     "reserved": {
         "downloading", "streaming", "finalizing", "cleanup_pending",
         "queued", "download_failed", "cancelled",

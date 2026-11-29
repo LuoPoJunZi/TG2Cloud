@@ -299,6 +299,23 @@ class CaptionIngestionTests(unittest.IsolatedAsyncioTestCase):
                 self.assertFalse(local_path.exists())
                 self.assertEqual(self.service.rclone.move.await_count, int(backend == "clouddrive2"))
 
+    def test_safe_file_name_album_title_and_planning_season_fixes(self):
+        from tg2cloud.domain.naming import album_file_name, safe_file_name
+        from tg2cloud.domain.planning import fields, name_plan
+
+        self.assertEqual(safe_file_name("....mp4", "fallback.bin"), "fallback.mp4")
+        self.assertEqual(safe_file_name("CON.mp4", "fallback.bin"), "_CON.mp4")
+        dotted_title = "1. " + "旅" * 40
+        self.assertTrue(len(safe_file_name(dotted_title, "fallback.mp4")) > 35)
+        album = album_file_name("1.0 夏季旅行合集", "video", 1, ".mp4")
+        self.assertEqual(album, "1.0 夏季旅行合集-video01.mp4")
+        self.assertEqual(fields("第一季 第3集")["season"], "S01")
+        planned = name_plan("Movie.S01E03.mkv", "测试剧集\n第一季 第3集", "fb.mkv", kind="视频", extension=".mkv",
+                            options={"mode": "template", "template": "{title} {season} {episode}",
+                                     "prefixes": [], "suffixes": [], "label": "", "directory": ""})
+        self.assertIn("S01 E03", planned["file_name"])
+        self.assertNotIn("S01 S01E03", planned["file_name"])
+
 
 if __name__ == "__main__":
     unittest.main()

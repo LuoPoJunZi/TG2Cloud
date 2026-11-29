@@ -241,7 +241,7 @@ class EndToEndSimulationTests(unittest.TestCase):
             self.assertEqual(list(settings.download_dir.iterdir()), [])
             db.close()
 
-    def test_cancel_after_remote_move_removes_final_remote_before_local(self) -> None:
+    def test_cancel_after_remote_move_preserves_unverified_final_and_local_for_review(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             settings = make_settings(Path(temp))
             db = TaskDB(settings.data_dir / "tasks.db")
@@ -283,11 +283,12 @@ class EndToEndSimulationTests(unittest.TestCase):
 
             asyncio.run(scenario())
 
-            self.assertEqual(db.get(task["id"])["state"], "cancelled")
-            self.assertFalse(local.exists())
+            self.assertEqual(db.get(task["id"])["state"], "upload_failed_retained")
+            self.assertEqual(db.get(task["id"])["failure_kind"], "remote_conflict")
+            self.assertEqual(local.read_bytes(), payload)
             self.assertEqual(
                 service.rclone.files,  # type: ignore[attr-defined]
-                {},
+                {"video.mp4": payload},
             )
             db.close()
 
@@ -365,7 +366,7 @@ class EndToEndSimulationTests(unittest.TestCase):
                 )
             )
 
-            self.assertEqual(db.get(task["id"])["state"], "waiting_upload")
+            self.assertEqual(db.get(task["id"])["state"], "upload_failed_retained")
             self.assertTrue(local.exists())
             self.assertIn("取消中止", event.reply.await_args.args[0])
             db.close()

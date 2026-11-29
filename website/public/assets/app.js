@@ -85,7 +85,7 @@
   // Search is completely local. JSON is loaded only when the dialog is first used.
   const input = $('#search-input'), results = $('#search-results'), status = $('.search-status');
   let searchData = null, searchPromise = null, activeIndex = -1;
-  const defaultPaths = ['/guide/quick-start/','/deploy/clouddrive2/','/deploy/openlist/','/usage/commands/','/faq/','/operations/migration/'];
+  const defaultPaths = ['/guide/quick-start/','/deploy/clouddrive2/','/deploy/openlist/','/usage/commands/','/faq/','/operations/backup/'];
   async function loadIndex() {
     if (searchData) return searchData;
     if (!searchPromise) {

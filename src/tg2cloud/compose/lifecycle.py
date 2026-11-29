@@ -16,7 +16,7 @@ from pathlib import Path
 from tg2cloud.cli.management import choose
 from tg2cloud.cli.presentation import numbered_menu
 from tg2cloud.compose import releases, runtime
-from tg2cloud.compose.https import atomic_private, owned_file
+from tg2cloud.compose.https import atomic_private, owned_file, physical_directory
 from tg2cloud.deployment import backup
 from tg2cloud.deployment.host import edition_lock
 from tg2cloud.deployment.releases import version_tuple
@@ -176,7 +176,9 @@ def upgrade(manager, instance):
                     started_new_bot = True
                     manager.checked_run(manager.compose_command("up", "-d", manager.product.bot_service), timeout=180)
                     wait_for_bot(manager, info["version"])
-                manager.core.validate(loopback=False, require_running=states[manager.product.storage_container]["running"])
+                manager.core.validate(
+                    loopback=False, require_running=states[manager.product.storage_container]["running"]
+                )
                 receipt["phase"] = "completed"
                 atomic_private(marker, receipt)
             except BaseException:
@@ -211,6 +213,7 @@ def upgrade(manager, instance):
                 raise
     manager.log("Compose 升级完成；Bot 与离线管理资源来自同一正式部署包。调度暂停状态保留。")
     manager.log("仍需检查 WebDAV 写入、实际转存和公网访问；退出后重新运行 bash manage.sh 使用新管理工具。")
+    return True
 
 
 def removable_tree(root):
@@ -266,11 +269,40 @@ def cleanup_plan(manager):
     return trees, files
 
 
+def _read_proxy_state_for_uninstall(manager):
+    from tg2cloud.deployment.proxy.maintenance import PROXY_ROOT
+    from tg2cloud.deployment.proxy.state import normalize_state
+    state_dir = Path(PROXY_ROOT) / "state"
+    for name in ("external-transaction.json", f"external-pending-{manager.product.key}.json", "compose-transaction.json"):
+        marker = state_dir / name
+        if marker.exists() or marker.is_symlink():
+            raise ValueError("代理有未完成事务；请先核对，再卸载当前实例")
+    root = state_dir.parent
+    if root.exists() or root.is_symlink():
+        physical_directory(root)
+        lock = root / "transaction.lock"
+        if lock.exists() or lock.is_symlink():
+            owned_file(lock, private=True)
+    if state_dir.exists() or state_dir.is_symlink():
+        physical_directory(state_dir)
+    state_file = state_dir / "domains.json"
+    if state_file.exists() or state_file.is_symlink():
+        raw_state = normalize_state(owned_file(state_file, private=True))
+        if raw_state.get("version") == 3:
+            if (
+                manager.product.key in raw_state.get("external_webdav", {})
+                or manager.product.key in raw_state.get("domains", {})
+            ):
+                raise ValueError("外部代理仍有当前 Edition 路由；请先通过外部代理菜单移除后再卸载")
+            return raw_state
+    return manager.proxy().read_state()
+
+
 def uninstall(manager, instance):
     manager.heading("卸载当前实例", instance)
     from tg2cloud.addons.external_webdav import config
     record = config.read_record(config.ROOT / manager.product.key / "config.json")
-    state = manager.proxy().read_state()
+    state = _read_proxy_state_for_uninstall(manager)
     if record or manager.product.key in state.get("external_webdav", {}):
         raise ValueError("外部 WebDAV 仍依赖当前网关；请先在外部 WebDAV 菜单单独卸载")
     manager.log(numbered_menu(((1, "移除服务，保留全部数据"), (2, "移除服务及当前实例数据"), (0, "返回主菜单"))))
@@ -289,13 +321,17 @@ def uninstall(manager, instance):
             raise ValueError("先暂停新任务并等待活动任务结束；停止卸载")
         if action == "2":
             cleanup_plan(manager)  # Read-only preflight before stopping services.
-        proxy = manager.proxy()
-        latest = proxy.read_state()
+        latest = _read_proxy_state_for_uninstall(manager)
         if latest != state:
             raise ValueError("确认后代理状态变化；停止卸载")
         if manager.product.key in state["domains"]:
-            proxy.remove()
-        manager.checked_run(manager.compose_command("rm", "--stop", "--force", manager.product.bot_service, manager.product.key), timeout=180)
+            manager.proxy().remove()
+        from tg2cloud.deployment.proxy.manager import proxy_lock_command
+        with manager.session.hold_lock(proxy_lock_command()):
+            final = _read_proxy_state_for_uninstall(manager)
+            if manager.product.key in final["domains"] or manager.product.key in final.get("external_webdav", {}):
+                raise ValueError("卸载前代理依赖发生变化；请重新核对")
+            manager.checked_run(manager.compose_command("rm", "--stop", "--force", manager.product.bot_service, manager.product.key), timeout=180)
         name = manager.product.docker_network
         code, output = manager.session.run("docker network inspect --format '{{json .}}' " + shlex.quote(name), timeout=20)
         if not code:

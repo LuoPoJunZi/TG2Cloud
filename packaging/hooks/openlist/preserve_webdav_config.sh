@@ -3,6 +3,7 @@
 tg2cloud_read_env_value() {
   local file="$1" key="$2" line
   line="$(grep -m1 "^${key}=" "$file" || true)"
+  line="${line%$'\r'}"
   [[ -n "$line" ]] || return 1
   printf '%s' "${line#*=}"
 }
@@ -10,8 +11,11 @@ tg2cloud_read_env_value() {
 tg2cloud_replace_env_value() {
   local file="$1" key="$2" value="$3" staged
   staged="$(mktemp "${file}.merge-XXXXXXXX")" || return 1
-  if ! awk -v prefix="${key}=" -v replacement="${key}=${value}" \
-    'index($0, prefix) == 1 {$0 = replacement} {print}' \
+  if ! PREFIX="${key}=" REPLACEMENT="${key}=${value}" awk \
+    'BEGIN {p=ENVIRON["PREFIX"]; r=ENVIRON["REPLACEMENT"]; found=0}
+     index($0, p) == 1 {$0 = r; found=1}
+     {print}
+     END {if (!found) print r}' \
     "$file" > "$staged"; then
     rm -f -- "$staged"
     return 1

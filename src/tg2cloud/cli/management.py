@@ -4,6 +4,8 @@ from __future__ import annotations
 import argparse
 import json
 import shlex
+import sqlite3
+import tarfile
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -392,6 +394,10 @@ class Management:
         if not self.ui.confirm("继续查看 " + self.product.display_name + " 的完整卸载计划？"):
             return False
         if uninstall.main(["--edition", self.product.key]):
+            after = self.discover()
+            if after.present:
+                self.log("卸载未完成；实例与数据仍保留（若提示存在挂载点，请先在“4. 服务启停管理”停止网关后再试）。")
+                return False
             raise RuntimeError("卸载未完成，请核对结果")
         inventory = instances.docker_inventory(self.session)
         return not ({self.product.bot_container, self.product.storage_container} & inventory) and not instance.directory.exists()
@@ -436,7 +442,8 @@ class Management:
                     from tg2cloud.deployment.users import manage
                     manage(self, instance)
                 elif action == "15":
-                    self.external_webdav(instance)
+                    if self.external_webdav(instance):
+                        return 0
                 elif action == "16":
                     self.listening(instance)
                 elif action in {"8", "9"}:
@@ -464,6 +471,11 @@ class Management:
                 self.log("操作未完成：" + str(exc))
                 if action == "14":
                     return 1  # Do not offer a fresh install after a partial uninstall.
+                self.return_to_main()
+            except (sqlite3.Error, tarfile.TarError, json.JSONDecodeError):
+                self.log("操作未完成：备份归档或数据库格式无效、已损坏或正被占用")
+                if action == "14":
+                    return 1
                 self.return_to_main()
 
 

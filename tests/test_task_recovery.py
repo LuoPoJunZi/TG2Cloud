@@ -304,6 +304,170 @@ class RecoveryTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(list(fake.files.values()), [b"pa"])
             self.assertFalse(fake.removed)
 
+    async def test_cancel_checks_all_paths_before_deleting_any_staging_file(self):
+        task = self.task(state="waiting_upload")
+        own = f".uploading-{task['id']}-example"
+        for other in ("existing.bin", ".uploading-999-other"):
+            with self.subTest(other=other):
+                self.db.update(task["id"], remote_temp_path=own, remote_final_path=other,
+                               failure_kind=None, error=None)
+                self.service.rclone.files.update({own: b"part", other: b"private"})
+                await self.service._command_cancel(SimpleNamespace(reply=AsyncMock()), ["/cancel", str(task["id"])])
+                self.assertFalse(self.service.rclone.removed)
+                self.assertEqual(self.db.get(task["id"])["failure_kind"], "remote_conflict")
+
+    async def test_cancel_probe_timeout_blocks_scheduler_until_explicit_action(self):
+        service = self.service
+        service.destination_healthy = True
+        service._sample_fresh = lambda: True
+        service._destination_ready = lambda: True
+        service.upload_window = SimpleNamespace(value=1)
+        service._upload_one = AsyncMock()
+        service.rclone.remove = AsyncMock()
+        for action in ("cancel", "retry"):
+            with self.subTest(action=action):
+                local = self.local()
+                task = self.task(state="waiting_upload", remote_final_path="example.bin", local_path=str(local))
+                task_id = task["id"]
+                event = SimpleNamespace(reply=AsyncMock())
+                service.rclone.exists = AsyncMock(side_effect=TimeoutError("private probe failure"))
+                await service._command_cancel(event, ["/cancel", str(task_id)])
+                service.rclone.exists.assert_awaited_once_with("example.bin")
+                saved = self.db.get(task_id)
+                self.assertEqual((saved["state"], saved["cancel_requested"]), ("waiting_upload", 1))
+                self.assertEqual(local.read_bytes(), b"test")
+                self.assertIn("取消中止", event.reply.await_args.args[0])
+                self.assertNotIn("private probe failure", event.reply.await_args.args[0])
+
+                service.rclone.exists.side_effect = None
+                service.rclone.exists.return_value = False
+                await service._start_uploads()
+                self.assertFalse(service.upload_tasks)
+                service._upload_one.assert_not_awaited()
+                service.rclone.remove.assert_not_awaited()
+
+                if action == "cancel":
+                    await service._command_cancel(event, ["/cancel", str(task_id)])
+                    self.assertEqual(self.db.get(task_id)["state"], "cancelled")
+                    self.assertFalse(local.exists())
+                else:
+                    await service._command_retry(event, ["/retry", str(task_id)])
+                    await service._start_uploads()
+                    await asyncio.gather(*service.upload_tasks.values())
+                    service._upload_one.assert_awaited_once_with(task_id)
+                    self.assertEqual(local.read_bytes(), b"test")
+                self.assertEqual(self.db.get(task_id)["cancel_requested"], 0)
+
+    def test_manual_retry_reserves_missing_quota_ledger(self):
+        task = self.task(state="download_failed")
+        self.db._conn.execute("DELETE FROM quota_ledger WHERE task_id=?", (task["id"],))
+        self.assertTrue(self.db.requeue(task["id"], sender_id=task["sender_id"],
+                        expected_updated_at=task["updated_at"], local_complete=False))
+        row = self.db._conn.execute("SELECT user_id,bytes FROM quota_ledger WHERE task_id=?", (task["id"],)).fetchone()
+        self.assertEqual(tuple(row), (task["sender_id"], task["file_size"]))
+
+    def test_late_download_callback_leaves_new_worker_and_progress(self):
+        from tg2cloud.transfer.scheduler import _download_finished
+        newer = object()
+        self.service.download_tasks[1] = newer
+        self.service._progress[1] = 123
+        _download_finished(self.service, 1, object())
+        self.assertIs(self.service.download_tasks[1], newer)
+        self.assertEqual(self.service._progress[1], 123)
+
+    async def test_failed_task_cancel_never_deletes_unrelated_final_remote(self):
+        task = self.task(
+            state="download_failed",
+            remote_path="movies/existing.mkv",
+            remote_final_path="movies/existing.mkv",
+            remote_temp_path=None,
+        )
+        self.service.rclone.files["movies/existing.mkv"] = b"user-data"
+        sink = SimpleNamespace(reply=AsyncMock())
+        await self.service._command_cancel(sink, ["/cancel", str(task["id"])])
+        saved = self.db.get(task["id"])
+        self.assertEqual(saved["failure_kind"], "remote_conflict")
+        self.assertEqual(saved["cancel_requested"], 0)
+        self.assertIn("movies/existing.mkv", self.service.rclone.files)
+
+    async def test_cancel_cancels_both_download_and_upload_tasks(self):
+        task = self.task(state="uploading")
+        started_dl = asyncio.Event()
+        started_ul = asyncio.Event()
+
+        async def sleeper(flag: asyncio.Event):
+            flag.set()
+            await asyncio.Event().wait()
+
+        dl = asyncio.create_task(sleeper(started_dl))
+        ul = asyncio.create_task(sleeper(started_ul))
+        await asyncio.gather(started_dl.wait(), started_ul.wait())
+        self.service.download_tasks[task["id"]] = dl
+        self.service.upload_tasks[task["id"]] = ul
+        await self.service._command_cancel(SimpleNamespace(reply=AsyncMock()), ["/cancel", str(task["id"])])
+        self.assertTrue(dl.cancelled())
+        self.assertTrue(ul.cancelled())
+
+    async def test_notify_cancellation_preserves_remote_conflict_lock(self):
+        local = self.local()
+        task = self.task(state="waiting_upload", local_path=str(local))
+        self.service.rclone.remote_size = AsyncMock(return_value=999)
+        self.service._notify = AsyncMock(side_effect=asyncio.CancelledError)
+        with self.assertRaises(asyncio.CancelledError):
+            await self.service._upload_one(task["id"])
+        saved = self.db.get(task["id"])
+        self.assertEqual(saved["state"], "upload_failed_retained")
+        self.assertEqual(saved["failure_kind"], "remote_conflict")
+
+    async def test_request_stream_blocks_needs_review_and_recovers_stream_counters(self):
+        held = self.task(state="download_failed", failure_kind="remote_conflict", error="REMOTE_REVIEW: conflict")
+        status, _ = self.db.request_stream(held["id"], sender_id=self.settings.allowed_user_id)
+        self.assertEqual(status, "review_required")
+
+        created_stream, _ = self.db.create_task(
+            chat_id=self.settings.allowed_user_id,
+            message_id=2,
+            sender_id=self.settings.allowed_user_id,
+            media_key="document:2",
+            file_name="stream.bin",
+            file_size=100,
+        )
+        self.db.update(
+            created_stream["id"],
+            state="streaming",
+            transfer_mode="stream",
+            downloaded_bytes=50,
+            uploaded_bytes=50,
+            download_retries=3,
+            upload_retries=2,
+        )
+        stream_task = self.db.get(created_stream["id"])
+        self.db.recover(self.settings.download_dir)
+        recovered = self.db.get(stream_task["id"])
+        self.assertEqual((recovered["state"], recovered["downloaded_bytes"], recovered["uploaded_bytes"], recovered["download_retries"]), ("queued", 0, 0, 0))
+
+    async def test_disk_emergency_skips_streaming_tasks(self):
+        stream_task = self.task(state="streaming", transfer_mode="stream")
+        worker = asyncio.create_task(asyncio.sleep(10))
+        self.addCleanup(worker.cancel)
+        self.service.download_tasks[stream_task["id"]] = worker
+        self.service.snapshot = ResourceSnapshot(0.0, 2 * 1024**3, 0, 1, 0.0, time.time())
+        await self.service._enforce_disk_emergency()
+        self.assertFalse(worker.cancelled())
+
+    def test_failure_kind_and_redact_text_boundaries(self):
+        from tg2cloud.domain.errors import redact_text, safe_failure
+
+        self.assertEqual(failure_kind("等待 500 秒后重查"), "network")
+        self.assertEqual(failure_kind("大小错误：409 != 1024"), "network")
+        self.assertEqual(failure_kind("503 unavailable"), "server")
+        self.assertEqual(safe_failure("本地文件不可访问；请检查磁盘"), "本地文件不可访问；请检查磁盘")
+        self.assertNotIn("synthetic/private", safe_failure("本地文件错误 synthetic/private"))
+        masked = redact_text("Authorization: Bearer secret-tok\nCookie: sid=abc; theme=dark", self.settings)
+        self.assertNotIn("secret-tok", masked)
+        self.assertNotIn("sid=abc", masked)
+        self.assertIn("[REDACTED]", masked)
+
 
 class ScanTests(unittest.IsolatedAsyncioTestCase):
     async def read(self, data: bytes, code=0):

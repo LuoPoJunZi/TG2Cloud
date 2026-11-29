@@ -11,6 +11,7 @@ from tg2cloud.compose.releases import verify_tools
 
 class ComposeWebDAV(Service):
     def __init__(self, manager):
+        self.upgraded = False
         self.compose_manager = manager
         super().__init__(manager.product, manager.session, manager.log, manager.ui,
                          instance_provider=self.selected, proxy_manager=manager.proxy())
@@ -32,7 +33,7 @@ class ComposeWebDAV(Service):
         elif args.action == "upgrade":
             # The verified bundle owns both the host adapter and its helper
             # manifest; never install the script-only WebDAV launcher over it.
-            self.compose_manager.upgrade(self.compose_manager.discover())
+            self.upgraded = bool(self.compose_manager.upgrade(self.compose_manager.discover()))
         elif args.action == "users":
             from tg2cloud.addons.external_webdav.users import menu
             menu(self, sample_file=args.sample_file)
@@ -57,3 +58,4 @@ def open_menu(manager, instance):
             os.environ.pop("TG2CLOUD_MANAGER_MENU", None)
         else:
             os.environ["TG2CLOUD_MANAGER_MENU"] = previous
+    return service.upgraded

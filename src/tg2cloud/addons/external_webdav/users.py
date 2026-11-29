@@ -22,12 +22,23 @@ def entries(service, item):
     return values
 
 
+def _external_entry(service):
+    from tg2cloud.deployment.proxy.external_entry import ExternalEntry
+
+    probe = getattr(service.manager, "external_entry", None)
+    external = probe() if callable(probe) else None
+    return external if isinstance(external, ExternalEntry) else None
+
+
 def write(service, values):
     # Existing, preflight-validated directory bind: preserve its worker GID.
     # Revocation must not depend on starting a helper Docker container.
     info = service.auth.stat()
     config.atomic(service.auth, config.auth_content(values), mode=0o640,
                   gid=info.st_gid if os.name == "posix" else None)
+    external = _external_entry(service)
+    if external is not None:
+        external.sync_auth(service.product.key)
 
 
 def reload_auth(service):
@@ -35,6 +46,10 @@ def reload_auth(service):
     # Only a hash file changes: don't call route activation's Edition-wide
     # fallback (which intentionally disables the whole external route).
     service.verify_mounted_hash()
+    external = _external_entry(service)
+    if external is not None:
+        external.docker.reload(external.context())
+        return
     for argument in ("-t", "-s reload"):
         code, _ = service.session.run("docker exec tg2cloud-proxy-nginx nginx " + argument, timeout=30)
         if code:
@@ -161,8 +176,9 @@ def account(service, action: str, user: str, *, sample_file: str = "") -> None:
                 service.save(pending)
                 try:
                     reload_auth(service)
+                    service.log("所选账号已从认证文件移除；如旧长连接仍在，请核对代理连接状态。")
                 except (ValueError, RuntimeError, OSError):
-                    service.log("所选账号已从认证文件移除；旧读取连接退出未确认，请检查共享代理。")
+                    service.log("认证文件回退已写入，但代理重载未确认；旧密码可能仍在生效，请立即检查代理容器状态。")
         service.log("所选账号需修复，不退回 Bot 凭据；后台密码无法自动回滚，其他账号认证记录保留。")
         raise
 

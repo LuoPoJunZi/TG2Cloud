@@ -159,6 +159,6 @@ jobs:
         run: |
           python .github/scripts/check_python.py lint --scope cli
           python .github/scripts/check_python.py compile --scope cli
-          bandit -q -r scripts
+          bandit -q -r src scripts packaging/compat
       - name: Whitespace check
         run: git diff --check

@@ -99,6 +99,19 @@ class ManagementTests(unittest.TestCase):
         self.assertIn("--project-directory", command)
         self.assertNotIn(" down", command)
 
+    def test_external_webdav_upgrade_reports_only_completed_replacement(self):
+        manager = self.manager()
+        service = ComposeWebDAV(manager)
+        for changed in (None, True):
+            with patch.object(manager, "upgrade", return_value=changed):
+                service.operation(service, SimpleNamespace(action="upgrade"))
+            self.assertEqual(service.upgraded, bool(changed))
+            with patch.object(manager, "external_webdav", return_value=service.upgraded), patch(
+                "tg2cloud.cli.management.choose", side_effect=["15"] if changed else ["15", "0"]
+            ) as choose_action:
+                self.assertEqual(manager.run(), 0)
+                self.assertEqual(choose_action.call_count, 1 if changed else 2)
+
     def test_control_pause_uses_authorized_endpoint_without_stopping_gateway(self):
         manager = self.manager()
         found = manager.discover()
@@ -282,6 +295,21 @@ class LifecycleTests(unittest.TestCase):
             lifecycle.upgrade(self.manager, self.instance)
         self.assertFalse(any("up -d" in call.args[0] for call in self.manager.checked_run.call_args_list))
         self.assertNotEqual(self.journals[-1]["phase"], "rolled-back")
+
+    def test_post_upgrade_validation_failure_preserves_snapshot_and_stops_new_bot(self):
+        self.manager.core.validate.side_effect = [ValueError("identity drift"), {}]
+        with patch.object(lifecycle, "wait_for_bot"), self.assertRaisesRegex(ValueError, "identity drift"):
+            lifecycle.upgrade(self.manager, self.instance)
+        self.assertEqual(self.journals[-1]["phase"], "needs-review")
+        self.assertIn("stop " + self.manager.product.bot_service, self.manager.checked_run.call_args.args[0])
+
+    def test_uninstall_refuses_pending_proxy_attachment(self):
+        state_dir = self.root / "state"
+        state_dir.mkdir()
+        marker = state_dir / "external-pending-openlist.json"
+        marker.write_text("{}")
+        with patch("tg2cloud.deployment.proxy.maintenance.PROXY_ROOT", self.root), self.assertRaisesRegex(ValueError, "事务"):
+            lifecycle._read_proxy_state_for_uninstall(self.manager)
 
     def test_failed_new_bot_keeps_new_database_stops_bot_and_records_review(self):
         with patch.object(lifecycle, "wait_for_bot", side_effect=RuntimeError("synthetic health failure")), self.assertRaises(RuntimeError):

@@ -7,6 +7,7 @@ from types import SimpleNamespace
 from typing import Any
 
 from telethon import events
+from telethon.errors import MessageNotModifiedError
 
 from tg2cloud.domain.actors import current_user, user_event
 from tg2cloud.domain.naming import (
@@ -167,7 +168,8 @@ class TelegramHandlers:
                 # Album aggregates split updates for ~0.5 s. Keep a fallback for
                 # singleton/late groups so an isolated grouped video is not lost.
                 await asyncio.sleep(2)
-            if self.db.has_message(int(event.chat_id), int(message.id)):
+            has_seen = getattr(self.db, "has_received_message", None) or self.db.has_message
+            if has_seen(int(event.chat_id), int(message.id)):
                 return
         text = (event.raw_text or "").strip()
         # Captions belong to their media, even when they look like /start or a
@@ -215,7 +217,7 @@ class TelegramHandlers:
         try:
             from tg2cloud.telegram.planning import manual
             if await manual(self, event, message, file_name, created_at=created_at,
-                            classification_options=classification_options):
+                            classification_options=classification_options, album_name=album_name):
                 return
             task, created = self.db.create_task(
                 chat_id=int(event.chat_id),
@@ -263,7 +265,11 @@ class TelegramHandlers:
                 text = self._format_task(task, verbose=True)
                 try:
                     if text != getattr(message, "raw_text", None):
-                        await asyncio.wait_for(message.edit(text), timeout=5)
+                        edited = await asyncio.wait_for(message.edit(text), timeout=5)
+                        if edited is not None:
+                            self._watch_messages[task_id] = edited
+                except MessageNotModifiedError:
+                    pass
                 except Exception:  # noqa: BLE001 - Telegram progress is best-effort
                     self._watch_messages.pop(task_id, None)
                     self.log.warning("进度订阅更新失败，已停止订阅 #%s", task_id)

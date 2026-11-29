@@ -48,8 +48,23 @@ for(let i=0;i<pages.length;i++){
   await mkdir(dirname(target),{recursive:true});
   await writeFile(target,renderPage({config,page,body:html,headings,previous:pages[i-1],next:pages[i+1],hashes}));
   searchIndex.push({title:page.title,heading:page.group,url:`/${page.slug}/`,text:cleanText(markdown).slice(0,900)});
-  // Index the entire article by h2 sections; no third-party search service.
-  const sections=markdown.split(/^## /m).slice(1);
+  // Index the entire article by h2 sections outside fenced code blocks; no third-party search service.
+  const sections = [];
+  let inFence = false, currentLines = null;
+  for (const line of markdown.replace(/\r\n/g, '\n').split('\n')) {
+    if (line.startsWith('```')) {
+      inFence = !inFence;
+      if (currentLines) currentLines.push(line);
+      continue;
+    }
+    if (!inFence && line.startsWith('## ')) {
+      if (currentLines) sections.push(currentLines.join('\n'));
+      currentLines = [line.slice(3)];
+    } else if (currentLines) {
+      currentLines.push(line);
+    }
+  }
+  if (currentLines) sections.push(currentLines.join('\n'));
   const h2s=headings.filter(h=>h.level===2);
   sections.forEach((text,n)=>{
     const heading=h2s[n];if(!heading)return;

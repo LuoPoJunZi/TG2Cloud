@@ -239,3 +239,14 @@ class FamilyWebDAVTests(unittest.TestCase):
         item = self.service.record()
         self.assertEqual(users.entries(self.service, item), {"phone-reader": HASH})
         self.assertEqual(item["members"][0]["phase"], "needs_repair")
+
+    def test_external_docker_nginx_syncs_auth_and_reloads_external_container(self):
+        from tg2cloud.deployment.proxy.external_entry import ExternalEntry
+
+        external = Mock(spec=ExternalEntry)
+        external.docker = Mock()
+        with patch.object(self.service.manager, "external_entry", return_value=external):
+            users.write(self.service, {"reader": HASH})
+            users.reload_auth(self.service)
+        external.sync_auth.assert_called_once_with(self.service.product.key)
+        external.docker.reload.assert_called_once_with(external.context())

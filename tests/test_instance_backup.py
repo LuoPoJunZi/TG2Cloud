@@ -69,6 +69,13 @@ class SnapshotTests(unittest.TestCase):
         with patch.object(backup, "container", side_effect=docker.inspect):
             return backup.create(instance, docker, target)
 
+    def test_sqlite_cleanup_failure_still_restores_stopped_services(self):
+        instance, docker, target = self.fixture()
+        with patch.object(backup, "_restore_sidecar_ownership", side_effect=[None, OSError("fixture cleanup")]), self.assertRaises(OSError):
+            self.create(instance, docker, target)
+        self.assertTrue(all(item["running"] for item in docker.states.values()))
+        self.assertIn(("start", docker.states[instance.product.bot_container]["id"]), docker.calls)
+
     def test_compose_metadata_only_enters_explicit_compose_backup(self):
         for edition in PRODUCTS:
             with self.subTest(edition=edition):

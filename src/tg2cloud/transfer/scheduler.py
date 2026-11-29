@@ -5,17 +5,30 @@ import shutil
 import time
 from collections import deque
 
+from tg2cloud.domain.errors import needs_review
 from tg2cloud.domain.states import SCHEDULING_STATES
 
 
 def _sample_fresh(self) -> bool:
-    return bool(self.snapshot and 0 <= time.time() - self.snapshot.sampled_at
-                <= max(10, self.settings.control_interval * 3))
+    if not self.snapshot:
+        return False
+    monotonic_at = getattr(self.snapshot, "monotonic_at", None)
+    window = max(10, self.settings.control_interval * 3)
+    if monotonic_at is not None:
+        return 0 <= time.monotonic() - monotonic_at <= window
+    return 0 <= time.time() - self.snapshot.sampled_at <= window
 
 
 def _destination_ready(self) -> bool:
-    return (self.destination_healthy and 0 <= time.time() - self.destination_last_checked
-            <= self.settings.remote_health_interval + 45)
+    window = self.settings.remote_health_interval + 45
+    checked_mono = getattr(self, "_destination_checked_monotonic", None)
+    checked_wall = getattr(self, "_destination_checked_wall", None)
+    if checked_mono is not None and checked_wall == self.destination_last_checked:
+        return self.destination_healthy and 0 <= time.monotonic() - checked_mono <= window
+    return (
+        self.destination_healthy
+        and 0 <= time.time() - self.destination_last_checked <= window
+    )
 
 
 def _stream_count(self) -> int:
@@ -37,7 +50,13 @@ async def _enforce_disk_emergency(self) -> None:
         or not self.download_tasks
     ):
         return
-    active = list(self.download_tasks.items())
+    active = [
+        (tid, t)
+        for tid, t in self.download_tasks.items()
+        if (self.db.get(tid) or {}).get("transfer_mode") != "stream"
+    ]
+    if not active:
+        return
     self.log.error(
         "磁盘已触及安全线，暂停 %s 个下载并清理不完整文件",
         len(active),
@@ -228,10 +247,16 @@ async def _start_downloads(self) -> None:
             if listener_active is not None and task.get("read_identity", "bot") != "bot":
                 listener_active += 1
             async_task.add_done_callback(
-                lambda _, tid=task_id: self.download_tasks.pop(tid, None)
+                lambda done, tid=task_id: _download_finished(self, tid, done)
             )
-            async_task.add_done_callback(lambda _, tid=task_id: self._progress.pop(tid, None))
             available_slots -= 1
+
+
+def _download_finished(self, task_id, done):
+    if self.download_tasks.get(task_id) is done:
+        self.download_tasks.pop(task_id)
+        if task_id not in self.upload_tasks:
+            self._progress.pop(task_id, None)
 
 
 async def _start_uploads(self) -> None:
@@ -250,11 +275,11 @@ async def _start_uploads(self) -> None:
                 return
             task_id = int(task["id"])
             current = self.db.get(task_id)
-            if not current or current.get("cancel_requested") or current["state"] not in states:
+            if not current or current.get("cancel_requested") or needs_review(current) or current["state"] not in states:
                 continue
             if self.db.is_paused() and task["state"] != "cleanup_pending":
                 continue
-            if task_id in self.upload_tasks:
+            if task_id in self.upload_tasks or task_id in self.download_tasks:
                 continue
             admit = getattr(self.db, "admit_upload", None)
             if admit and not admit(task_id):

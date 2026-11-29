@@ -26,11 +26,17 @@ def regular_private(path: Path) -> bytes:
 def parse_config(raw: bytes) -> dict[str, str]:
     result = {}
     for line in raw.decode("utf-8").splitlines():
-        if not line.strip() or line.lstrip().startswith("#"):
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
             continue
         key, separator, value = line.partition("=")
         if not separator or not re.fullmatch(r"[A-Z][A-Z0-9_]*", key) or key in result:
             raise ValueError("配置存在无效/重复项目；不会执行配置内容")
+        if len(value) >= 2 and (
+            (value.startswith('"') and value.endswith('"') and "\\" not in value)
+            or (value.startswith("'") and value.endswith("'"))
+        ):
+            value = value[1:-1]
         result[key] = value
     if result.get("TG2CLOUD_REDEPLOY_APPLY_CONFIG") not in (None, "true", "false"):
         raise ValueError("配置覆盖标记无效")

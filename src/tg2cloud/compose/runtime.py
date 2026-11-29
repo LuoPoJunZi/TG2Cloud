@@ -70,8 +70,29 @@ def checked(pattern, value):
     return value
 
 
+def _fallback_safe_directory(value: str) -> str:
+    import unicodedata
+    text = unicodedata.normalize("NFC", value.strip())
+    if not text:
+        return ""
+    if (
+        len(text.encode("utf-8")) > 128
+        or any(ord(c) < 32 or ord(c) == 127 for c in text)
+        or any(c in text for c in ("\\", ":", "%"))
+        or text.startswith("/")
+    ):
+        raise ValueError("目录格式或长度无效")
+    parts = text.split("/")
+    if any(part in {"", ".", ".."} for part in parts):
+        raise ValueError("目录包含无效路径段")
+    return "/".join(parts)
+
+
 def collect(ui, product, access_plan=None):
-    from tg2cloud.domain.classification import safe_directory
+    try:
+        from tg2cloud.domain.classification import safe_directory
+    except ModuleNotFoundError:
+        safe_directory = _fallback_safe_directory
     def reserve(value):
         configuration.size_gb(value)
         if float(value) < 8:

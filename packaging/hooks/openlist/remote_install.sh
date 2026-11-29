@@ -24,6 +24,7 @@ OLD_OPENLIST_IMAGE_ID=""
 OLD_OPENLIST_IMAGE_TAG=""
 DB_TEMP_NAME=""
 ROLLBACK_ARMED=false
+BOT_STARTED=false
 OPENLIST_WAS_NEW=false
 
 PROGRAM_PATHS=(
@@ -87,7 +88,7 @@ PY
 
 restore_image_reference() {
   local image_id="$1" reference="$2" resolved_id
-  if [[ "$reference" == *@sha256:* ]]; then
+  if [[ "$reference" == *@sha256:* || "$reference" == sha256:* ]]; then
     # An immutable digest is already a reference, not a tag Docker can create.
     resolved_id="$(docker image inspect --format '{{.Id}}' "$reference")" || return 1
     [[ "$resolved_id" == "$image_id" ]] || return 1
@@ -96,9 +97,58 @@ restore_image_reference() {
   fi
 }
 
+snapshot_stopped_database() (
+  local stage="" output="" committed=false
+  cleanup_snapshot_stage() {
+    if [[ "$committed" != true && -n "$output" ]]; then
+      rm -f -- "$output"
+      output=""
+    fi
+    if [[ -n "$stage" && "$stage" == "$BACKUP_DIR/.post-start-"* && -d "$stage" && ! -L "$stage" ]]; then
+      rm -f -- "$stage"/snapshot.db* "$stage"/.snapshot.db* || true
+      rmdir -- "$stage" 2>/dev/null || true
+      stage=""
+    fi
+  }
+  trap cleanup_snapshot_stage EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  trap 'exit 129' HUP
+  stage="$(mktemp -d "$BACKUP_DIR/.post-start-XXXXXXXX")" || return 1
+  chown 10001:10001 "$stage" || return 1
+  docker run --rm --network none --read-only --tmpfs /tmp --user 10001:10001 \
+    --volume "$INSTALL_DIR/data:/data" --volume "$stage:/snapshot" \
+    --entrypoint python "$CANDIDATE_TAG" -m app.backup_database "/data/$DATABASE_NAME" /snapshot/snapshot.db || return 1
+  [[ -f "$stage/snapshot.db" && ! -L "$stage/snapshot.db" ]] || return 1
+  validate_database_backup "$stage/snapshot.db" || return 1
+  output="$(mktemp "$BACKUP_DIR/database-post-start-XXXXXXXX.db")" || return 1
+  if ! install -m 600 "$stage/snapshot.db" "$output" || ! validate_database_backup "$output"; then
+    return 1
+  fi
+  committed=true
+  cleanup_snapshot_stage
+)
+
 rollback_install() {
   ROLLBACK_ARMED=false
   [[ -n "$BACKUP" && -f "$BACKUP" ]] || return 1
+  if [[ "$BOT_STARTED" == true ]]; then
+    if ! (cd "$INSTALL_DIR" && docker compose stop --time 30 "$BOT_SERVICE") ||
+       [[ "$(docker inspect --format '{{.State.Running}}' "$BOT_CONTAINER")" != false ]]; then
+      log "无法确认新 Bot 已停止；保留当前数据和升级前备份，请人工核对。"
+      return 1
+    fi
+    if [[ -n "$DATABASE_NAME" && -f "$INSTALL_DIR/data/$DATABASE_NAME" ]]; then
+      if ! snapshot_stopped_database; then
+        log "Bot 已停止，升级后数据库快照校验失败；请保留原实例和升级前备份。"
+        return 1
+      fi
+      log "Bot 已停止，升级后数据库一致性快照已校验；请人工核对后再决定回滚。"
+    else
+      log "Bot 已停止，未找到可快照的业务库；请核对当前数据与升级前备份。"
+    fi
+    return 1
+  fi
   if [[ -n "$DATABASE_BACKUP" ]]; then
     validate_database_backup "$DATABASE_BACKUP" || return 1
     # Stage and validate before touching the live database or its WAL/SHM.
@@ -347,6 +397,7 @@ CANDIDATE_TAG="tg2cloud-openlist-candidate:$(date +%s)-$$"
 log "在隔离目录预检新程序和配置"
 cp -a "$SOURCE_DIR/." "$RELEASE_STAGE/"
 install -m 600 "$CONFIG_FILE" "$RELEASE_STAGE/.env"
+sed -i 's/\r$//' "$RELEASE_STAGE/.env"
 (cd "$RELEASE_STAGE" && docker compose config --quiet)
 native_check prepare "$RELEASE_STAGE/docker-compose.yml" --service "$OPENLIST_SERVICE"
 docker build --platform "$NATIVE_PLATFORM" --tag "$CANDIDATE_TAG" "$RELEASE_STAGE"
@@ -424,7 +475,7 @@ docker compose up -d "$OPENLIST_SERVICE"
 if ! wait_openlist_http; then
   docker compose logs --tail=120 "$OPENLIST_SERVICE" \
     | sed -E \
-        -e '/[Pp]assword|密码/ s/(:|=)[^:=]*$/\1 [REDACTED]/' \
+        -e 's/(([Pp]assword|passwd|密码)[[:space:]]*[:=：][[:space:]]*).*/\1[REDACTED]/' \
         -e 's/(OPENLIST_ADMIN_PASSWORD=)[^[:space:]]+/\1[REDACTED]/g' \
     || true
   fail "OpenList 没有在 VPS 本机 127.0.0.1:5244 正常响应"
@@ -434,6 +485,7 @@ printf 'TG2CLOUD_STAGE=BOT\n'
 log "构建并启动 TG2Cloud Bot"
 BUILDX_BUILDER=default docker compose build "$BOT_SERVICE"
 bash "$INSTALL_DIR/manage.sh" validate
+BOT_STARTED=true
 docker compose up -d --no-deps "$BOT_SERVICE"
 printf 'TG2CLOUD_STAGE=HEALTH\n'
 if ! wait_container_healthy; then

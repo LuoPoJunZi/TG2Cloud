@@ -151,7 +151,7 @@ def main(argv: list[str] | None = None, *, friendly: bool | None = None) -> int:
     except KeyboardInterrupt:
         log("TG2CLOUD_CLI_RESULT=INTERRUPTED；请核对安装器回退日志；不假定状态已恢复")
         return 130
-    except (ValueError, RuntimeError, TimeoutError, ZoneInfoNotFoundError) as exc:
+    except (EOFError, ValueError, RuntimeError, TimeoutError, ZoneInfoNotFoundError) as exc:
         log("TG2CLOUD_CLI_RESULT=FAILED：" + str(exc))
         return 1
     except Exception:  # noqa: BLE001 - secret-safe terminal boundary

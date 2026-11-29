@@ -274,7 +274,7 @@ def other_edition_present(editions: tuple[str, ...], containers: dict) -> bool:
 def backup_targets(editions: tuple[str, ...], containers: dict, remove_proxy: bool) -> dict:
     targets = {}
     for key in editions:
-        kinds = r"config-[A-Za-z0-9]{8}\.tar\.gz|database-[A-Za-z0-9]{8}\.db|env-[A-Za-z0-9]{8}\.env"
+        kinds = r"config-[A-Za-z0-9]{8}\.tar\.gz|database-(?:post-start-)?[A-Za-z0-9]{8}\.db|env-[A-Za-z0-9]{8}\.env"
         if PRODUCTS[key].is_openlist:
             kinds += r"|openlist-state-[A-Za-z0-9]{8}\.tar\.gz"
         targets[Path(PRODUCTS[key].backup_dir)] = re.compile(kinds)
@@ -417,7 +417,7 @@ def mountpoints() -> tuple[Path, ...]:
         return re.sub(r"\\([0-7]{3})", lambda match: chr(int(match[1], 8)), text)
 
     result = []
-    for line in Path("/proc/self/mountinfo").read_text(encoding="utf-8").splitlines():
+    for line in Path("/proc/self/mountinfo").read_text(encoding="utf-8", errors="surrogateescape").splitlines():
         parts = line.split()
         if len(parts) < 7 or "-" not in parts:
             raise UninstallError("无法完整核对挂载点；不删除数据")
@@ -443,7 +443,7 @@ def purge_preflight(editions: tuple[str, ...], containers: dict, selected: dict,
     for root in roots:
         checked_path(root)
         if any(point == root or point.is_relative_to(root) for point in points):
-            raise UninstallError("数据目录下仍有挂载点（可能是云盘/FUSE）；不递归删除、不强制卸载，请处理后重新预检")
+            raise UninstallError("数据目录下仍有挂载点（可能是 CloudDrive2/FUSE 云盘挂载）；请先在“服务启停管理”停止对应网关（或手工卸载）后再执行卸载，确保不误删云端文件")
         for name, item in containers.items():
             if name not in selected and mount_overlaps(item, root):
                 raise UninstallError("其他容器正在使用待删除的数据；停止")

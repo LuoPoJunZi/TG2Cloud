@@ -43,7 +43,9 @@ def folder_name(title: str, chat: int, suffix: str = "") -> str:
         cleaned.append(
             " " if c.isspace() or category == "Cc" or c in '/\\:%<>|"*?' else c
         )
-    text = " ".join("".join(cleaned).split()).strip(" .") or f"来源-{abs(chat)}"
+    text = unicodedata.normalize(
+        "NFC", " ".join("".join(cleaned).split()).strip(" .")
+    ) or f"来源-{abs(chat)}"
     # Keep combining marks with their preceding character when truncating.
     clusters = []
     for c in text:

@@ -156,7 +156,7 @@ def main(argv=None):
         else:
             migrate(manager, args.nginx_container, args.email, log)
         return 0
-    except KeyboardInterrupt:
+    except (KeyboardInterrupt, EOFError):
         log("代理操作已中断；请先检查状态或恢复事务，不自动重复签发。")
         return 130
     except (ValueError, RuntimeError, OSError, TimeoutError) as exc:
@@ -206,9 +206,13 @@ def export_plan(args, manager, state, log):
 
 def recover(manager, name, log):
     from tg2cloud.deployment.proxy.external_config import checksum
+    from tg2cloud.deployment.proxy.external_entry import CRON, CRON_CONTENT
     from tg2cloud.deployment.proxy.external_transaction import read
     root = Path(PROXY_ROOT)
-    context = json.loads(read(root / "state/external-context.json"))
+    raw_context = read(root / "state/external-context.json")
+    if raw_context is None:
+        raise ValueError("缺少外部代理事务上下文文件 external-context.json；请先人工核对代理目录后再操作。")
+    context = json.loads(raw_context)
     adapter = ExternalEntry(manager, context)
     if not name or name != context["identity"]["name"]:
         raise ValueError("恢复必须显式指定与事务相同的 --nginx-container。")
@@ -230,6 +234,8 @@ def recover(manager, name, log):
         else:
             transaction.rollback()
             adapter.docker.reload(item)
+            if state.get("version") != 3 and CRON.exists() and read(CRON) == CRON_CONTENT.encode():
+                CRON.unlink(missing_ok=True)
         transaction.finish()
         log("受管文件事务已恢复；没有恢复整目录或覆盖其他站点。")
 

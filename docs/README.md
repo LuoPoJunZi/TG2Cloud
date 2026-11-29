@@ -37,6 +37,7 @@
 
 ## 开发与发布
 
+- [v1.6.1 发布与兼容记录](development/V161-ACCEPTANCE.md)：升级、快照、转存取消与监听维护。
 - [v1.6.0 发布与兼容记录](development/V160-ACCEPTANCE.md)：文档整合、源码／镜像／Compose 发布核验及尚未执行的实机范围。
 - [v1.5.9 发布与兼容记录](development/V159-ACCEPTANCE.md)：下载无进度保护、就绪降级与排队原因。
 - [v1.5.8 发布与兼容记录](development/V158-ACCEPTANCE.md)：两种部署的共享兼容、Compose 管理与安全维护；实机验收安排在发布后。

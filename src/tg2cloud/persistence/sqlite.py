@@ -137,6 +137,19 @@ class TaskDB:
                 self._conn.execute("ROLLBACK")
                 raise
 
+    def release_upload_slot(self, task_id: int) -> None:
+        """Release any non-active quota_slots entry left on early upload exit."""
+        with self._lock:
+            self._conn.execute(
+                """DELETE FROM quota_slots WHERE task_id=? AND NOT EXISTS (
+                    SELECT 1 FROM tasks WHERE id=? AND state IN (
+                        'reserved', 'downloading', 'streaming',
+                        'uploading', 'verifying', 'finalizing'
+                    )
+                )""",
+                (task_id, task_id),
+            )
+
     def change_family_user(self, admin_id: int, request: dict) -> dict:
         from tg2cloud.persistence.users import change
         with self._lock:
@@ -210,6 +223,10 @@ class TaskDB:
                     self._conn.execute("ROLLBACK")
                     return False
                 now = time.time()
+                self._conn.execute(
+                    "INSERT OR IGNORE INTO quota_ledger(task_id,user_id,bytes) VALUES(?,?,?)",
+                    (task_id, sender_id, task["file_size"]),
+                )
                 if fresh_path:
                     for key in ("remote_path", "remote_temp_path", "remote_final_path"):
                         if task.get(key):
@@ -414,6 +431,21 @@ class TaskDB:
         with self._lock:
             return self._conn.execute(
                 "SELECT 1 FROM tasks WHERE chat_id=? AND message_id=? LIMIT 1",
+                (chat_id, message_id),
+            ).fetchone() is not None
+
+    def has_received_message(self, chat_id: int, message_id: int) -> bool:
+        """Check whether a bot message already produced a task or active plan."""
+        if self.has_message(chat_id, message_id):
+            return True
+        with self._lock:
+            exists = self._conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='transfer_plans' LIMIT 1"
+            ).fetchone()
+            if not exists:
+                return False
+            return self._conn.execute(
+                "SELECT 1 FROM transfer_plans WHERE identity='bot' AND chat=? AND message=? AND status!='ignored' LIMIT 1",
                 (chat_id, message_id),
             ).fetchone() is not None
 
@@ -733,7 +765,9 @@ class TaskDB:
                 self._conn.execute("ROLLBACK")
                 raise
 
-    def request_stream(self, task_id: int) -> tuple[str, dict[str, Any] | None]:
+    def request_stream(
+        self, task_id: int, *, sender_id: int | None = None
+    ) -> tuple[str, dict[str, Any] | None]:
         """Switch an idle/retryable download to explicit streaming mode."""
         with self._lock:
             self._conn.execute("BEGIN IMMEDIATE")
@@ -745,17 +779,39 @@ class TaskDB:
                     self._conn.execute("ROLLBACK")
                     return "missing", None
                 task = dict(row)
+                if sender_id is not None and task["sender_id"] != sender_id:
+                    self._conn.execute("ROLLBACK")
+                    return "missing", None
+                if needs_review(task):
+                    self._conn.execute("ROLLBACK")
+                    return "review_required", task
                 if task["cancel_requested"] or task["state"] not in {"queued", "download_failed"}:
                     self._conn.execute("ROLLBACK")
                     return "invalid", task
                 if task.get("local_path"):
                     self._conn.execute("ROLLBACK")
                     return "retained", task
-                if task["state"] == "download_failed" and not can_transition(
-                    "download_failed", "queued"
-                ):
-                    raise ValueError("状态机不允许失败任务重新排队")
                 now = time.time()
+                if task["state"] == "download_failed":
+                    if not can_transition("download_failed", "queued"):
+                        raise ValueError("状态机不允许失败任务重新排队")
+                    from tg2cloud.persistence.quotas import QuotaExceeded, admit
+                    try:
+                        admit(
+                            self._conn,
+                            task["sender_id"],
+                            task["file_size"],
+                            now,
+                            self.feature_settings()["timezone"],
+                            task_id=task_id,
+                        )
+                    except QuotaExceeded:
+                        self._conn.execute("ROLLBACK")
+                        return "quota_exceeded", task
+                    self._conn.execute(
+                        "INSERT OR IGNORE INTO quota_ledger(task_id,user_id,bytes) VALUES(?,?,?)",
+                        (task_id, task["sender_id"], task["file_size"]),
+                    )
                 self._conn.execute(
                     """UPDATE tasks SET state='queued', transfer_mode='stream',
                     downloaded_bytes=0, uploaded_bytes=0, download_retries=0,
@@ -843,6 +899,15 @@ class TaskDB:
     def recover(self, download_dir: Path, *, task_id: int | None = None) -> dict[str, int]:
         recovered = {"queued": 0, "waiting_upload": 0, "failed": 0}
         with self._lock:
+            self._conn.execute(
+                """DELETE FROM quota_slots WHERE (? IS NULL OR task_id=?) AND NOT EXISTS (
+                    SELECT 1 FROM tasks WHERE id=quota_slots.task_id AND state IN (
+                        'reserved', 'downloading', 'streaming',
+                        'uploading', 'verifying', 'finalizing'
+                    )
+                )""",
+                (task_id, task_id),
+            )
             rows = self._conn.execute(
                 """
                 SELECT * FROM tasks
@@ -867,7 +932,10 @@ class TaskDB:
                     self._conn.execute(
                         """
                         UPDATE tasks SET state='queued', local_path=NULL,
-                            downloaded_bytes=0, upload_retries=0,
+                            downloaded_bytes=0, uploaded_bytes=0,
+                            download_retries=CASE WHEN read_identity LIKE 'listener:%'
+                                THEN download_retries ELSE 0 END,
+                            upload_retries=0,
                             wait_reason='流式任务在服务重启后自动重新排队',
                             next_retry_at=0, updated_at=?
                         WHERE id=?

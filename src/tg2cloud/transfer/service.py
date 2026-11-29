@@ -72,6 +72,8 @@ class TaskService:
         self.snapshot: ResourceSnapshot | None = None
         self.destination_healthy = False
         self.destination_last_checked = 0.0
+        self._destination_checked_monotonic: float | None = None
+        self._destination_checked_wall: float | None = None
         self.destination_scope = "unknown"
         self.destination_error = "尚未检查"
         self.destination_failure_kind = ""

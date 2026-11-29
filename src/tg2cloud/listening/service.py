@@ -14,7 +14,7 @@ from tg2cloud.domain.source_directories import media_directory
 from tg2cloud.listening import account, rules
 from tg2cloud.listening.transport import FLOOD_WAITS, DownloadBackoff, download_scope
 from tg2cloud.monitoring.observations import record_event
-from tg2cloud.persistence.plans import Plans
+from tg2cloud.persistence.plans import Plans, trim_events
 
 BATCH = 100
 LOOKBACK = 6 * 3600
@@ -97,7 +97,13 @@ def source_error(exc):
 async def verified_chat(client, reference):
     from telethon.tl import types
 
-    entity = await client.get_entity(reference)
+    try:
+        entity = await client.get_entity(reference)
+    except ValueError:
+        if not isinstance(reference, int) or not callable(getattr(client, "get_dialogs", None)):
+            raise
+        await client.get_dialogs(limit=200)
+        entity = await client.get_entity(reference)
     if (
         not isinstance(entity, (types.Channel, types.Chat))
         or getattr(entity, "left", True)
@@ -385,14 +391,15 @@ class Listener:
                 return True
             await self.close()  # Telethon may have exhausted its reconnect attempts.
         stack = ExitStack()
+        candidate = None
         try:
             path = stack.enter_context(account.session_lock(self.owner.settings))
             if not path.with_suffix(".session").is_file():
                 raise ListenerReadError("未登录；请先在 Linux 终端授权")
-            self.client = account.client(self.owner.settings, path)
-            me = await connected_identity(self.client)
+            candidate = account.client(self.owner.settings, path)
+            me = await connected_identity(candidate)
             if account.state(self.db) != value or self.owner._stop.is_set():
-                await self.close()
+                await candidate.disconnect()
                 stack.close()
                 return False
             if (
@@ -401,14 +408,19 @@ class Listener:
                 or me.id != value["account"]
             ):
                 raise ListenerReadError("授权失效或个人账号不匹配")
-            self._session = stack
             if account.write_state(self.db, expected=value, status="正常监听", cooldown_until=0) is None:
-                await self.close()
+                await candidate.disconnect()
+                stack.close()
                 return False
+            self.client = candidate
+            self._session = stack
             return True
         except BaseException:
             try:
-                await self.close()
+                if candidate is not None and candidate is not self.client:
+                    await candidate.disconnect()
+                elif self.client is not None:
+                    await self.close()
             finally:
                 stack.close()
             raise
@@ -475,6 +487,11 @@ class Listener:
 
     async def _resolve(self, reference):
         reference = reference.strip()
+        if "?" in reference:
+            reference = reference.split("?", 1)[0]
+        reference = reference.rstrip("/")
+        if reference.startswith(("t.me/", "telegram.me/")):
+            reference = "https://" + reference
         if reference.lstrip("-").isdigit():
             reference = int(reference)
         elif reference.startswith(("https://t.me/+", "https://t.me/joinchat/")):
@@ -488,6 +505,17 @@ class Listener:
             if not isinstance(invite, ChatInviteAlready):
                 raise ListenerReadError("尚未加入该来源；请先在个人 Telegram 中申请加入")
             reference = invite.chat
+        elif reference.startswith("https://t.me/c/"):
+            parts = reference[len("https://t.me/c/"):].split("/")
+            if parts[0].isdigit():
+                from telethon.tl.types import PeerChannel
+                from telethon.utils import get_peer_id
+
+                reference = get_peer_id(PeerChannel(int(parts[0])))
+        elif reference.startswith("https://t.me/"):
+            parts = [part for part in reference[len("https://t.me/"):].split("/") if part]
+            if parts:
+                reference = parts[0]
         entity = await verified_chat(self.client, reference)
         latest = await self.client.get_messages(entity, limit=1)
         return entity, latest
@@ -588,7 +616,10 @@ class Listener:
         ).fetchone():
             return
         if c.execute("SELECT count(*) FROM listener_events").fetchone()[0] >= 20000:
-            raise ReceiveLimited("接收记录达到上限，暂停推进；请处理待确认记录")
+            with self.plans.transaction(self.admin, admin=True):
+                trim_events(c, limit=20000, batch=1000)
+            if c.execute("SELECT count(*) FROM listener_events").fetchone()[0] >= 20000:
+                raise ReceiveLimited("接收记录达到上限，暂停推进；请处理待确认记录")
         item, matched, reason, naming = self.preview(source, message, caption)
         if not matched:
             self.journal(source, message.id, reason, attachment=item["attachment"])
@@ -647,16 +678,33 @@ class Listener:
                 (source["id"],),
             )
         # Ascending pages, never a live-event maximum watermark. A batch is bounded.
+        iter_kwargs = {
+            "min_id": source["cursor"],
+            "reverse": True,
+            "limit": BATCH + 10,
+        }
+        cutoff = datetime.now(timezone.utc) - timedelta(seconds=LOOKBACK)
+        if source["cursor"] and source.get("polled_at") and source["polled_at"] < cutoff.timestamp():
+            boundary = await client.get_messages(source["chat"], limit=1, offset_date=cutoff)
+            if boundary:
+                iter_kwargs["min_id"] = max(source["cursor"], boundary[0].id)
+        if not source["cursor"]:
+            iter_kwargs["offset_date"] = cutoff
         messages = [
             m
             async for m in client.iter_messages(
                 source["chat"],
-                min_id=source["cursor"],
-                offset_date=datetime.now(timezone.utc) - timedelta(seconds=LOOKBACK),
-                reverse=True,
-                limit=BATCH + 10,
+                **iter_kwargs,
             )
         ]
+        if iter_kwargs["min_id"] > source["cursor"]:
+            with self.plans.transaction(self.admin, admin=True):
+                if not self._poll_current(source, client):
+                    return
+                self.db._conn.execute(
+                    "UPDATE listener_sources SET cursor=MAX(cursor,?),gap=1 WHERE id=?",
+                    (iter_kwargs["min_id"], source["id"]),
+                )
         if len(messages) > BATCH:
             tail = getattr(messages[BATCH - 1], "grouped_id", None)
             messages = messages[:BATCH] + (
@@ -672,9 +720,7 @@ class Listener:
             if not self._poll_current(source, client):
                 return
             latest = self.plans.source(self.admin, source["id"])
-            if time.time() - m.date.timestamp() > LOOKBACK:
-                self.journal(source, m.id, "超过 6 小时补拉窗口，存在缺口")
-            else:
+            if time.time() - m.date.timestamp() <= LOOKBACK:
                 await self.receive(latest, m, message_caption(m, captions))
             with self.plans.transaction(self.admin, admin=True):
                 if not self._poll_current(source, client):
@@ -737,7 +783,11 @@ class Listener:
         elif isinstance(exc, (TimeoutError, asyncio.TimeoutError)):
             status = "来源读取超时，60 秒后重查；保留已登记进度，其他来源继续"
         elif isinstance(exc, ValueError):
-            status, paused = "规则或计划配置无效，已暂停；请核对后启用", True
+            detail = str(exc).lower()
+            if "entity" in detail or "peer" in detail:
+                status, paused = "无法解析来源实体，已暂停；请确认账号仍在来源中后重新启用", True
+            else:
+                status, paused = "规则或计划配置无效，已暂停；请核对后启用", True
         else:
             status = "网络或接收持久化失败，60 秒后重查；未推进失败消息"
         with self.db._lock:

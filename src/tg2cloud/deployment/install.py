@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import shlex
 import tempfile
 from contextlib import contextmanager
@@ -188,10 +189,27 @@ def apply_base(plan: Plan, release: releases.Release, source: Path, session: Loc
             raise RuntimeError("基础安装/升级失败；请核对现有安装器的回退结果和备份，不假定已恢复")
     architecture.check_container(session, instance.product.bot_container, require_running=True)
     architecture.check_container(session, instance.product.storage_container, require_running=True)
-    if instance.present and configuration.regular_private(instance.directory / ".env") != instance.raw_config:
-        if plan.feedback is not None:
-            plan.feedback.checks["config"] = "failed"
-        raise RuntimeError("升级后 .env 字节发生变化，停止后续操作；请核对备份")
+    if instance.present:
+        updated_raw = configuration.regular_private(instance.directory / ".env")
+        normalized_original = re.sub(rb"(?m)\r$", b"", instance.raw_config)
+        allowed_diff = updated_raw in (instance.raw_config, normalized_original)
+        if not allowed_diff and instance.product.key == "clouddrive2" and re.fullmatch(
+            r"host|container:[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", instance.gateway_network_mode
+        ):
+            expected = normalized_original
+            url = configuration.encoded("http://127.0.0.1:19798/dav").encode()
+            for key in (b"WEBDAV_URL_B64", b"CD2_WEBDAV_URL_B64"):
+                value = key + b"=" + url
+                expected, count = re.subn(b"(?m)^" + key + b"=[^\n]*$", value, expected)
+                if not count:
+                    if expected and not expected.endswith(b"\n"):
+                        expected += b"\n"
+                    expected += value + b"\n"
+            allowed_diff = updated_raw == expected
+        if not allowed_diff:
+            if plan.feedback is not None:
+                plan.feedback.checks["config"] = "failed"
+            raise RuntimeError("升级后 .env 字节发生变化，停止后续操作；请核对备份")
     if instance.present and plan.feedback is not None:
         plan.feedback.checks["config"] = "ok"
     upgrade.record_release(instance.directory, release)
@@ -220,8 +238,9 @@ def execute_plan(
         if instance.present:
             current = instances.discover(instance.product, instances.docker_inventory(session), session, log, install_dir=str(instance.directory))
             if (current.raw_config != instance.raw_config or current.version != instance.version
-                    or current.gateway_image != instance.gateway_image):
-                raise ValueError("预览之后实例配置/版本已变更；停止，重新预检")
+                    or current.gateway_image != instance.gateway_image
+                    or current.gateway_network_mode != instance.gateway_network_mode):
+                raise ValueError("预览之后实例配置、版本或网关网络已变更；停止，重新预检")
             upgrade.assert_unmodified(current, old_source)
         else:
             current = instances.discover(instance.product, instances.docker_inventory(session), session, log, install_dir=str(instance.directory))

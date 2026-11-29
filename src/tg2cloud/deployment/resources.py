@@ -111,9 +111,8 @@ nearest_existing() {
 directory_kib() {
   local value=""
   if [[ -d "$1" ]]; then
-    value="$(timeout 5s du -skx -- "$1" 2>/dev/null | awk 'NR == 1 {print $1}')" \
-      || return 1
-    [[ "$value" =~ ^[0-9]+$ ]] || return 1
+    value="$({ timeout 5s du -skx --exclude="$install_dir/clouddrive/mounts" -- "$1" 2>/dev/null || true; } | awk 'NR == 1 {print $1}')"
+    [[ "$value" =~ ^[0-9]+$ ]] || value="0"
   fi
   printf '%s\n' "${value:-0}"
 }

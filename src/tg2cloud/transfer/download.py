@@ -12,6 +12,7 @@ from tg2cloud.domain.errors import (
 from tg2cloud.domain.naming import (
     safe_file_name,
 )
+from tg2cloud.domain.states import FAILED_STATES
 from tg2cloud.transfer.watchdog import DownloadGuard
 
 
@@ -99,6 +100,12 @@ async def _download_one(self, task_id: int) -> None:
                     wait_reason=None,
                     next_retry_at=0,
                 )
+                download_tasks = getattr(self, "download_tasks", None)
+                if download_tasks is not None:
+                    download_tasks.pop(task_id, None)
+                progress = getattr(self, "_progress", None)
+                if progress is not None:
+                    progress.pop(task_id, None)
                 await self._notify(
                     f"⬇️ 下载完成，等待上传\n任务：#{task_id}\n"
                     f"文件：{task['file_name']}"
@@ -165,7 +172,18 @@ async def _download_one(self, task_id: int) -> None:
         )
     except asyncio.CancelledError:
         current = self.db.get(task_id)
-        if current and current["state"] not in {"cancelled", "completed", "confirmed", "cleanup_pending"}:
+        if current and current["state"] not in {
+            "cancelled",
+            "completed",
+            "confirmed",
+            "cleanup_pending",
+            "queued",
+            "waiting_upload",
+            "uploading",
+            "verifying",
+            "finalizing",
+            *FAILED_STATES,
+        }:
             if final_path.is_file() and final_path.stat().st_size == int(task["file_size"]):
                 self.db.transition(task_id, "waiting_upload", local_path=str(final_path))
             else:

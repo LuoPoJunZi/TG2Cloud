@@ -79,10 +79,31 @@ def profile(value: dict | None = None) -> dict:
     return result
 
 
+_CN_DIGITS = {"零": 0, "〇": 0, "一": 1, "二": 2, "两": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9}
+
+
+def _parse_season_number(numeral: str) -> int | None:
+    if numeral.isdigit():
+        return int(numeral)
+    if numeral == "十":
+        return 10
+    if "十" in numeral:
+        head, tail = numeral.split("十", 1)
+        tens = 1 if not head else _CN_DIGITS.get(head)
+        ones = 0 if not tail else _CN_DIGITS.get(tail)
+        return None if tens is None or ones is None else tens * 10 + ones
+    return _CN_DIGITS.get(numeral) if len(numeral) == 1 else None
+
+
+def _episode_number(value: str) -> str:
+    index = value.find("E")
+    return value[index:] if index != -1 else value
+
+
 def fields(text: str) -> dict[str, str]:
     text = unicodedata.normalize("NFC", text[:8192])
     found = {key: "" for key in FIELDS}
-    season = re.search(r"第\s*(\d{1,3})\s*季|\bS(\d{1,3})(?=E|\b)", text, re.IGNORECASE)
+    season = re.search(r"第\s*(\d{1,3}|[零〇一二两三四五六七八九十]{1,3})\s*季|\bS(\d{1,3})(?=E|\b)", text, re.IGNORECASE)
     episode = re.search(
         r"第\s*(\d{1,4})\s*[集话話]|\b(?:S\d{1,3})?E(?:P)?[ .]?(\d{1,4})\b",
         text,
@@ -90,7 +111,10 @@ def fields(text: str) -> dict[str, str]:
     )
     chapter = re.search(r"第\s*\d{1,4}\s*[讲講章课課]", text)
     if season:
-        found["season"] = "S" + str(int(next(s for s in season.groups() if s))).zfill(2)
+        raw_season = next(s for s in season.groups() if s)
+        parsed = _parse_season_number(raw_season)
+        if parsed is not None:
+            found["season"] = "S" + str(parsed).zfill(2)
     if episode:
         found["episode"] = (
             (found["season"] or "")
@@ -150,9 +174,10 @@ def name_plan(
     data["title"] = title
     proposed, basis = compatible, "兼容命名（有效原名优先，说明与默认名兜底）"
     own, description = fields(original), fields(cleaned)
-    ambiguous = any(
-        own[key] and description[key] and own[key] != description[key]
-        for key in ("episode", "chapter")
+    ambiguous = bool(
+        (own["season"] and description["season"] and own["season"] != description["season"])
+        or (own["episode"] and description["episode"] and _episode_number(own["episode"]) != _episode_number(description["episode"]))
+        or (own["chapter"] and description["chapter"] and own["chapter"] != description["chapter"])
     )
     if options["mode"] == "caption" and ambiguous:
         title = ""  # Conflicting episode/chapter facts must not replace a meaningful original.
@@ -161,13 +186,21 @@ def name_plan(
         if options["mode"] == "template":
             # Strip only explicit episode/chapter tokens already extracted, never infer from sequence.
             stem = re.sub(
-                r"第\s*\d+\s*[季集话話讲講章课課]|\bS\d+E\d+\b|\bE\d+\b",
+                r"第\s*(?:\d{1,4}|[零〇一二两三四五六七八九十]{1,3})\s*[季集话話讲講章课課]|\bS\d{1,3}(?:E(?:P)?[ .]?\d{1,4})?\b|\bE(?:P)?[ .]?\d{1,4}\b",
                 "",
                 title,
                 flags=re.IGNORECASE,
             ).strip()
             data["title"] = stem or title
-            stem = re.sub(r"\{([^{}]+)\}", lambda m: data[m[1]], options["template"])
+            render_data = dict(data)
+            if (
+                "{season}" in options["template"]
+                and "{episode}" in options["template"]
+                and render_data["season"]
+                and render_data["episode"].startswith(render_data["season"])
+            ):
+                render_data["episode"] = render_data["episode"][len(render_data["season"]):]
+            stem = re.sub(r"\{([^{}]+)\}", lambda m: render_data[m[1]], options["template"])
             stem = re.sub(r"([|·_-])\s+(?:[|·_-]\s*)+", r"\1 ", stem)
             stem = re.sub(r"\s+", " ", stem).strip(" -_·|")
             # A missing template slot may omit optional metadata, never a member's chapter.

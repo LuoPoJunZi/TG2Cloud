@@ -11,7 +11,8 @@ cd "$INSTALL_DIR"
 
 case "${1:-status}" in
   status)
-    docker exec "$OPENLIST_CONTAINER" ./openlist admin \
+    docker exec "$OPENLIST_CONTAINER" ./openlist admin 2>&1 \
+      | sed -E $'s/\\x1B\\[[0-9;]*[mK]//g' \
       | sed -nE 's/^.*Admin user.s username:[[:space:]]*/TG2CLOUD_OPENLIST_ADMIN_USERNAME=/p'
     ;;
   reset-random)

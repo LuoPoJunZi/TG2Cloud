@@ -179,7 +179,14 @@ class GitHub:
             for run in value["workflow_runs"]:
                 identities[validate_run(run)["id"]] = run
             if len(value["workflow_runs"]) < 100:
-                if len(identities) < expected:
+                latest_total = max(expected, int(value.get("total_count", expected)))
+                if page > 1 and (latest_total > expected or len(identities) < latest_total):
+                    head_status, head_value = self.request("GET", "/actions/runs?per_page=100&page=1")
+                    if head_status == 200:
+                        latest_total = max(latest_total, int(head_value.get("total_count", latest_total)))
+                        for run in head_value["workflow_runs"]:
+                            identities[validate_run(run)["id"]] = run
+                if len(identities) < latest_total:
                     raise CleanupError("Run inventory changed or is incomplete; retry before deleting")
                 return ordered(identities.values())
         raise CleanupError("Run inventory exceeds this maintenance window; no deletion started")
@@ -302,6 +309,8 @@ def main(argv=None):
     parser.add_argument("--apply", action="store_true", help="Only allowed by a verified workflow event")
     args = parser.parse_args(argv)
     directory = ROOT / "build/actions-cleanup"
+    if not args.apply and directory.exists():
+        directory = ROOT / f"build/actions-cleanup-preview-{os.getpid()}-{int(time.time())}"
     try:
         executable = shutil.which("gh")
         if not executable:

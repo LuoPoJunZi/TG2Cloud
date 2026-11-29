@@ -13,6 +13,7 @@ import re
 import shlex
 import shutil
 import sqlite3
+import stat
 import tempfile
 import uuid
 from contextlib import closing
@@ -42,12 +43,36 @@ def mountpoints() -> set[Path]:
     return result
 
 
+def _restore_sidecar_ownership(source: Path, uid: int, gid: int) -> None:
+    """Restore container ownership if root created WAL/SHM sidecars."""
+    if os.name != "posix" or uid == 0:
+        return
+    for suffix in ("-wal", "-shm", "-journal"):
+        sidecar = source.with_name(source.name + suffix)
+        try:
+            fd = os.open(sidecar, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        except FileNotFoundError:
+            continue
+        try:
+            info = os.fstat(fd)
+            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+                raise ValueError("SQLite 旁文件类型或链接数异常")
+            if info.st_uid == 0:
+                os.fchown(fd, uid, gid)
+        finally:
+            os.close(fd)
+
+
 def active_tasks(directory: Path) -> int:
     database = database_path(directory / "data", require_existing=True)
     if database.is_symlink() or database.resolve() != database or not database.is_file():
         raise ValueError("业务数据库缺失或经过链接，无法确认备份条件")
-    with closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True, timeout=5)) as conn:
-        return conn.execute("SELECT count(*) FROM tasks WHERE state IN (?, ?, ?, ?, ?, ?, ?)", ACTIVE).fetchone()[0]
+    db_stat = database.stat()
+    try:
+        with closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True, timeout=5)) as conn:
+            return conn.execute("SELECT count(*) FROM tasks WHERE state IN (?, ?, ?, ?, ?, ?, ?)", ACTIVE).fetchone()[0]
+    finally:
+        _restore_sidecar_ownership(database, db_stat.st_uid, db_stat.st_gid)
 
 
 def selected_files(instance) -> dict[str, Path]:
@@ -213,7 +238,11 @@ def create(instance, session, destination: Path) -> Path:
                     with source.open("rb") as reader:
                         sqlite = reader.read(16) == b"SQLite format 3\x00"
                     if sqlite:
-                        backup_database(source, target)
+                        source_stat = source.stat()
+                        try:
+                            backup_database(source, target)
+                        finally:
+                            _restore_sidecar_ownership(source, source_stat.st_uid, source_stat.st_gid)
                     else:
                         if name.endswith((".db", ".session")):
                             raise ValueError("数据库／Session 格式不正确，未生成备份")

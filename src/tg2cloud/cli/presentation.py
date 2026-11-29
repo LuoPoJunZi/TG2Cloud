@@ -129,8 +129,17 @@ class OperationReport:
             lines.append("在“业务就绪检查”查看近期连接、调度和容量；冷却中不重复探测。")
         if self.checks.get("webdav") != "ok":
             lines.append("先完成网关挂载和专用账号配置，再选择“WebDAV 验收”；需要确认，会创建并清理随机测试文件。")
-        lines += ["向 Bot 转发一个自有小文件，查看任务结果，并在云存储官方客户端核对文件。",
-                  "WebDAV 大小复验不等于哈希校验或云盘官方最终入库。", "本地管理：tg2cloud"]
+        from tg2cloud.deployment import runtime
+        local_manage = (
+            "本地管理：tg2cloud"
+            if (self.cli is not None or runtime.COMMAND.exists())
+            else "本地管理：可使用安装目录内 ./manage.sh 或重新执行在线安装入口"
+        )
+        lines += [
+            "向 Bot 转发一个自有小文件，查看任务结果，并在云存储官方客户端核对文件。",
+            "WebDAV 大小复验不等于哈希校验或云盘官方最终入库。",
+            local_manage,
+        ]
         log("\n".join(lines))
 
 

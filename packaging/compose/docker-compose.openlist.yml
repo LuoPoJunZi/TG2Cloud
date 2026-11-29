@@ -6,7 +6,7 @@ services:
     environment:
       TZ: ${TZ:-Asia/Shanghai}
       UMASK: "022"
-      OPENLIST_ADMIN_PASSWORD: ${OPENLIST_ADMIN_PASSWORD}
+      OPENLIST_ADMIN_PASSWORD: ${OPENLIST_ADMIN_PASSWORD:-}
     volumes:
       - ./openlist/data:/opt/openlist/data
     ports:

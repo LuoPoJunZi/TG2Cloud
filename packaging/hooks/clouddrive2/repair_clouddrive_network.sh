@@ -9,6 +9,16 @@ BOT_CONTAINER="tg2cloud-clouddrive2-bot"
 CD2_MANAGED_CONTAINER="tg2cloud-clouddrive2"
 DOCKER_NETWORK="tg2cloud-clouddrive2-net"
 MODE="${1:-full}"
+REPAIR_TEMP_ENV=""
+ENV_STAGE=""
+
+cleanup_temp_env() {
+  [[ -z "${REPAIR_TEMP_ENV:-}" ]] || rm -f -- "$REPAIR_TEMP_ENV"
+  [[ -z "${ENV_STAGE:-}" ]] || rm -f -- "$ENV_STAGE"
+}
+trap cleanup_temp_env EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 log() {
   printf '[TG2Cloud-REPAIR] %s\n' "$*"
@@ -21,23 +31,45 @@ fail() {
   exit 1
 }
 
+read_env_value_fallback() {
+  local file="$1" primary="$2" legacy="$3" value=""
+  value="$(awk -F= -v k="$primary" '$1==k {sub(/^[^=]*=/,""); print; exit}' "$file")"
+  if [[ -z "$value" && -n "$legacy" ]]; then
+    value="$(awk -F= -v k="$legacy" '$1==k {sub(/^[^=]*=/,""); print; exit}' "$file")"
+  fi
+  printf '%s' "$value"
+}
+
+update_env_keys() {
+  ENV_STAGE="$(mktemp "$INSTALL_DIR/.env-repair-XXXXXXXX")" || return 1
+  sed 's/\r$//' "$INSTALL_DIR/.env" > "$ENV_STAGE" || return 1
+  local key value
+  while (( $# )); do
+    key="$1"; value="$2"; shift 2
+    if grep -q "^$key=" "$ENV_STAGE"; then
+      sed -i "s|^$key=.*$|$key=$value|" "$ENV_STAGE" || return 1
+    else
+      if [[ -s "$ENV_STAGE" && "$(tail -c 1 "$ENV_STAGE" | wc -l)" -eq 0 ]]; then
+        printf '\n' >> "$ENV_STAGE" || return 1
+      fi
+      printf '%s=%s\n' "$key" "$value" >> "$ENV_STAGE" || return 1
+    fi
+  done
+  mv -f -- "$ENV_STAGE" "$INSTALL_DIR/.env" || return 1
+  ENV_STAGE=""
+}
+
 recover_webdav_credentials() {
-  local backup temp_env username_b64 password_b64 username password status
-  temp_env="$(mktemp /tmp/tg2cloud-webdav-credentials.XXXXXX)"
+  local backup username_b64 password_b64 username password status
+  REPAIR_TEMP_ENV="$(mktemp /tmp/tg2cloud-webdav-credentials.XXXXXX)"
   while IFS= read -r backup; do
     [[ -n "$backup" ]] || continue
-    if ! tar -xOf "$backup" ./.env > "$temp_env" 2>/dev/null; then
+    if ! tar -xOf "$backup" ./.env > "$REPAIR_TEMP_ENV" 2>/dev/null; then
       continue
     fi
-    sed -i 's/\r$//' "$temp_env"
-    username_b64="$(
-      awk -F= '$1=="CD2_WEBDAV_USERNAME_B64" {sub(/^[^=]*=/,""); print; exit}' \
-        "$temp_env"
-    )"
-    password_b64="$(
-      awk -F= '$1=="CD2_WEBDAV_PASSWORD_B64" {sub(/^[^=]*=/,""); print; exit}' \
-        "$temp_env"
-    )"
+    sed -i 's/\r$//' "$REPAIR_TEMP_ENV"
+    username_b64="$(read_env_value_fallback "$REPAIR_TEMP_ENV" WEBDAV_USERNAME_B64 CD2_WEBDAV_USERNAME_B64)"
+    password_b64="$(read_env_value_fallback "$REPAIR_TEMP_ENV" WEBDAV_PASSWORD_B64 CD2_WEBDAV_PASSWORD_B64)"
     [[ -n "$username_b64" && -n "$password_b64" ]] || continue
     username="$(printf '%s' "$username_b64" | base64 -d 2>/dev/null)" \
       || continue
@@ -51,13 +83,10 @@ recover_webdav_credentials() {
         http://127.0.0.1:19798/dav/ 2>/dev/null || true
     )"
     if [[ "$status" == "200" || "$status" == "207" ]]; then
-      sed -i \
-        "s|^CD2_WEBDAV_USERNAME_B64=.*$|CD2_WEBDAV_USERNAME_B64=$username_b64|" \
-        "$INSTALL_DIR/.env"
-      sed -i \
-        "s|^CD2_WEBDAV_PASSWORD_B64=.*$|CD2_WEBDAV_PASSWORD_B64=$password_b64|" \
-        "$INSTALL_DIR/.env"
-      rm -f -- "$temp_env"
+      update_env_keys WEBDAV_USERNAME_B64 "$username_b64" CD2_WEBDAV_USERNAME_B64 "$username_b64" \
+        WEBDAV_PASSWORD_B64 "$password_b64" CD2_WEBDAV_PASSWORD_B64 "$password_b64" || return 1
+      rm -f -- "$REPAIR_TEMP_ENV"
+      REPAIR_TEMP_ENV=""
       return 0
     fi
   done < <(
@@ -65,7 +94,8 @@ recover_webdav_credentials() {
       -printf '%T@ %p\n' 2>/dev/null \
       | sort -nr | cut -d' ' -f2-
   )
-  rm -f -- "$temp_env"
+  rm -f -- "$REPAIR_TEMP_ENV"
+  REPAIR_TEMP_ENV=""
   return 1
 }
 
@@ -178,19 +208,10 @@ if [[ "$CD2_NETWORK_MODE" == "host" || "$CD2_NETWORK_MODE" == container:* ]]; th
   install -m 600 "$COMPOSE_TMP" "$INSTALL_DIR/docker-compose.yml"
   rm -f -- "$COMPOSE_TMP"
 
-  sed -i 's/\r$//' "$INSTALL_DIR/.env"
   CD2_HOST_URL_B64="$(
     printf '%s' 'http://127.0.0.1:19798/dav' | base64 | tr -d '\n'
   )"
-  for url_key in WEBDAV_URL_B64 CD2_WEBDAV_URL_B64; do
-    if grep -q "^${url_key}=" "$INSTALL_DIR/.env"; then
-      sed -i "s|^${url_key}=.*$|${url_key}=$CD2_HOST_URL_B64|" \
-        "$INSTALL_DIR/.env"
-    else
-      printf '%s=%s\n' "$url_key" "$CD2_HOST_URL_B64" \
-        >> "$INSTALL_DIR/.env"
-    fi
-  done
+  update_env_keys WEBDAV_URL_B64 "$CD2_HOST_URL_B64" CD2_WEBDAV_URL_B64 "$CD2_HOST_URL_B64"
   docker compose config --quiet
   docker compose up -d --force-recreate "$BOT_SERVICE"
   CD2_ENDPOINT_HOST="127.0.0.1"

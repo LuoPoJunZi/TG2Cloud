@@ -81,7 +81,10 @@ def main(argv=None):
             ui = Terminal()
             interactive(ui)
         return 0
-    except (OSError, ValueError, EOFError):
+    except (KeyboardInterrupt, EOFError):
+        print("已退出命名预览。")
+        return 130
+    except (OSError, ValueError):
         print("命名预览失败：请核对 JSON 字段、长度和终端；不输出原始输入或异常内容。")
         return 1
     finally:

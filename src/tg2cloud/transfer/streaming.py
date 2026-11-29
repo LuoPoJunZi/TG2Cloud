@@ -14,8 +14,10 @@ from tg2cloud.domain.errors import (
 from tg2cloud.domain.naming import (
     safe_file_name,
 )
+from tg2cloud.domain.states import FAILED_STATES
 from tg2cloud.storage.policies import policy_for
 from tg2cloud.storage.rclone import MoveUncertainError
+from tg2cloud.transfer.upload import _reconcile_uncommitted_remote
 from tg2cloud.transfer.watchdog import DownloadGuard
 
 
@@ -216,15 +218,20 @@ async def _stream_one(self, task_id: int) -> None:
                     await asyncio.sleep(min(120, 3 ** (attempt + 1)))
         current = self.db.get(task_id) or task
         retained_remote = str(current.get("remote_path") or "")
+        extra = await _reconcile_uncommitted_remote(self, task_id, stream=True)
+        default_error = (
+            "流式传输重试次数已经用完"
+            + ("；" + last_failure if last_failure else "")
+            + "；使用 /retry 可重新开始"
+        )
         self.db.transition(
             task_id,
             "download_failed",
             local_path=None,
-            remote_path=retained_remote or None,
-            error="流式传输重试次数已经用完"
-                  + ("；" + last_failure if last_failure else "")
-                  + "；使用 /retry 可重新开始",
-            wait_reason=None,
+            remote_path=extra.pop("remote_path", retained_remote or None),
+            error=extra.pop("error", default_error),
+            wait_reason=extra.pop("wait_reason", None),
+            **extra,
         )
         await self._notify(
             f"❌ 流式传输失败\n任务：#{task_id}\n"
@@ -237,7 +244,14 @@ async def _stream_one(self, task_id: int) -> None:
         recorded_remote = (
             str(current.get("remote_path") or "") if current else ""
         )
-        if current and current["state"] not in {"cancelled", "cleanup_pending", "completed", "confirmed"}:
+        if current and current["state"] not in {
+            "cancelled",
+            "cleanup_pending",
+            "completed",
+            "confirmed",
+            "queued",
+            *FAILED_STATES,
+        }:
             self.db.transition(
                 task_id,
                 "queued",
@@ -249,6 +263,8 @@ async def _stream_one(self, task_id: int) -> None:
             )
         raise
     except Exception as exc:
+        if stream is not None:
+            await stream.abort()
         self.log.exception("任务 #%s 流式传输发生未处理异常", task_id)
         self.db.transition(
             task_id,

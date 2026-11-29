@@ -34,3 +34,8 @@ test('raw image markup is not executed',()=>{
   assert.match(renderMarkdown('<img src=x onerror=alert(1)>').html,/&lt;img/);
   assert.match(inline('![demo](/images/demo.png)'),/<img loading="lazy"/);
 });
+test('handles code pipes in table cells and markdown links in headings',()=>{
+  const out=renderMarkdown('# T\n\n## [文档指南](/faq/)\n\n| A | B |\n| --- | --- |\n| `x|y` | ok |');
+  assert.equal(out.headings[1].title,'文档指南');
+  assert.match(out.html,/<td><code>x\|y<\/code><\/td><td>ok<\/td>/);
+});

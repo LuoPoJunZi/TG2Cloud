@@ -130,6 +130,16 @@ async def _command_cancel(
     finally:
         self._cancelling.discard(task_id)
 
+def _hold_cancel_conflict(db, task):
+    from tg2cloud.domain.states import FAILED_STATES, can_transition
+    state = task["state"]
+    if state not in FAILED_STATES:
+        state = "upload_failed_retained" if can_transition(state, "upload_failed_retained") else "download_failed"
+    db.transition(task["id"], state, cancel_requested=0, failure_kind="remote_conflict",
+                  error="REMOTE_REVIEW: 远端文件归属待核对；保留本地与远端文件",
+                  wait_reason="请核对远端文件或使用 /recover 换名恢复")
+
+
 async def _cancel_task_command(
     self, event: ReplySink, parts: list[str]
 ) -> None:
@@ -161,10 +171,14 @@ async def _cancel_task_command(
         cancel_requested=1,
         wait_reason="取消清理待完成；失败后可再次 /cancel 或手动 /retry",
     )
-    running = self.download_tasks.get(task_id) or self.upload_tasks.get(task_id)
-    if running:
+    running_tasks = [
+        t for t in (self.download_tasks.get(task_id), self.upload_tasks.get(task_id))
+        if t is not None
+    ]
+    for running in running_tasks:
         running.cancel()
-        await asyncio.gather(running, return_exceptions=True)
+    if running_tasks:
+        await asyncio.gather(*running_tasks, return_exceptions=True)
     task = self.db.get(task_id)
     if task is None:
         await event.reply(
@@ -196,7 +210,48 @@ async def _cancel_task_command(
         str(task.get(key) or "")
         for key in ("remote_temp_path", "remote_final_path", "remote_path")
     )
+    remote_claimed = getattr(self.db, "remote_claimed", None)
+    owned_staging = []
     for remote_path in filter(None, remote_paths):
+        if callable(remote_claimed) and remote_claimed(remote_path, task_id):
+            _hold_cancel_conflict(self.db, task)
+            await event.reply(
+                self._format_operation_result(
+                    status="取消中止",
+                    operation="取消任务",
+                    note="远端路径受保护或已被其他任务占用，未删除远端文件",
+                    task=task,
+                )
+            )
+            return
+        staging = STAGING_PATTERN.fullmatch(remote_path.rsplit("/", 1)[-1])
+        if not staging or int(staging[1]) != task_id:
+            try:
+                exists = await self.rclone.exists(remote_path)
+            except Exception as exc:  # noqa: BLE001 - fail closed on remote cleanup
+                await event.reply(
+                    self._format_operation_result(
+                        status="取消中止",
+                        operation="取消任务",
+                        note=f"远端无法确认安全清理，本地副本已保留：{safe_failure(exc)}",
+                        task=task,
+                    )
+                )
+                return
+            if not exists:
+                continue
+            _hold_cancel_conflict(self.db, task)
+            await event.reply(
+                self._format_operation_result(
+                    status="取消中止",
+                    operation="取消任务",
+                    note="远端正式路径已存在文件，未执行删除；请人工核对或使用 /recover 换名恢复",
+                    task=self.db.get(task_id) or task,
+                )
+            )
+            return
+        owned_staging.append(remote_path)
+    for remote_path in owned_staging:
         try:
             if await self.rclone.exists(remote_path):
                 await self.rclone.remove(remote_path)
@@ -205,7 +260,7 @@ async def _cancel_task_command(
         except Exception as exc:  # noqa: BLE001 - fail closed on remote cleanup
             await event.reply(
                 self._format_operation_result(
-                status="取消中止",
+                    status="取消中止",
                     operation="取消任务",
                     note=f"远端无法确认安全清理，本地副本已保留：{safe_failure(exc)}",
                     task=task,

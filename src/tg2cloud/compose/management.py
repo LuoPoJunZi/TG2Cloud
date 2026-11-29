@@ -99,7 +99,7 @@ class ComposeManagement(Management):
 
     def external_webdav(self, instance):
         from tg2cloud.compose.webdav import open_menu
-        open_menu(self, self.recheck(instance))
+        return open_menu(self, self.recheck(instance))
 
     def control(self, instance):
         from tg2cloud.deployment.feature_settings import request

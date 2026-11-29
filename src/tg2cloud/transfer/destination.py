@@ -43,7 +43,10 @@ async def _probe_destination_once(self) -> None:
             self.destination_scope = "unknown"
             self.destination_error = "目录探测异常，请查看本机最近日志"
             self.log.exception("目的端探测异常")
-        self.destination_last_checked = time.time()
+        now_wall = time.time()
+        self.destination_last_checked = now_wall
+        self._destination_checked_monotonic = time.monotonic()
+        self._destination_checked_wall = now_wall
         self.destination_failure_kind = failure_kind
         if not self.destination_healthy:
             kind = "authentication" if failure_kind == "unauthorized" else failure_kind

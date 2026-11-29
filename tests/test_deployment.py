@@ -78,6 +78,32 @@ class DeploymentShellTests(unittest.TestCase):
                     self.assertEqual(result.returncode, 0, result.stderr.decode())
                     self.assertEqual(tuple(result.stdout.decode().splitlines()), expected)
 
+    def test_clouddrive_repair_appends_urls_after_unterminated_line(self):
+        script = (SOURCE / "packaging/hooks/clouddrive2/repair_clouddrive_network.sh").read_text(encoding="utf-8")
+        definitions = script.split("\nrecover_webdav_credentials() {", 1)[0]
+        harness = definitions + r"""
+INSTALL_DIR="$(cd -- "$1" && pwd -P)"
+update_env_keys WEBDAV_URL_B64 Zm9v CD2_WEBDAV_URL_B64 Zm9v
+"""
+        for original in (
+            b"# retained comment\r\nWEBDAV_TARGET=Videos",
+            b"# retained comment\r\nWEBDAV_TARGET=Videos\r\nWEBDAV_URL_B64=b2xk",
+        ):
+            with self.subTest(original=original), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory).resolve()
+                env = root / ".env"
+                env.write_bytes(original)
+                result = subprocess.run(
+                    [BASH, "-s", "--", bash_path(root)], input=harness.encode(),
+                    capture_output=True, timeout=20, check=False,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr.decode(errors="replace"))
+                self.assertEqual(
+                    env.read_bytes(),
+                    b"# retained comment\nWEBDAV_TARGET=Videos\nWEBDAV_URL_B64=Zm9v\nCD2_WEBDAV_URL_B64=Zm9v\n",
+                )
+                self.assertEqual(list(root.iterdir()), [env])
+
     def test_clouddrive_diagnostic_logs_redact_secrets(self) -> None:
         script = (SOURCE / "packaging/hooks/clouddrive2/manage.sh").read_text(
             encoding="utf-8"

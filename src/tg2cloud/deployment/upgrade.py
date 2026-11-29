@@ -2,10 +2,33 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import tempfile
 from pathlib import Path
 
 from tg2cloud.deployment import instances, payload, releases
+
+
+def _clouddrive_repair_compose(expected_text: str, network_mode: str) -> str:
+    """Reproduce repair_clouddrive_network.sh's bounded host/container network transform."""
+    output, in_bot, skip_list = [], False, False
+    for line in expected_text.splitlines():
+        if line.startswith("  tg2cloud-clouddrive2-bot:"):
+            in_bot = True
+        elif in_bot and line.startswith("networks:"):
+            in_bot = False
+        if in_bot and re.fullmatch(r"    (?:extra_hosts|networks):\s*", line):
+            skip_list = True
+            continue
+        if skip_list and line.startswith("      - "):
+            continue
+        skip_list = False
+        if in_bot and line.startswith("    network_mode:"):
+            continue
+        output.append(line)
+        if in_bot and re.fullmatch(r"    container_name:\s*tg2cloud-clouddrive2-bot\s*", line):
+            output.append(f"    network_mode: {network_mode}")
+    return "\n".join(output) + ("\n" if expected_text.endswith("\n") else "")
 
 
 def assert_unmodified(instance: instances.Instance, old_source: Path) -> None:
@@ -33,7 +56,18 @@ def assert_unmodified(instance: instances.Instance, old_source: Path) -> None:
             network = retained_network(instance.product, instance.directory, state, PROXY_ROOT)
             if network:
                 expected_bytes = compose_network(expected_bytes.decode(), instance.product.key, network).encode()
-        if local.read_bytes().replace(b"\r\n", b"\n") != expected_bytes:
+        actual_bytes = local.read_bytes().replace(b"\r\n", b"\n")
+        if (
+            relative == "docker-compose.yml"
+            and instance.product.key == "clouddrive2"
+            and actual_bytes != expected_bytes
+        ):
+            mode = instance.gateway_network_mode
+            if re.fullmatch(r"host|container:[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", mode):
+                candidate_repaired = _clouddrive_repair_compose(expected_bytes.decode(), mode).encode()
+                if actual_bytes == candidate_repaired:
+                    continue
+        if actual_bytes != expected_bytes:
             raise ValueError("现有程序与已发布版本不一致，需人工核对：" + relative)
     expected_apps = {name for name in expected if name.startswith("app/")}
     actual_apps = {path.relative_to(instance.directory).as_posix() for path in (instance.directory / "app").rglob("*.py")}

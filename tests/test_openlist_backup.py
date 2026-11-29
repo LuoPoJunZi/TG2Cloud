@@ -70,7 +70,7 @@ docker() {
       if [[ "$3" == *'.Config.Image'* ]]; then
         if [[ "${@: -1}" == "$BOT_CONTAINER" ]]; then printf '%s\n' "$OLD_BOT_IMAGE_TAG";
         else printf '%s\n' "$OLD_OPENLIST_IMAGE_TAG"; fi
-      elif [[ "$3" == *'.State.Running'* ]]; then printf 'true\n';
+      elif [[ "$3" == *'.State.Running'* ]]; then if [[ "$TG2CLOUD_TEST_MODE" == post-stop* ]]; then printf 'false\n'; else printf 'true\n'; fi;
       elif [[ "$3" == *'.Image'* ]]; then
         if [[ "${@: -1}" == "$BOT_CONTAINER" ]]; then printf 'old-bot\n';
         else printf 'old-gateway\n'; fi
@@ -87,6 +87,29 @@ docker() {
       ;;
   esac
   if [[ "$*" == *'app.backup_database'* ]]; then
+    if [[ "${@: -1}" == /snapshot/snapshot.db ]]; then
+      [[ "$TG2CLOUD_TEST_MODE" != post-stop-copy-fail ]] || return 1
+      local volume stage
+      for volume in "$@"; do
+        if [[ "$volume" == *:/snapshot ]]; then stage="${volume%:/snapshot}"; fi
+      done
+      case "$TG2CLOUD_TEST_MODE" in
+        post-stop-partial|post-stop-signal-*)
+          printf 'partial' > "$stage/.snapshot.db.tmp-fixture"
+          printf 'journal' > "$stage/.snapshot.db.tmp-fixture-journal"
+          printf 'wal' > "$stage/snapshot.db-wal"
+          [[ "$TG2CLOUD_TEST_MODE" != post-stop-partial ]] || return 1
+          ;;
+      esac
+      python3 - "$TG2CLOUD_TEST_PAYLOAD" "$INSTALL_DIR${@: -2:1}" "$stage/snapshot.db" <<'PY'
+import sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+from tg2cloud.persistence.backup import backup_database
+backup_database(Path(sys.argv[2]), Path(sys.argv[3]))
+PY
+      return $?
+    fi
     # Use the existing production SQLite snapshot helper for a real fixture DB.
     python3 - "$TG2CLOUD_TEST_PAYLOAD" "$INSTALL_DIR${@: -2:1}" "$INSTALL_DIR${@: -1}" <<'PY'
 import sys
@@ -102,6 +125,18 @@ install() {
   local target="${@: -1}"
   # Git Bash cannot apply POSIX directory ownership/modes to Windows fixtures.
   if [[ "$1" == -d && "$TG2CLOUD_TEST_WINDOWS" == 1 ]]; then return 0; fi
+  if [[ "$target" == "$BACKUP_DIR"/database-post-start-*.db ]]; then
+    case "$TG2CLOUD_TEST_MODE" in
+      post-stop-invalid-final)
+        printf 'invalid snapshot fixture' > "$target"
+        return 0
+        ;;
+      post-stop-signal-*)
+        command install "$@" || return 1
+        builtin kill -s "${TG2CLOUD_TEST_MODE##*-}" "$BASHPID"
+        ;;
+    esac
+  fi
   if { [[ "$target" == "$BACKUP_DIR"/database-*.db && "$TG2CLOUD_TEST_MODE" == backup-copy-* ]]; } \
     || { [[ "$target" == "$INSTALL_DIR"/data/.rollback-*.db && "$TG2CLOUD_TEST_MODE" == restore-copy-fail ]]; }; then
     python3 - "$target" <<'PY'

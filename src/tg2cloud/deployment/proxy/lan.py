@@ -440,7 +440,8 @@ def execute(plan: Plan, release, source, baseline, session, log, ui, *, verify=F
     ) as feedback:
         current = instances.discover(product, instances.docker_inventory(session), session, log, install_dir=product.install_dir)
         if (current.present != instance.present or current.raw_config != instance.raw_config
-                or current.version != instance.version or current.gateway_image != instance.gateway_image):
+                or current.version != instance.version or current.gateway_image != instance.gateway_image
+                or current.gateway_network_mode != instance.gateway_network_mode):
             raise ValueError("确认前后实例发生变化；停止，重新预检")
         if load_state(product) != plan.saved:
             raise ValueError("确认前后内网配置发生变化；停止")

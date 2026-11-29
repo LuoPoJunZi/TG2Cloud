@@ -53,6 +53,30 @@ class LoginInputTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("SYNTHETIC_PASSWORD", str(output.call_args_list))
         self.assertNotIn("+123456789", str(output.call_args_list))
 
+    def test_reauth_preserves_old_database_until_valid_session_is_ready(self):
+        import sqlite3
+        import tempfile
+        from contextlib import closing
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            staged, target = root / "new.session", root / "personal.session"
+            with closing(sqlite3.connect(target)) as old:
+                old.execute("PRAGMA journal_mode=WAL")
+                old.execute("CREATE TABLE sessions(auth_key BLOB)")
+                old.execute("INSERT INTO sessions VALUES(?)", (b"old",))
+                old.commit()
+                with self.assertRaises(sqlite3.Error):
+                    account.replace_session(staged, target)
+                with closing(sqlite3.connect(staged)) as fresh:
+                    fresh.execute("CREATE TABLE sessions(auth_key BLOB)")
+                    with self.assertRaises(ValueError):
+                        account.replace_session(staged, target)
+                    self.assertEqual(old.execute("SELECT auth_key FROM sessions").fetchone(), (b"old",))
+                    fresh.execute("INSERT INTO sessions VALUES(?)", (b"new",))
+                    fresh.commit()
+                account.replace_session(staged, target)
+                self.assertEqual(old.execute("SELECT auth_key FROM sessions").fetchone(), (b"new",))
+
     async def test_unneeded_two_factor_callback_is_not_prompted(self):
         @contextmanager
         def lock(settings):

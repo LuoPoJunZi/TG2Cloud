@@ -345,3 +345,26 @@ class RegistryTests(unittest.TestCase):
         self.assertIn("needs.prepare.outputs.reuse == 'true'", workflow)
         self.assertIn("needs.native-images.result == 'skipped'", workflow)
         self.assertNotIn("--clobber", workflow)
+
+    def test_cpu_decimal_precision_and_dav_case_insensitive_block(self):
+        from tg2cloud.compose.maintenance import (
+            validate_resources,
+            verify_resource_limits,
+        )
+        from tg2cloud.deployment.proxy.rendering import render_route_conf
+        from tg2cloud.deployment.proxy.state import DomainRoute
+
+        config = {
+            "TG2CLOUD_BOT_MEMORY_LIMIT": "1024M",
+            "MEMORY_HARD_MIN_MB": "512",
+            "TG2CLOUD_BOT_PIDS_LIMIT": "256",
+            "TG2CLOUD_BOT_CPUS": "2.05",
+        }
+        validate_resources(config)
+        manager = NS(product=PRODUCTS["openlist"], checked_run=Mock(return_value="1073741824 2050000000 256"))
+        verify_resource_limits(manager, config)
+        manager.checked_run.return_value = "1073741824 2050000001 256"
+        with self.assertRaisesRegex(ValueError, "限额"):
+            verify_resource_limits(manager, config)
+        conf = render_route_conf(DomainRoute("openlist", "ol.example.com", 5244))
+        self.assertIn("location ~* ^/dav(?:/|$) { return 403; }", conf)
