@@ -2,7 +2,7 @@
 
 ## TG2Cloud v1.6.2
 
-待发布。CloudDrive2 的一键安装内存门槛降至 900 MiB，资源检查与 OpenList 对齐。见[仓库更新日志](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/CHANGELOG.md)和[本版记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/docs/development/V162-ACCEPTANCE.md)。
+2026-11-30，[v1.6.2 正式版](https://github.com/LuoPoJunZi/TG2Cloud/releases/tag/v1.6.2)已发布。CloudDrive2 的一键安装内存门槛降至 900 MiB，资源检查与 OpenList 对齐。源码、双架构镜像和两套 Compose 包已核验。1 GiB VPS 实机验收待记录。[本版记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/docs/development/V162-ACCEPTANCE.md)
 
 ## TG2Cloud v1.6.1
 

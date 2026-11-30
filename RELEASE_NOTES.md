@@ -12,4 +12,4 @@
 
 已有实例按原部署方式升级。加入 v1.6.1 的两种网关可信升级基线，数据库 schema 仍为 3。升级前请备份配置、数据库和 Session。
 
-1 GiB VPS 的冷启动、真实 Telegram 转存和持续运行安排在发布后验收。检查与资源摘要见[本版记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/docs/development/V162-ACCEPTANCE.md)。
+本地全量回归、入口与辅助代码的 CI、同标签 Linux 原生双架构验证均通过。源码、两种 Compose 包和共享镜像已核验。1 GiB VPS 的冷启动、真实 Telegram 转存和持续运行安排在发布后验收。检查与资源摘要见[本版记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/docs/development/V162-ACCEPTANCE.md)。

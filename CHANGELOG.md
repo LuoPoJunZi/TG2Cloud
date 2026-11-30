@@ -2,7 +2,7 @@
 
 ## TG2Cloud v1.6.2
 
-对齐 CloudDrive2 与 OpenList 的一键部署资源检查。CloudDrive2 总内存门槛降至 900 MiB，推荐总容量提示降至 20 GB，Docker 数据盘在网关启动前的脚本复检采用相同限值。CloudDrive2 挂载需要 /dev/fuse。加入 v1.6.1 的双网关可信升级基线，数据库 schema 3。见[本版记录](docs/development/V162-ACCEPTANCE.md)。
+2026-11-30，[v1.6.2 正式版](https://github.com/LuoPoJunZi/TG2Cloud/releases/tag/v1.6.2)已发布，源码、双架构镜像和两套 Compose 包均已核验。对齐 CloudDrive2 与 OpenList 的一键部署资源检查。CloudDrive2 总内存门槛降至 900 MiB，推荐总容量提示降至 20 GB，Docker 数据盘在网关启动前的脚本复检采用相同限值。CloudDrive2 挂载需要 /dev/fuse。加入 v1.6.1 的双网关可信升级基线，数据库 schema 3。见[本版记录](docs/development/V162-ACCEPTANCE.md)。
 
 ## TG2Cloud v1.6.1
 
