@@ -2,7 +2,7 @@
 
 ## TG2Cloud v1.6.1
 
-待发布。维护 CloudDrive2 旧配置升级、两种网关的备份与取消转存、监听恢复和外部 WebDAV。实际发布记录见[仓库更新日志](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/CHANGELOG.md)。
+2026-11-29，[v1.6.1 正式版](https://github.com/LuoPoJunZi/TG2Cloud/releases/tag/v1.6.1)发布源码。2026-11-30 核验了双架构镜像和两套 Compose 部署包。修复升级兼容、备份、取消转存、监听恢复与外部 WebDAV。实机验收范围见[本版记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/docs/development/V161-ACCEPTANCE.md)。
 
 ## TG2Cloud v1.6.0
 

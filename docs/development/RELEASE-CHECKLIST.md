@@ -1,6 +1,6 @@
 # 发布检查清单
 
-本页面向维护者。用户安装、升级见[VPS 指南](../VPS-INSTALL.md)、[内网指南](../LAN-INSTALL.md)和[Compose 教程](../COMPOSE.md)。版本唯一来源为 `src/tg2cloud/version.py`；文档整理本身不提升版本。当前正式版的发布事实见[v1.6.0 记录](V160-ACCEPTANCE.md)，以下步骤供后续维护复用。
+本页面向维护者。用户安装、升级见[VPS 指南](../VPS-INSTALL.md)、[内网指南](../LAN-INSTALL.md)和[Compose 教程](../COMPOSE.md)。版本唯一来源为 `src/tg2cloud/version.py`；文档整理本身不提升版本。当前正式版的发布事实见[v1.6.1 记录](V161-ACCEPTANCE.md)，以下步骤供后续维护复用。
 
 ## 1. 本地准备
 
@@ -13,13 +13,13 @@
 可生成审阅计划，下面的目标版本仅为示例，须高于当前版本：
 
 ```bash
-python -B .github/scripts/prepare_release.py --version 1.6.1 --directory build/release-plan-161
-python -B .github/scripts/maintenance_preflight.py --previous-tag v1.5.9 --json
+python -B .github/scripts/prepare_release.py --version 1.6.2 --directory build/release-plan-162
+python -B .github/scripts/maintenance_preflight.py --previous-tag v1.6.0 --json
 ```
 
 工具不提交、不推送、不创建 Tag，也不安装到 VPS。候选目录必须全新，不为了通过预检放宽规则。
 
-本轮发布已获用户授权，所有提交主题统一为 `release: TG2Cloud v1.6.0`，正文区分 A、B 和文档。上面的生成计划命令是下一版本示例，已经准备为 1.6.0 时不能再用工具生成同版本。
+获得发布授权后，首次准备的提交可统一使用 `release: TG2Cloud vX.Y.Z`，正文写明 A、B 和发布记录各自的改动。
 
 ## 2. 辅助 A 与入口 B
 
@@ -30,10 +30,10 @@ python -B .github/scripts/maintenance_preflight.py --previous-tag v1.5.9 --json
 
 ```bash
 python -B .github/scripts/prepare_bootstrap.py --directory build/bootstrap-candidate
-python -B .github/scripts/release_metadata.py --tag v1.6.0
+python -B .github/scripts/release_metadata.py --tag v1.6.1
 ```
 
-只生成候选或检查元数据不代表已经发布。当前 helper 身份及实际 A/B 结果见[当前发布记录](V160-ACCEPTANCE.md)。
+只生成候选或检查元数据不代表已经发布。当前 helper 身份及实际 A/B 结果见[当前发布记录](V161-ACCEPTANCE.md)。
 
 ## 3. 源码发布
 

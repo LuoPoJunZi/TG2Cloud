@@ -13,4 +13,4 @@
 
 业务数据库 schema 仍为 3。没有新增运行依赖或必填配置。v1.6.0 的两种网关载荷加入可信升级基线。已有实例按原部署方式升级，先做私密一致性备份。需要回退时匹配历史程序、配置和数据库快照。
 
-本地 Python 1,725 项中 1,690 项通过、35 项跳过，网站 39 项通过。helper A 的五组 GitHub Actions 已通过。发布工作流核验同标签源码、Linux 双架构和两种部署路径。实际发布资产与验证范围以[发布记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/docs/development/V161-ACCEPTANCE.md)为准。真实 VPS、Telegram、云网关转存及 DNS／ACME 仍待实机验收。
+本地 Python 1,725 项中 1,690 项通过、35 项跳过，网站 39 项通过。helper A、入口 B 各五组 GitHub Actions 均已通过。同标签原生 Linux 双架构验证通过，已下载并核对源码、校验清单和两套 Compose 包，并核验了公开 GHCR 镜像。核验结果见[发布记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/docs/development/V161-ACCEPTANCE.md)。真实 VPS、Telegram、云网关转存及 DNS／ACME 仍待实机验收。
