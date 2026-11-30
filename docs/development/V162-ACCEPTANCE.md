@@ -12,7 +12,15 @@
 
 ## 提交和资产核验
 
-辅助提交 A、入口 B 与同标签发布工作的结果按实际完成进度记录。
+辅助提交 A 为 `2ad8411d6e15d5c98071bf2cce3b982f71b56eaa`。两条入口均固定该提交。80 个公开 helper 文件的 Git 对象及 5 个匿名下载样本一致。A 的五组 GitHub Actions 已通过。
+
+- [tests](https://github.com/LuoPoJunZi/TG2Cloud/actions/runs/46374306722)
+- [VPS installer checks](https://github.com/LuoPoJunZi/TG2Cloud/actions/runs/46374312570)
+- [repository-quality](https://github.com/LuoPoJunZi/TG2Cloud/actions/runs/46374318945)
+- [docs-quality](https://github.com/LuoPoJunZi/TG2Cloud/actions/runs/46374326065)
+- [website-docs](https://github.com/LuoPoJunZi/TG2Cloud/actions/runs/46374332145)
+
+入口 B 与同标签发布的结果按实际完成进度记录。
 
 ## 1 GiB VPS 验收
 
