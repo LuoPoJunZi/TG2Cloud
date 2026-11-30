@@ -27,7 +27,7 @@
 | `Running pip as the 'root' user` | pip 默认对 root 安装发出提醒。本项目该步骤位于 Docker 镜像构建中，不是在宿主 Python 环境装 Bot 依赖；正式镜像／Compose 配置为非 root `10001:10001`。不需要为此在 VPS 上重装 Python 或改容器为 root。见 [pip 官方说明](https://pip.pypa.io/en/stable/cli/pip_install/#cmdoption-root-user-action) |
 | `skipping ca-certificates.crt` | CA 合集包含多张证书，不适合作为 rehash 的单证书索引对象；这条提示本身不是域名证书错误。只有这条提示、包安装成功且后续 TLS 检查正常时无需删证书。见 [OpenSSL 说明](https://docs.openssl.org/3.0/man1/openssl-rehash/) |
 | `uid 10001 is greater than SYS_UID_MAX 999` | 固定容器 UID 超出系统账号默认编号范围的提醒，账号仍可成功创建；不表示 Bot 以 root 运行，不需改动已有文件归属 |
-| 总容量低于推荐 50GB | 是推荐总容量，不是硬性门槛。仍须通过容量校验并留意暂存、备份、Docker 和网关缓存，不能因此忽略后续空间不足 |
+| 总容量低于推荐值 | 这是总盘容量提醒。实际放行取决于可用空间、暂存预算和磁盘保留线，也要给备份、Docker 和网关缓存留出余量 |
 
 基础升级通过应同时核对实际目标版本、`TG2CLOUD_CODE=OK`、`TG2CLOUD_BOT_HEALTH=healthy`、`TG2CLOUD_RESULT=SUCCESS` 和相应入口检查。真实转存与公网访问仍须单独验收。
 

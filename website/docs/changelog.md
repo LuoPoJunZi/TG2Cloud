@@ -1,5 +1,9 @@
 # 更新日志
 
+## TG2Cloud v1.6.2
+
+待发布。CloudDrive2 的一键安装内存门槛降至 900 MiB，资源检查与 OpenList 对齐。见[仓库更新日志](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/CHANGELOG.md)和[本版记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/docs/development/V162-ACCEPTANCE.md)。
+
 ## TG2Cloud v1.6.1
 
 2026-11-29，[v1.6.1 正式版](https://github.com/LuoPoJunZi/TG2Cloud/releases/tag/v1.6.1)发布源码。2026-11-30 核验了双架构镜像和两套 Compose 部署包。修复升级兼容、备份、取消转存、监听恢复与外部 WebDAV。实机验收范围见[本版记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/docs/development/V161-ACCEPTANCE.md)。
@@ -78,12 +82,13 @@
 
 v1.4.3 新增可选分类、管理员通知、家庭成员配额和白名单诊断报告。分类／通知默认关闭，成员默认不限额；涉及业务 schema 2，升级前备份。见[转存](/usage/first-transfer/)、[个人配额](/usage/commands/)、[维护](/operations/maintenance/)和[备份](/operations/backup/)。
 
-这里记录 TG2Cloud **全部历史版本**做了什么，而非仅列出目前还能下载的 Release。v1.0.0 至 v1.6.1 共 42 个版本，逐版说明如下；更细的修复与兼容记录见[仓库完整更新记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/CHANGELOG.md)。
+这里记录 TG2Cloud **全部历史版本**做了什么，而非仅列出目前还能下载的 Release。v1.0.0 至 v1.6.2 共 43 个版本，逐版说明如下；更细的修复与兼容记录见[仓库完整更新记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/CHANGELOG.md)。
 
 可下载版本以 [GitHub Releases](https://github.com/LuoPoJunZi/TG2Cloud/releases) 实际列表为准，不固定“只保留几版”的数量。部分历史发布页和标签已移除，历史说明仍保留；下面的测试结论按当时版本理解，不表示今日仍能下载，也不替代当前环境验收。当前安装与下载见[下载与校验](/download/)。
 
 | 版本 | 这一版主要做了什么 |
 | --- | --- |
+| [v1.6.2](#tg2cloud-v1-6-2) | 对齐两种一键部署资源门槛。 |
 | [v1.6.1](#tg2cloud-v1-6-1) | 升级兼容、备份与转存安全维护。 |
 | [v1.6.0](#tg2cloud-v1-6-0) | 稳定维护、文档整合及兼容基线同步。 |
 | [v1.5.9](#tg2cloud-v1-5-9) | 下载停滞保护、安全回收、业务就绪及排队原因诊断。 |

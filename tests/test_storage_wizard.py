@@ -81,12 +81,33 @@ class StorageWizardTests(unittest.TestCase):
             self.choose(resources(docker_same_filesystem=False, docker_storage_available_bytes=GIB))
         self.assertIn("分别校验", "\n".join(self.messages))
 
-    def test_openlist_does_not_require_clouddrive_fuse_or_memory(self):
+    def test_both_editions_accept_900_mib_and_reject_less(self):
+        sample = resources(
+            cpu_cores=1, memory_total_bytes=900 * 1024**2, memory_available_bytes=640 * 1024**2,
+            storage_total_bytes=20 * GIB, storage_available_bytes=18 * GIB,
+        )
+        self.ui.confirm.return_value = False
+        config = {"LOCAL_TEMP_BUDGET_GB": "2", "MIN_FREE_DISK_GB": "8"}
+        for product in PRODUCTS.values():
+            with self.subTest(edition=product.key):
+                self.instance = tgdep_instances.Instance(product, Path(product.install_dir), False)
+                self.assertEqual(self.choose(sample), ("2", "8"))
+                with patch.object(tgdep_preflight, "probe_resources", return_value=sample):
+                    tgdep_preflight.resource_check(self.instance, config, Mock(), self.log)
+                low = replace(sample, memory_total_bytes=sample.memory_total_bytes - 1)
+                with (
+                    patch.object(tgdep_preflight, "probe_resources", return_value=low),
+                    self.assertRaisesRegex(ValueError, "900 MiB"),
+                ):
+                    tgdep_preflight.resource_check(self.instance, config, Mock(), self.log)
+
+    def test_openlist_does_not_require_clouddrive_fuse(self):
         sample = resources(fuse_available=False, memory_total_bytes=GIB)
         self.ui.ask.side_effect = ["1"]
         self.ui.confirm.return_value = False
         with self.assertRaises(ValueError):
             self.choose(sample)
+        self.assertIn("/dev/fuse", "\n".join(self.messages))
         product = PRODUCTS["openlist"]
         self.instance = tgdep_instances.Instance(product, Path(product.install_dir), False)
         self.ui.ask.side_effect = ["1"]

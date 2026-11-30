@@ -6,7 +6,7 @@
 
 | 项目 | 基础建议 | 说明 |
 | --- | --- | --- |
-| VPS | 2 核 / 4GB 内存 / 50GB SSD | 批量使用可考虑 4 核 / 8GB / 80～100GB |
+| VPS | 轻量评估从 1 核 / 1 GiB 内存 / 20 GB SSD 起 | 按实际可用空间选择暂存预算，批量使用可考虑 4 核 / 8GB / 80～100GB |
 | 系统 | Debian／Ubuntu、原生 64 位 AMD64／ARM64 用户态 | 支持原生两架构；NAS 还须满足系统与网关条件 |
 | 登录权限 | 以 root 运行脚本 | 使用自己的 SSH 终端登录主机 |
 | 本地设备 | 可用的终端和浏览器 | Windows、macOS、Linux 均可 |
@@ -27,7 +27,7 @@
 
 Oracle Ampere A1 的 Ubuntu 24.04／26.04、Debian ARM64 需确认 `uname -m` 为 aarch64／arm64、`getconf LONG_BIT` 为 64、`dpkg --print-architecture` 为 arm64。检查 Docker／Compose 与 `/dev/fuse`；CloudDrive2 仍需 FUSE 和原权限，OpenList 不要求 FUSE。脚本不会调整 Oracle 安全组或防火墙，真实挂载、HTTPS、转存和回退仍需独立验收。
 
-脚本资源评估要求 CloudDrive2 至少约 1800MB 内存，OpenList 至少约 900MB；此外还要满足任务预算、保留线、Docker 数据盘和 inode 检查。50GB 是推荐磁盘容量，不是唯一硬门槛。首次安装可选推荐预算，最终以实时探测和执行前复检为准。
+当前源码的 CloudDrive2 和 OpenList 一键部署均要求至少 900 MiB 总内存。安装文件系统低于推荐的 20 GB 总容量会提示。实际放行还要满足暂存预算、磁盘保留线、Docker 数据盘和 inode 检查。以所用安装器的实时检测为准，接近门槛时先验证真实转存。
 
 ## VPS 信息清单
 

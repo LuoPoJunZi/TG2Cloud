@@ -272,7 +272,7 @@ class VpsResourceRecommendationTests(unittest.TestCase):
         self.assertFalse(no_fuse.safe)
         self.assertIn("/dev/fuse", no_fuse.reason)
         low_memory = assess_storage_choice(
-            sample_vps_resources(memory_gb=1.5),
+            sample_vps_resources(memory_gb=899 / 1024),
             budget_gb=4,
             reserve_gb=8,
             managed_clouddrive=False,

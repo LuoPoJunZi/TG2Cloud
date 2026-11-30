@@ -10,6 +10,7 @@ from dataclasses import dataclass, replace
 from tg2cloud.deployment.architecture import ALIASES
 
 GIB = 1024**3
+MINIMUM_MEMORY_MIB = 900
 PROBE_BEGIN = "TG2CLOUD_VPS_PROBE_BEGIN"
 PROBE_END = "TG2CLOUD_VPS_PROBE_END"
 # Legacy TG115 compatibility for output from an older remote probe.
@@ -333,7 +334,7 @@ def _resource_blocker(
     if resources.architecture not in SUPPORTED_ARCHITECTURES:
         return f"当前 CPU 架构暂不支持：{resources.architecture}"
     if resources.memory_total_bytes < minimum_memory_mb * 1024**2:
-        return f"VPS 总内存不足 {minimum_memory_mb / 1024:.1f}GB 安装门槛"
+        return f"VPS 总内存不足 {minimum_memory_mb} MiB，未达到安装门槛"
     if requires_fuse and not resources.fuse_available:
         return "VPS 未提供 /dev/fuse，无法运行受管 CloudDrive2"
     if resources.inodes_total and resources.inodes_available < max(
@@ -396,7 +397,7 @@ def recommend_storage(
     managed_clouddrive: bool,
     managed_storage: bool | None = None,
     requires_fuse: bool | None = None,
-    minimum_memory_mb: int = 1800,
+    minimum_memory_mb: int = MINIMUM_MEMORY_MIB,
 ) -> StorageAdvice:
     if managed_storage is None:
         managed_storage = managed_clouddrive
@@ -463,7 +464,7 @@ def assess_storage_choice(
     managed_clouddrive: bool,
     managed_storage: bool | None = None,
     requires_fuse: bool | None = None,
-    minimum_memory_mb: int = 1800,
+    minimum_memory_mb: int = MINIMUM_MEMORY_MIB,
 ) -> StorageAssessment:
     if managed_storage is None:
         managed_storage = managed_clouddrive

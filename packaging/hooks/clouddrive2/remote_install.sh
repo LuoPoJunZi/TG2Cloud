@@ -264,8 +264,8 @@ done
 INSTALL_TOTAL_KB="$(df -Pk -- "$INSTALL_PROBE_PATH" | awk 'NR==2 {print $2}')"
 INSTALL_FREE_KB="$(df -Pk -- "$INSTALL_PROBE_PATH" | awk 'NR==2 {print $4}')"
 log "检测到 ${CPU_CORES} 核 CPU、约 ${TOTAL_MEM_MB}MB 内存、安装文件系统可用约 $((INSTALL_FREE_KB / 1024))MB"
-[[ "$TOTAL_MEM_MB" -ge 1800 ]] || fail "内存不足 2GB，当前约 ${TOTAL_MEM_MB}MB"
-[[ "$INSTALL_TOTAL_KB" -ge 45000000 ]] || log "警告：安装文件系统总容量低于推荐的 50GB"
+[[ "$TOTAL_MEM_MB" -ge 900 ]] || fail "总内存不足 900 MiB，当前约 ${TOTAL_MEM_MB} MiB"
+[[ "$INSTALL_TOTAL_KB" -ge 20000000 ]] || log "警告：安装文件系统总容量低于推荐的 20GB"
 [[ "$INSTALL_FREE_KB" -ge 8000000 ]] || fail "安装文件系统可用空间不足 8GB，无法安全安装"
 
 export DEBIAN_FRONTEND=noninteractive
@@ -346,19 +346,8 @@ INSTALL_FREE_KB="$(df -Pk -- "$INSTALL_PROBE_PATH" | awk 'NR==2 {print $4}')"
   || fail "安装 Docker 后安装文件系统可用空间不足 8GB，停止部署"
 if [[ "$(stat -c %d -- "$INSTALL_PROBE_PATH")" != "$(stat -c %d -- "$DOCKER_PROBE_PATH")" ]]; then
   DOCKER_FREE_KB="$(df -Pk -- "$DOCKER_PROBE_PATH" | awk 'NR==2 {print $4}')"
-  DEPLOY_CLOUDDRIVE2_REQUESTED="$(
-    awk -F= '$1=="DEPLOY_CLOUDDRIVE2" {print $2; exit}' "$CONFIG_FILE"
-  )"
-  DEPLOY_CLOUDDRIVE2_REQUESTED="${DEPLOY_CLOUDDRIVE2_REQUESTED%$'\r'}"
-  if [[ -f "$INSTALL_DIR/docker-compose.yml" ]]; then
-    DOCKER_MIN_FREE_KB=2000000
-    [[ -n "$DEPLOY_CLOUDDRIVE2_REQUESTED" && "$DEPLOY_CLOUDDRIVE2_REQUESTED" != true ]] \
-      || DOCKER_MIN_FREE_KB=3000000
-  else
-    DOCKER_MIN_FREE_KB=4000000
-    [[ -n "$DEPLOY_CLOUDDRIVE2_REQUESTED" && "$DEPLOY_CLOUDDRIVE2_REQUESTED" != true ]] \
-      || DOCKER_MIN_FREE_KB=6000000
-  fi
+  DOCKER_MIN_FREE_KB=4000000
+  [[ -f "$INSTALL_DIR/docker-compose.yml" ]] && DOCKER_MIN_FREE_KB=2000000
   log "Docker 数据目录位于另一文件系统，可用约 $((DOCKER_FREE_KB / 1024))MB"
   [[ "$DOCKER_FREE_KB" -ge "$DOCKER_MIN_FREE_KB" ]] \
     || fail "Docker 数据文件系统空间不足，无法安全构建和启动容器"

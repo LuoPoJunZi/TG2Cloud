@@ -211,6 +211,69 @@ update_env_keys WEBDAV_URL_B64 Zm9v CD2_WEBDAV_URL_B64 Zm9v
             )
             self.assertNotEqual(result.returncode, 0)
 
+    def test_both_install_hooks_share_resource_thresholds(self) -> None:
+        marker = '[[ "$TOTAL_MEM_MB"'
+        cases = (
+            (900, 20_000_000, 8_000_000, 0, ""),
+            (899, 20_000_000, 8_000_000, 3, "900 MiB"),
+            (900, 19_999_999, 8_000_000, 0, "推荐的 20GB"),
+            (900, 20_000_000, 7_999_999, 3, "可用空间不足 8GB"),
+        )
+        for edition in ("clouddrive2", "openlist"):
+            script = (SOURCE / f"packaging/hooks/{edition}/remote_install.sh").read_text(encoding="utf-8")
+            checks = marker + script.split(marker, 1)[1].split("export DEBIAN_FRONTEND=", 1)[0]
+            harness = (
+                'set -eu; TOTAL_MEM_MB="$1"; INSTALL_TOTAL_KB="$2"; INSTALL_FREE_KB="$3"; '
+                'log() { printf "%s\\n" "$*"; }; fail() { printf "%s\\n" "$*" >&2; exit 3; }; '
+                + checks
+            )
+            for memory, total, free, status, message in cases:
+                with self.subTest(edition=edition, memory=memory, total=total, free=free):
+                    result = subprocess.run(
+                        [BASH, "-c", harness, "--", str(memory), str(total), str(free)],
+                        capture_output=True, timeout=20, check=False,
+                        **({"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}),
+                    )
+                    self.assertEqual(result.returncode, status, result.stderr)
+                    output = (result.stdout + result.stderr).decode("utf-8").strip()
+                    if message:
+                        self.assertIn(message, output)
+                    else:
+                        self.assertEqual(output, "")
+
+    def test_both_install_hooks_recheck_independent_docker_disk_at_same_limits(self) -> None:
+        marker = 'if [[ "$(stat -c %d -- "$INSTALL_PROBE_PATH")" != "$(stat -c %d -- "$DOCKER_PROBE_PATH")" ]]; then'
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            config = root / "candidate.env"
+            config.write_text("DEPLOY_CLOUDDRIVE2=true\n", encoding="utf-8")
+            for edition in ("clouddrive2", "openlist"):
+                script = (SOURCE / f"packaging/hooks/{edition}/remote_install.sh").read_text(encoding="utf-8")
+                checks = marker + script.split(marker, 1)[1].split("\n\nlog ", 1)[0]
+                harness = (
+                    'set -eu; INSTALL_DIR="$1"; CONFIG_FILE="$2"; FREE_KB="$3"; '
+                    'INSTALL_PROBE_PATH=/install; DOCKER_PROBE_PATH=/docker; '
+                    'stat() { printf "%s\\n" "$4"; }; '
+                    'df() { printf "Header\\nsynthetic 0 0 %s\\n" "$FREE_KB"; }; '
+                    'log() { :; }; fail() { printf "%s\\n" "$*" >&2; exit 3; }; '
+                    + checks
+                )
+                install = root / edition
+                install.mkdir()
+                for existing, minimum in ((False, 4_000_000), (True, 2_000_000)):
+                    if existing:
+                        (install / "docker-compose.yml").write_text("services: {}\n", encoding="utf-8")
+                    for available, status in ((minimum, 0), (minimum - 1, 3)):
+                        with self.subTest(edition=edition, existing=existing, available=available):
+                            result = subprocess.run(
+                                [BASH, "-c", harness, "--", bash_path(install), bash_path(config), str(available)],
+                                capture_output=True, timeout=20, check=False,
+                                **({"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}),
+                            )
+                            self.assertEqual(result.returncode, status, result.stderr)
+                            if status:
+                                self.assertIn("Docker 数据文件系统空间不足".encode(), result.stderr)
+
     def test_legacy_directory_and_stopped_container_only_warn(self) -> None:
         for edition, legacy_path in (
             ("clouddrive2", "/opt/tg115"),

@@ -1,16 +1,15 @@
-## TG2Cloud v1.6.1
+## TG2Cloud v1.6.2
 
-**稳定性维护版。** 本版修复升级兼容、快照清理、取消转存、监听恢复和外部 WebDAV 运维边界。
+本版降低 CloudDrive2 的一键部署资源门槛，便于在小 VPS 上安装和验收。
 
 ## 主要变更
 
-- CloudDrive2 旧实例可保留已有 CRLF 配置进入升级，执行后允许等价 LF 和经核验的网关地址修复。两种一键安装钩子加强失败快照、数据库一致性及后续清理。
-- 取消转存前核验远端归属。网关探测异常时保留取消请求，远端结果待核对时保留现有文件和本地副本。旧任务手动重试补齐缺失的配额记录。
-- 改善个人 Session 重登、私有频道链接处理、长时间离线补拉、下载回调与 Telegram 菜单交互。
-- Compose 和外部 WebDAV 修复卸载依赖核验、升级后菜单切换、证书续期演练隔离及诊断脱敏。
+- 公网和内网一键部署对 CloudDrive2 与 OpenList 均要求至少 **900 MiB** 系统可见总内存。
+- CloudDrive2 的推荐磁盘总容量提示调整为 **20 GB**。两种脚本的独立 Docker 数据盘复检门槛一致。向导仍按任务预算、磁盘保留线及各文件系统的可用空间放行。
+- CloudDrive2 挂载需要 `/dev/fuse`。运行时按实际可用内存和磁盘空间控制任务放行。独立 Compose 继续使用两版共用的容量检查。
 
 ## 升级与验收
 
-业务数据库 schema 仍为 3。没有新增运行依赖或必填配置。v1.6.0 的两种网关载荷加入可信升级基线。已有实例按原部署方式升级，先做私密一致性备份。需要回退时匹配历史程序、配置和数据库快照。
+已有实例按原部署方式升级。加入 v1.6.1 的两种网关可信升级基线，数据库 schema 仍为 3。升级前请备份配置、数据库和 Session。
 
-本地 Python 1,725 项中 1,690 项通过、35 项跳过，网站 39 项通过。helper A、入口 B 各五组 GitHub Actions 均已通过。同标签原生 Linux 双架构验证通过，已下载并核对源码、校验清单和两套 Compose 包，并核验了公开 GHCR 镜像。核验结果见[发布记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/docs/development/V161-ACCEPTANCE.md)。真实 VPS、Telegram、云网关转存及 DNS／ACME 仍待实机验收。
+1 GiB VPS 的冷启动、真实 Telegram 转存和持续运行安排在发布后验收。检查与资源摘要见[本版记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/docs/development/V162-ACCEPTANCE.md)。
