@@ -1311,12 +1311,49 @@ class InstanceTests(unittest.TestCase):
         session.run.return_value = (1, "")  # Docker missing on a fresh VPS
         with patch.object(tgdep_install, "DomainProxyManager", return_value=manager), patch.object(tgdep_instances, "docker_inventory", return_value=set()), patch.object(tgdep_preflight, "choose_storage", return_value=("8", "8")) as storage, patch.object(tgdep_terminal, "collect_config", return_value=tgdep_configuration.new_config(self.product, VALUES)) as collect, patch.object(tgdep_preflight, "resource_check"), patch.object(tgdep_install, "apply_base") as apply:
             plan = tgdep_install.make_plan(fresh, RELEASE, ROOT, None, session, self.log, ui)
-        storage.assert_called_once_with(fresh, session, self.log, ui)
+        storage.assert_called_once_with(fresh, session, self.log, ui, compact_nginx="")
         collect.assert_called_once_with(ui, self.product, storage=("8", "8"))
         self.assertTrue(plan.configure_https)
         self.assertEqual(plan.domain, "files.example.test")
         apply.assert_not_called()
         manager.configure.assert_not_called()
+
+    def test_compact_scope_flows_through_vps_plan_for_both_editions(self):
+        nginx, domain = "a" * 64, "files.example.test"
+
+        def select(manager, *_):
+            manager.external_plan = {
+                "mode": "external_docker",
+                "identity": {"container_id": nginx},
+                "certificates": {domain: {"owner": "external"}},
+            }
+
+        for product in PRODUCTS.values():
+            with self.subTest(product=product.key):
+                fresh = tgdep_instances.Instance(product, self.directory / ("new-" + product.key), False)
+                manager = Mock(external_plan=None)
+                manager.read_state.return_value = {"domains": {}}
+                manager.status.return_value = report("not_configured", "")
+                manager.probe.return_value = ProxyEnvironment(
+                    "FAILED", "FAILED", "FREE", "FREE", ("203.0.113.10",), (), ("203.0.113.10",),
+                )
+                ui = Mock()
+                ui.ask.side_effect = [domain, ""]
+                session = Mock()
+                with (
+                    patch("tg2cloud.cli.proxy.select_entry", side_effect=select),
+                    patch.object(tgdep_install, "DomainProxyManager", return_value=manager),
+                    patch.object(tgdep_instances, "docker_inventory", return_value=set()),
+                    patch.object(tgdep_instances, "check_foreign_gateway"),
+                    patch.object(tgdep_preflight, "compact_disk_free", return_value=13 * 1024**3),
+                    patch.object(tgdep_preflight, "choose_storage", return_value=("3", "3")) as storage,
+                    patch.object(tgdep_preflight, "resource_check") as check,
+                    patch.object(tgdep_terminal, "collect_config", return_value={}),
+                ):
+                    plan = tgdep_install.make_plan(fresh, RELEASE, ROOT, None, session, self.log, ui)
+                self.assertEqual(plan.compact_nginx, nginx)
+                storage.assert_called_once_with(fresh, session, self.log, ui, compact_nginx=nginx)
+                check.assert_called_once_with(fresh, {}, session, self.log, compact_nginx=nginx)
 
     def test_explicit_https_resume_reuses_domain(self):
         manager = Mock()

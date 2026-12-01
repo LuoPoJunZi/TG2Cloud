@@ -25,6 +25,7 @@ OLD_OPENLIST_IMAGE_TAG=""
 DB_TEMP_NAME=""
 ROLLBACK_ARMED=false
 BOT_STARTED=false
+COMPACT_INITIAL_FREE=""
 OPENLIST_WAS_NEW=false
 
 PROGRAM_PATHS=(
@@ -239,6 +240,16 @@ native_check() (
   cd -- "$SOURCE_DIR"
   PYTHONPATH="$SOURCE_DIR/app" python3 -B -m tg2cloud.deployment.architecture "$@"
 )
+compact_disk_checkpoint() {
+  [[ -n "${TG2CLOUD_COMPACT_NGINX:-}" ]] || return 0
+  local available
+  available="$(cd -- "$SOURCE_DIR" && PYTHONPATH="$SOURCE_DIR/app" python3 -B \
+    -m tg2cloud.deployment.resources --compact-checkpoint "$INSTALL_DIR" \
+    "$TG2CLOUD_COMPACT_NGINX" "$CONFIG_FILE" "$COMPACT_INITIAL_FREE")" \
+    || fail "小盘首次安装容量复检未通过"
+  [[ "$available" =~ ^[0-9]+$ ]] || fail "小盘首次安装容量结果无法识别"
+  COMPACT_INITIAL_FREE="${COMPACT_INITIAL_FREE:-$available}"
+}
 NATIVE_PLATFORM="$(native_check host)" || fail "需要原生 64 位 Debian/Ubuntu AMD64 或 ARM64"
 native_check docker --allow-missing || fail "本机 Docker 平台检查失败"
 PRESERVE_CONFIG_HELPER="$SOURCE_DIR/preserve_webdav_config.sh"
@@ -312,7 +323,12 @@ INSTALL_FREE_KB="$(df -Pk -- "$INSTALL_PROBE_PATH" | awk 'NR==2 {print $4}')"
 log "检测到 ${CPU_CORES} 核 CPU、约 ${TOTAL_MEM_MB}MB 内存、安装文件系统可用约 $((INSTALL_FREE_KB / 1024))MB"
 [[ "$TOTAL_MEM_MB" -ge 900 ]] || fail "总内存不足 900 MiB，当前约 ${TOTAL_MEM_MB} MiB"
 [[ "$INSTALL_TOTAL_KB" -ge 20000000 ]] || log "警告：安装文件系统总容量低于推荐的 20GB"
-[[ "$INSTALL_FREE_KB" -ge 8000000 ]] || fail "安装文件系统可用空间不足 8GB，无法安全安装"
+if [[ -n "${TG2CLOUD_COMPACT_NGINX:-}" ]]; then
+  [[ ! -e "$INSTALL_DIR" ]] || fail "小盘余量仅适用于未创建目录的首次安装"
+  compact_disk_checkpoint
+else
+  [[ "$INSTALL_FREE_KB" -ge 8000000 ]] || fail "安装文件系统可用空间不足 8GB，无法安全安装"
+fi
 
 export DEBIAN_FRONTEND=noninteractive
 log "安装基础软件"
@@ -386,6 +402,7 @@ if [[ "$(stat -c %d -- "$INSTALL_PROBE_PATH")" != "$(stat -c %d -- "$DOCKER_PROB
 fi
 
 log "准备隔离的持久化目录"
+compact_disk_checkpoint
 mkdir -p \
   "$INSTALL_DIR" "$INSTALL_DIR/data" "$INSTALL_DIR/downloads" \
   "$INSTALL_DIR/logs" "$INSTALL_DIR/config/rclone" "$INSTALL_DIR/openlist/data"
@@ -399,13 +416,17 @@ cp -a "$SOURCE_DIR/." "$RELEASE_STAGE/"
 install -m 600 "$CONFIG_FILE" "$RELEASE_STAGE/.env"
 sed -i 's/\r$//' "$RELEASE_STAGE/.env"
 (cd "$RELEASE_STAGE" && docker compose config --quiet)
+compact_disk_checkpoint
 native_check prepare "$RELEASE_STAGE/docker-compose.yml" --service "$OPENLIST_SERVICE"
+compact_disk_checkpoint
 docker build --platform "$NATIVE_PLATFORM" --tag "$CANDIDATE_TAG" "$RELEASE_STAGE"
+compact_disk_checkpoint
 native_check image "$CANDIDATE_TAG"
 docker run --rm --read-only --tmpfs /tmp --entrypoint python \
   --env-file "$RELEASE_STAGE/.env" "$CANDIDATE_TAG" \
   -m app.deployment_check --validate-only
 (cd "$RELEASE_STAGE" && docker compose pull "$OPENLIST_SERVICE")
+compact_disk_checkpoint
 
 if [[ -f "$INSTALL_DIR/docker-compose.yml" ]]; then
   BACKUP="$(mktemp "$BACKUP_DIR/config-XXXXXXXX.tar.gz")"
@@ -483,11 +504,14 @@ fi
 
 printf 'TG2CLOUD_STAGE=BOT\n'
 log "构建并启动 TG2Cloud Bot"
+compact_disk_checkpoint
 BUILDX_BUILDER=default docker compose build "$BOT_SERVICE"
+compact_disk_checkpoint
 bash "$INSTALL_DIR/manage.sh" validate
 BOT_STARTED=true
 docker compose up -d --no-deps "$BOT_SERVICE"
 printf 'TG2CLOUD_STAGE=HEALTH\n'
+compact_disk_checkpoint
 if ! wait_container_healthy; then
   docker compose ps || true
   docker compose logs --tail=120 "$BOT_SERVICE" || true

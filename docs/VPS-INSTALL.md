@@ -167,7 +167,7 @@ APT 输出可能格式化源地址；排查时查看实际 `.list` 或 `.sources
 1. 选择 CloudDrive2 或 OpenList。
 2. 填写管理域名和可选 Let's Encrypt 邮箱。A/AAAA 必须正确直指 VPS，首次签发时 Cloudflare 使用“仅 DNS”。检查 80/443 是否能安全使用；公网防火墙与 ACME 可达性仍需用户确认。
 3. 向导先读取资源，选择流式优先、均衡或手动方案，再收集 Telegram 和 WebDAV 信息。新装时区默认 `Asia/Shanghai`，不再单独询问；秘密隐藏输入，Bot WebDAV 密码留空生成 8 位。
-4. 任务预算不是磁盘分区，推荐数值由实际可用空间、Docker 分区、内存和 FUSE 条件计算；手动配置仍需通过检查，保留空间不低于 `8GB`。执行前再次探测，条件变化则停止。手动输入默认 `20GB/8GB`；升级保留原配置，不静默应用新推荐。见[切换说明](https://github.com/LuoPoJunZi/TG2Cloud/blob/c7e0b4b7497fbfa258c752dcff4666d1e2011eae/docs/development/SCRIPT-FIRST.md)。
+4. 任务预算不是磁盘分区，推荐数值由实际可用空间、Docker 分区、内存和 FUSE 条件计算；手动配置同样通过容量检查，默认任务预算取当前推荐。常规保留空间不低于 8 GiB。两种网关首次安装若已运行 Docker、可复用现有 Docker Nginx 及有效证书，并核验安装目录与镜像、构建缓存同盘，则使用 3 GiB 安装余量与最低 3 GiB 运行保留。流式和均衡预算随可用空间变化。执行前及安装过程中复检条件。升级保留原配置。见[切换说明](https://github.com/LuoPoJunZi/TG2Cloud/blob/c7e0b4b7497fbfa258c752dcff4666d1e2011eae/docs/development/SCRIPT-FIRST.md)。
 5. 查看不含秘密的计划，确认后执行。默认回答为取消。
 6. 基础服务安装完成后使用既有共享 Nginx/Certbot 配置 HTTPS。后端仍仅回环监听，不开放 IP 加端口入口；公网 `/dav` 继续阻断。
 7. 打开自己的 HTTPS 管理页，自行配置云存储，再创建填写过的专用 WebDAV 用户。TG2Cloud 不收集云盘 Cookie、OAuth 或 Token。两版具体权限与路径示例见[存储网关配置](STORAGE.md)。

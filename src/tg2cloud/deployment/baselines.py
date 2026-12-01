@@ -11,6 +11,13 @@ from tg2cloud.deployment.payload import payload_sources
 from tg2cloud.deployment.profiles import PRODUCTS
 
 CATALOG = {
+    "v1.6.2": {
+        "commit": "77b7cbbebca477ead3d90234401528ee3c763b5f",
+        "payloads": {
+            "clouddrive2": "66021de143f33183648f0da117c3cd758581792ba1f1b2e874508bd72812d227",
+            "openlist": "ce85cd95cce78a51d6cff67f200810b7610c23e27381669d84379c11aeeb3891",
+        },
+    },
     "v1.6.1": {
         "commit": "c8f4f405d419f601393ce2c9b02aa7a381823c29",
         "payloads": {

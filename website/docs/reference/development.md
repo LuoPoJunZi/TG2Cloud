@@ -6,12 +6,12 @@ TG2Cloud 以 Linux、Python 主体和 Bash 轻量入口维护。两 Edition 共�
 
 ## 获取主项目源码
 
-复现当前正式版本使用对应 Tag，开发切换 main 并记录实际提交：
+当前文档对应待发布源码，使用 main 并记录实际提交：
 
 ```bash
 git clone https://github.com/LuoPoJunZi/TG2Cloud.git
 cd TG2Cloud
-git checkout v1.6.2
+git checkout main
 git rev-parse HEAD
 ```
 

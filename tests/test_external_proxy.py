@@ -108,6 +108,32 @@ class ConfigurationTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             configuration_files("not an nginx dump")
 
+    def test_nginx_dump_diagnostics_do_not_become_configuration(self):
+        header = "# configuration file /etc/nginx/nginx.conf:\n"
+        body = "http { include /etc/nginx/conf.d/*.conf; }\n"
+        diagnostic = "nginx: configuration file /etc/nginx/nginx.conf test is successful\n"
+        with self.assertRaisesRegex(ValueError, "Nginx 配置不完整"):
+            http_includes(configuration_files(header + body + diagnostic))
+
+        def run(command, *, timeout):
+            self.assertIn("nginx -T -c /etc/nginx/nginx.conf", command)
+            output = header + body
+            if not command.endswith(" 2>/dev/null"):
+                output += diagnostic
+            return 0, output
+
+        docker = DockerNginx(Mock(run=run))
+        item = {"running": True, "id": "a" * 64, "cmd": ["nginx", "-c", "/etc/nginx/nginx.conf"]}
+        files = docker.config(item)
+        self.assertEqual(files, {"/etc/nginx/nginx.conf": body})
+        self.assertEqual(http_includes(files), ("/etc/nginx/conf.d",))
+
+    def test_failed_nginx_dump_does_not_accept_configuration_stdout(self):
+        session = Mock()
+        session.run.return_value = (1, "# configuration file /etc/nginx/nginx.conf:\nhttp {}\n")
+        with self.assertRaisesRegex(ValueError, "外部入口命令未通过"):
+            DockerNginx(session).config({"running": True, "id": "a" * 64, "cmd": []})
+
     def test_exact_wildcard_regex_domain_conflicts(self):
         for name in ("new.example.com", "*.example.com", ".example.com", "~^new"):
             files = {"/etc/nginx/conf.d/site.conf": "server {server_name " + name + ";}"}

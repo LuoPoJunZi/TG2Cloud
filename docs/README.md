@@ -37,6 +37,7 @@
 
 ## 开发与发布
 
+- [v1.6.3 发布与兼容记录](development/V163-ACCEPTANCE.md) · 小盘首次安装和低配验收。
 - [v1.6.2 发布与兼容记录](development/V162-ACCEPTANCE.md)：资源门槛对齐、发布核验和低配主机验收。
 - [v1.6.1 发布与兼容记录](development/V161-ACCEPTANCE.md)：升级、快照、转存取消与监听维护。
 - [v1.6.0 发布与兼容记录](development/V160-ACCEPTANCE.md)：文档整合、源码／镜像／Compose 发布核验及尚未执行的实机范围。

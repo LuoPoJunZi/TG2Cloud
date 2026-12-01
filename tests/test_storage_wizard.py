@@ -3,12 +3,14 @@ from __future__ import annotations
 
 import unittest
 from dataclasses import replace
-from pathlib import Path
+from pathlib import Path, PurePosixPath
+from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
 
 import tg2cloud.cli.terminal as tgdep_terminal
 import tg2cloud.deployment.instances as tgdep_instances
 import tg2cloud.deployment.preflight as tgdep_preflight
+from tg2cloud.deployment import resources as disk
 from tg2cloud.deployment.host import SafeLog
 from tg2cloud.deployment.profiles import PRODUCTS
 from tg2cloud.deployment.resources import GIB, VpsResources, recommend_storage
@@ -38,9 +40,9 @@ class StorageWizardTests(unittest.TestCase):
         self.ui = Mock()
         self.ui.ask.side_effect = lambda prompt, **kwargs: kwargs["default"]
 
-    def choose(self, sample):
+    def choose(self, sample, **options):
         with patch.object(tgdep_preflight, "probe_resources", return_value=sample):
-            return tgdep_preflight.choose_storage(self.instance, Mock(), self.log, self.ui)
+            return tgdep_preflight.choose_storage(self.instance, Mock(), self.log, self.ui, **options)
 
     def test_small_disk_default_matches_existing_recommendation(self):
         sample = resources()
@@ -112,6 +114,104 @@ class StorageWizardTests(unittest.TestCase):
         self.instance = tgdep_instances.Instance(product, Path(product.install_dir), False)
         self.ui.ask.side_effect = ["1"]
         self.assertEqual(self.choose(sample), ("8", "8"))
+
+    def test_compact_cold_install_uses_disk_derived_budgets_for_both_editions(self):
+        sample = resources(
+            cpu_cores=1, memory_total_bytes=round(0.94 * GIB), memory_available_bytes=round(0.4 * GIB),
+            storage_total_bytes=round(18.1 * GIB), storage_available_bytes=round(13.5 * GIB),
+        )
+        for product in PRODUCTS.values():
+            self.instance = tgdep_instances.Instance(product, Path(product.install_dir), False)
+            for available, stream, balanced in ((13.5, "3", "4"), (15.5, "4", "5"), (18, "6", "7")):
+                with self.subTest(edition=product.key, available=available):
+                    host = replace(sample, storage_available_bytes=round(available * GIB))
+                    self.assertEqual(self.choose(host, compact_nginx="a" * 64), (stream, "3"))
+                    advice = recommend_storage(host, compact=True, **tgdep_preflight.storage_options(product))
+                    self.assertEqual(str(advice.balanced.budget_gb), balanced)
+                    self.assertEqual(self.ui.ask.call_args.kwargs["default"], "1")
+                    with (patch.object(tgdep_preflight, "probe_resources", return_value=host),
+                          patch.object(tgdep_preflight, "compact_disk_free", return_value=host.storage_available_bytes)):
+                        tgdep_preflight.resource_check(
+                            self.instance, {"LOCAL_TEMP_BUDGET_GB": stream, "MIN_FREE_DISK_GB": "3"},
+                            Mock(), self.log, compact_nginx="a" * 64,
+                        )
+
+    def test_compact_budget_boundaries_and_default_use_same_formula(self):
+        sample = resources(storage_total_bytes=round(18.1 * GIB), storage_available_bytes=8 * GIB)
+        self.assertEqual(self.choose(sample, compact_nginx="a" * 64), ("2", "3"))
+        self.assertNotIn("[2]", "\n".join(self.messages))
+        self.messages.clear()
+        self.ui.ask.reset_mock()
+        with self.assertRaisesRegex(ValueError, "至少需要 8.0 GiB"):
+            self.choose(replace(sample, storage_available_bytes=8 * GIB - 1), compact_nginx="a" * 64)
+        self.ui.ask.assert_not_called()
+
+    def test_compact_rechecks_same_filesystem_and_keeps_manual_reserve_floor(self):
+        nginx = "a" * 64
+        sample = resources(storage_available_bytes=round(13.5 * GIB))
+        self.ui.ask.side_effect = ["3", "3", "2.9"]
+        self.ui.confirm.return_value = False
+        with self.assertRaisesRegex(ValueError, "未写入配置"):
+            self.choose(sample, compact_nginx=nginx)
+        self.assertTrue(any("最少保留空间不能低于 3 GiB" in message for message in self.messages))
+        with (patch.object(tgdep_preflight, "probe_resources", return_value=replace(sample, docker_same_filesystem=False)),
+              self.assertRaisesRegex(ValueError, "首次安装条件已变化")):
+            tgdep_preflight.resource_check(self.instance, {}, Mock(), self.log, compact_nginx=nginx)
+
+    def test_compact_requires_existing_proxy_cert_and_hook_support(self):
+        nginx, domain = "a" * 64, "test.example.com"
+        entry = {"mode": "external_docker", "identity": {"container_id": nginx},
+                 "certificates": {domain: {"owner": "external"}}}
+        with TemporaryDirectory() as temp, patch.object(tgdep_preflight, "compact_disk_free") as check:
+            hook = Path(temp) / "remote_install.sh"
+            target = Path(temp) / "new"
+            hook.write_text("# old installer", encoding="utf-8")
+            self.assertEqual(tgdep_preflight.compact_install_nginx(entry, domain, target, hook, self.log), "")
+            check.assert_not_called()
+            hook.write_text("# TG2CLOUD_COMPACT_NGINX", encoding="utf-8")
+            self.assertEqual(tgdep_preflight.compact_install_nginx(entry, domain, target, hook, self.log), nginx)
+            check.side_effect = ValueError("分区不相同")
+            self.assertEqual(tgdep_preflight.compact_install_nginx(entry, domain, target, hook, self.log), "")
+            entry["certificates"][domain]["owner"] = "tg2cloud"
+            check.reset_mock()
+            self.assertEqual(tgdep_preflight.compact_install_nginx(entry, domain, target, hook, self.log), "")
+            check.assert_not_called()
+
+    def test_compact_cold_checkpoints_hold_peak_and_runtime_budget(self):
+        initial = int(13.5 * GIB)
+        with TemporaryDirectory() as temp:
+            config_file = Path(temp) / "candidate.env"
+            config_file.write_text("LOCAL_TEMP_BUDGET_GB=3\nMIN_FREE_DISK_GB=3\n", encoding="utf-8")
+            args = ("/opt/test-instance", "a" * 64, config_file)
+            with patch.object(disk, "compact_disk_free", return_value=initial) as free:
+                self.assertEqual(disk.compact_checkpoint(*args, ""), initial)
+                for available in (13.5, 12.5, 11.25, 10.5):
+                    free.return_value = int(available * GIB)
+                    self.assertEqual(disk.compact_checkpoint(*args, str(initial)), free.return_value)
+                free.return_value -= 1
+                with self.assertRaisesRegex(ValueError, "小盘安装余量"):
+                    disk.compact_checkpoint(*args, str(initial))
+                free.return_value = 9 * GIB - 1
+                with self.assertRaisesRegex(ValueError, "小盘安装余量"):
+                    disk.compact_checkpoint(*args, "")
+            config_file.write_text("LOCAL_TEMP_BUDGET_GB=nan\nMIN_FREE_DISK_GB=3\n", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "任务预算至少 2 GiB"):
+                disk.compact_checkpoint(*args, "")
+
+    def test_compact_uses_actual_containerd_and_overlay2_paths(self):
+        root = PurePosixPath("/var/lib/docker")
+        content = PurePosixPath("/images/engine/io.containerd.content.v1.content")
+        mount = "70 60 0:90 / / rw - overlay overlay rw,upperdir={}/fs,workdir={}/work"
+        directory = "/images/engine/io.containerd.snapshotter.v1.overlayfs/snapshots/24"
+        self.assertIn(content, disk.compact_overlay_paths(root, mount.format(directory, directory)))
+        classic = "70 60 0:90 / / rw - overlay overlay rw,upperdir={}/diff,workdir={}/work"
+        directory = "/var/lib/docker/overlay2/layer"
+        self.assertIn(root / "overlay2", disk.compact_overlay_paths(root, classic.format(directory, directory)))
+        with self.assertRaisesRegex(ValueError, "无法确认镜像层位置"):
+            disk.compact_overlay_paths(root, classic.format(directory, "/elsewhere"))
+        with patch.object(disk.subprocess, "run") as run, self.assertRaisesRegex(ValueError, "容器标识无效"):
+            disk.compact_disk_free("/opt/test", "invalid; command")
+        run.assert_not_called()
 
     def test_existing_instance_cannot_be_reconfigured_by_recommendation(self):
         self.instance.present = True

@@ -43,6 +43,7 @@ class Plan:
     email: str = ""
     configure_https: bool = False
     feedback: OperationReport | None = field(default=None, repr=False)
+    compact_nginx: str = ""
 
 
 @contextmanager
@@ -97,7 +98,7 @@ def make_plan(
     action = upgrade.action_for(instance, release)
     if action in {"install", "upgrade"}:
         architecture.require_payload(source)
-        payload.payload_sources(source, instance.product)
+        files = payload.payload_sources(source, instance.product)
     if instance.present:
         if old_source is None:
             raise ValueError("缺少当前版本的官方源码基线，无法安全升级")
@@ -149,12 +150,15 @@ def make_plan(
                                      + dns_diagnostic(environment, "127.0.0.1"))
     if action == "install" and ui is not None:
         log("\n── 磁盘与资源 ──")
-        storage = preflight.choose_storage(instance, session, log, ui)
+        plan.compact_nginx = preflight.compact_install_nginx(
+            manager.external_plan, plan.domain, instance.directory, files["remote_install.sh"], log,
+        )
+        storage = preflight.choose_storage(instance, session, log, ui, compact_nginx=plan.compact_nginx)
         log("\n── Telegram 与 WebDAV ──")
         plan.config = terminal.collect_config(ui, instance.product, storage=storage)
         log.register(plan.config)
     if action in {"install", "upgrade"} and (ui is not None or instance.present):
-        preflight.resource_check(instance, plan.config, session, log)
+        preflight.resource_check(instance, plan.config, session, log, compact_nginx=plan.compact_nginx)
     if action == "upgrade":
         code, _ = session.run("docker compose version >/dev/null 2>&1", timeout=15)
         if code:
@@ -162,7 +166,9 @@ def make_plan(
     return plan
 
 
-def apply_base(plan: Plan, release: releases.Release, source: Path, session: LocalSession, log: SafeLog) -> None:
+def apply_base(
+    plan: Plan, release: releases.Release, source: Path, session: LocalSession, log: SafeLog, *, compact_nginx: str = "",
+) -> None:
     instance = plan.instance
     if plan.action not in {"install", "upgrade"}:
         return
@@ -179,7 +185,8 @@ def apply_base(plan: Plan, release: releases.Release, source: Path, session: Loc
         with candidate.open("x", encoding="utf-8") as writer:
             candidate.chmod(0o600)
             writer.write(content)
-        command = ("INSTALL_DIR=" + shlex.quote(str(instance.directory)) + " bash "
+        command = ("INSTALL_DIR=" + shlex.quote(str(instance.directory))
+                   + " TG2CLOUD_COMPACT_NGINX=" + shlex.quote(compact_nginx) + " bash "
                    + shlex.quote(str(payload_dir / "remote_install.sh")) + " "
                    + shlex.quote(str(payload_dir)) + " " + shlex.quote(str(candidate)))
         code, output = session.run(command, stream=log, timeout=2400)
@@ -248,9 +255,14 @@ def execute_plan(
                 raise ValueError("预览之后出现实例；停止，不覆盖")
         if plan.action in {"install", "upgrade"}:
             instances.check_foreign_gateway(instance.product, session)
-            preflight.resource_check(instance, plan.config, session, log)
+            if plan.compact_nginx:
+                entry = plan.manager.external_entry()
+                cert = entry.entry["certificates"].get(plan.domain, {}) if entry else {}
+                if cert.get("owner") != "external" or not entry.certificate_valid(plan.domain, cert):
+                    raise ValueError("现有 HTTPS 证书不再满足小盘安装条件，请重新运行向导")
+            preflight.resource_check(instance, plan.config, session, log, compact_nginx=plan.compact_nginx)
         feedback.stage = "基础安装与升级"
-        apply_base(plan, release, source, session, log)
+        apply_base(plan, release, source, session, log, compact_nginx=plan.compact_nginx)
         if plan.action in {"install", "upgrade"}:
             feedback.checks["base"] = "ok"
         feedback.stage = "管理入口检查"

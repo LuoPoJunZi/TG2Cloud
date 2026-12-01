@@ -20,6 +20,7 @@ OLD_IMAGE_TAG=""
 DB_TEMP_NAME=""
 ROLLBACK_ARMED=false
 BOT_STARTED=false
+COMPACT_INITIAL_FREE=""
 
 PROGRAM_PATHS=(
   app .dockerignore backup_retention.sh Dockerfile docker-compose.yml manage.sh remote_install.sh
@@ -200,6 +201,16 @@ native_check() (
   cd -- "$SOURCE_DIR"
   PYTHONPATH="$SOURCE_DIR/app" python3 -B -m tg2cloud.deployment.architecture "$@"
 )
+compact_disk_checkpoint() {
+  [[ -n "${TG2CLOUD_COMPACT_NGINX:-}" ]] || return 0
+  local available
+  available="$(cd -- "$SOURCE_DIR" && PYTHONPATH="$SOURCE_DIR/app" python3 -B \
+    -m tg2cloud.deployment.resources --compact-checkpoint "$INSTALL_DIR" \
+    "$TG2CLOUD_COMPACT_NGINX" "$CONFIG_FILE" "$COMPACT_INITIAL_FREE")" \
+    || fail "小盘首次安装容量复检未通过"
+  [[ "$available" =~ ^[0-9]+$ ]] || fail "小盘首次安装容量结果无法识别"
+  COMPACT_INITIAL_FREE="${COMPACT_INITIAL_FREE:-$available}"
+}
 NATIVE_PLATFORM="$(native_check host)" || fail "需要原生 64 位 Debian/Ubuntu AMD64 或 ARM64"
 native_check docker --allow-missing || fail "本机 Docker 平台检查失败"
 [[ -f "$SOURCE_DIR/preserve_runtime_config.sh" ]] \
@@ -266,7 +277,12 @@ INSTALL_FREE_KB="$(df -Pk -- "$INSTALL_PROBE_PATH" | awk 'NR==2 {print $4}')"
 log "检测到 ${CPU_CORES} 核 CPU、约 ${TOTAL_MEM_MB}MB 内存、安装文件系统可用约 $((INSTALL_FREE_KB / 1024))MB"
 [[ "$TOTAL_MEM_MB" -ge 900 ]] || fail "总内存不足 900 MiB，当前约 ${TOTAL_MEM_MB} MiB"
 [[ "$INSTALL_TOTAL_KB" -ge 20000000 ]] || log "警告：安装文件系统总容量低于推荐的 20GB"
-[[ "$INSTALL_FREE_KB" -ge 8000000 ]] || fail "安装文件系统可用空间不足 8GB，无法安全安装"
+if [[ -n "${TG2CLOUD_COMPACT_NGINX:-}" ]]; then
+  [[ ! -e "$INSTALL_DIR" ]] || fail "小盘余量仅适用于未创建目录的首次安装"
+  compact_disk_checkpoint
+else
+  [[ "$INSTALL_FREE_KB" -ge 8000000 ]] || fail "安装文件系统可用空间不足 8GB，无法安全安装"
+fi
 
 export DEBIAN_FRONTEND=noninteractive
 log "安装基础软件"
@@ -342,8 +358,10 @@ while [[ ! -e "$DOCKER_PROBE_PATH" ]]; do
 done
 [[ -e "$DOCKER_PROBE_PATH" ]] || DOCKER_PROBE_PATH=/
 INSTALL_FREE_KB="$(df -Pk -- "$INSTALL_PROBE_PATH" | awk 'NR==2 {print $4}')"
-[[ "$INSTALL_FREE_KB" -ge 8000000 ]] \
-  || fail "安装 Docker 后安装文件系统可用空间不足 8GB，停止部署"
+if [[ -z "$COMPACT_INITIAL_FREE" ]]; then
+  [[ "$INSTALL_FREE_KB" -ge 8000000 ]] \
+    || fail "安装 Docker 后安装文件系统可用空间不足 8GB，停止部署"
+fi
 if [[ "$(stat -c %d -- "$INSTALL_PROBE_PATH")" != "$(stat -c %d -- "$DOCKER_PROBE_PATH")" ]]; then
   DOCKER_FREE_KB="$(df -Pk -- "$DOCKER_PROBE_PATH" | awk 'NR==2 {print $4}')"
   DOCKER_MIN_FREE_KB=4000000
@@ -354,6 +372,7 @@ if [[ "$(stat -c %d -- "$INSTALL_PROBE_PATH")" != "$(stat -c %d -- "$DOCKER_PROB
 fi
 
 log "准备持久化目录"
+compact_disk_checkpoint
 mkdir -p \
   "$INSTALL_DIR" \
   "$INSTALL_DIR/data" \
@@ -372,8 +391,11 @@ install -m 600 "$CONFIG_FILE" "$RELEASE_STAGE/.env"
 # Accept configuration produced by older Windows deployers as well.
 sed -i 's/\r$//' "$RELEASE_STAGE/.env"
 (cd "$RELEASE_STAGE" && docker compose config --quiet)
+compact_disk_checkpoint
 native_check prepare "$RELEASE_STAGE/docker-compose.yml" --service clouddrive2
+compact_disk_checkpoint
 docker build --platform "$NATIVE_PLATFORM" --tag "$CANDIDATE_TAG" "$RELEASE_STAGE"
+compact_disk_checkpoint
 native_check image "$CANDIDATE_TAG"
 docker run --rm --read-only --tmpfs /tmp --entrypoint python \
   --env-file "$RELEASE_STAGE/.env" "$CANDIDATE_TAG" \
@@ -474,13 +496,16 @@ if [[ "${DEPLOY_CLOUDDRIVE2:-true}" == "true" ]]; then
     printf 'TG2CLOUD_STAGE=GATEWAY\n'
     log "拉取并启动 CloudDrive2"
     docker compose pull clouddrive2
+    compact_disk_checkpoint
     docker compose up -d clouddrive2
   fi
 fi
 
 printf 'TG2CLOUD_STAGE=BOT\n'
 log "构建 TG2Cloud Bot 容器"
+compact_disk_checkpoint
 BUILDX_BUILDER=default docker compose build "$BOT_SERVICE"
+compact_disk_checkpoint
 bash "$INSTALL_DIR/manage.sh" validate
 BOT_STARTED=true
 docker compose up -d --no-deps "$BOT_SERVICE"
@@ -499,6 +524,7 @@ for _ in $(seq 1 40); do
   sleep 3
 done
 
+compact_disk_checkpoint
 if [[ "$BOT_HEALTH" != "healthy" ]]; then
   log "Bot 当前状态：${BOT_HEALTH:-unknown}"
   docker compose ps || true

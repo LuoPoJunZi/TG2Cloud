@@ -5,19 +5,25 @@ from __future__ import annotations
 import math
 import re
 import shlex
+import shutil
+import subprocess  # nosec B404
 from dataclasses import dataclass, replace
+from pathlib import Path, PurePosixPath
 
-from tg2cloud.deployment.architecture import ALIASES
+from tg2cloud.deployment import architecture
 
 GIB = 1024**3
 MINIMUM_MEMORY_MIB = 900
+MINIMUM_BUDGET_GIB = 2
+COMPACT_RESERVE_GIB = 3
+COMPACT_HEADROOM_GIB = 3
 PROBE_BEGIN = "TG2CLOUD_VPS_PROBE_BEGIN"
 PROBE_END = "TG2CLOUD_VPS_PROBE_END"
 # Legacy TG115 compatibility for output from an older remote probe.
 LEGACY_PROBE_BEGIN = "TG115_VPS_PROBE_BEGIN"
 LEGACY_PROBE_END = "TG115_VPS_PROBE_END"
 SAFE_INSTALL_DIR = re.compile(r"/opt/[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*")
-SUPPORTED_ARCHITECTURES = set(ALIASES)
+SUPPORTED_ARCHITECTURES = set(architecture.ALIASES)
 
 
 @dataclass(frozen=True)
@@ -371,13 +377,16 @@ def _make_plan(
 ) -> StoragePlan:
     occupied_ceiling = math.ceil(occupied_gb)
     budget_gb = max(occupied_ceiling, min(maximum_budget_gb, math.floor(raw_budget_gb)))
+    if available_gb >= reserve_gb + overhead_gb + max(0, MINIMUM_BUDGET_GIB - occupied_gb):
+        budget_gb = max(MINIMUM_BUDGET_GIB, budget_gb)
     additional_budget = max(0.0, budget_gb - occupied_gb)
     required = reserve_gb + overhead_gb + additional_budget
-    safe = budget_gb >= 2 and available_gb + 1e-9 >= required
+    safe = budget_gb >= MINIMUM_BUDGET_GIB and available_gb + 1e-9 >= required
     if safe:
         reason = "满足任务预算、磁盘保留线和安装余量"
-    elif budget_gb < 2:
-        reason = "扣除磁盘保留线和安装余量后不足 2GB 本地任务预算"
+    elif budget_gb < MINIMUM_BUDGET_GIB:
+        minimum = reserve_gb + overhead_gb + max(0, MINIMUM_BUDGET_GIB - occupied_gb)
+        reason = f"至少需要 {minimum:.1f} GiB 可用空间，目前还差 {max(0, minimum - available_gb):.2f} GiB"
     else:
         reason = f"至少需要 {required:.1f}GB 可用空间"
     return StoragePlan(
@@ -398,6 +407,7 @@ def recommend_storage(
     managed_storage: bool | None = None,
     requires_fuse: bool | None = None,
     minimum_memory_mb: int = MINIMUM_MEMORY_MIB,
+    compact: bool = False,
 ) -> StorageAdvice:
     if managed_storage is None:
         managed_storage = managed_clouddrive
@@ -406,8 +416,8 @@ def recommend_storage(
     total_gb = resources.storage_total_bytes / GIB
     available_gb = resources.storage_available_bytes / GIB
     occupied_gb = resources.downloads_used_bytes / GIB
-    overhead_gb = _installation_headroom_gb(resources, managed_storage)
-    reserve_gb = max(8, min(20, math.ceil(total_gb * 0.20)))
+    overhead_gb = COMPACT_HEADROOM_GIB if compact else _installation_headroom_gb(resources, managed_storage)
+    reserve_gb = COMPACT_RESERVE_GIB if compact else max(8, min(20, math.ceil(total_gb * 0.20)))
     safe_pool_gb = available_gb - overhead_gb - reserve_gb
     balanced = _make_plan(
         key="balanced",
@@ -465,6 +475,7 @@ def assess_storage_choice(
     managed_storage: bool | None = None,
     requires_fuse: bool | None = None,
     minimum_memory_mb: int = MINIMUM_MEMORY_MIB,
+    compact: bool = False,
 ) -> StorageAssessment:
     if managed_storage is None:
         managed_storage = managed_clouddrive
@@ -472,9 +483,14 @@ def assess_storage_choice(
         requires_fuse = managed_clouddrive
     available_gb = resources.storage_available_bytes / GIB
     occupied_gb = resources.downloads_used_bytes / GIB
-    overhead_gb = _installation_headroom_gb(resources, managed_storage)
+    overhead_gb = COMPACT_HEADROOM_GIB if compact else _installation_headroom_gb(resources, managed_storage)
     additional_budget = max(0.0, budget_gb - occupied_gb)
     required = max(8.0, reserve_gb + overhead_gb + additional_budget)
+    if compact:
+        try:
+            required = compact_runtime_bytes(budget_gb, reserve_gb) / GIB + overhead_gb
+        except ValueError as exc:
+            return StorageAssessment(False, required, str(exc))
     blocker = _resource_blocker(
         resources,
         managed_storage=managed_storage,
@@ -483,10 +499,123 @@ def assess_storage_choice(
     )
     if blocker:
         return StorageAssessment(False, required, blocker)
-    if available_gb + 1e-9 < required:
+    if (available_gb if compact else available_gb + 1e-9) < required:
         return StorageAssessment(
             False,
             required,
             f"当前配置至少需要 {required:.1f}GB 可用空间，VPS 只有 {available_gb:.1f}GB",
         )
     return StorageAssessment(True, required, "当前配置通过部署前容量校验")
+
+
+def compact_overlay_paths(root: PurePosixPath, mountinfo: str) -> tuple[PurePosixPath, ...]:
+    mounts = [fields for line in mountinfo.splitlines() if (fields := line.split())[4:5] == ["/"]]
+    if len(mounts) != 1:
+        raise ValueError("未找到唯一的 Nginx 根挂载")
+    overlay = mounts[0][mounts[0].index("-") + 1:]
+    if overlay[0] != "overlay":
+        raise ValueError("不支持该镜像存储驱动的小盘安装")
+    options = dict(option.split("=", 1) for option in overlay[-1].split(",") if "=" in option)
+    upper, work = (PurePosixPath(options[name]) for name in ("upperdir", "workdir"))
+    if any(not path.is_absolute() or ".." in path.parts for path in (upper, work)) or work.parent != upper.parent:
+        raise ValueError("无法确认镜像层位置")
+    if upper.is_relative_to(root / "overlay2") and upper.name == "diff":
+        return upper, work, root / "overlay2"
+    if (len(upper.parts) >= 6 and upper.name == "fs" and upper.parent.name.isdigit()
+            and upper.parents[1].name == "snapshots" and upper.parents[2].name == "io.containerd.snapshotter.v1.overlayfs"):
+        store = upper.parents[3]
+        return upper, work, store, upper.parents[1], store / "io.containerd.content.v1.content"
+    raise ValueError("无法识别镜像层位置")
+
+
+def compact_disk_free(install_dir: str, nginx_id: str) -> int:
+    """Verify the actual image store of the running local proxy before using a smaller allowance."""
+    unavailable = "无法确认安装目录与 Docker 镜像、构建缓存位于同一文件系统"
+    if not re.fullmatch(r"[0-9a-f]{64}", nginx_id):
+        raise ValueError("已有 Nginx 容器标识无效")
+
+    executable = shutil.which("docker")
+    if not executable or not Path(executable).is_absolute():
+        raise ValueError(unavailable)
+
+    def docker(*args: str) -> str:
+        # Fixed local Docker commands and a validated container ID.
+        result = subprocess.run(  # nosec B603
+            [executable, *args], capture_output=True, text=True, timeout=10, check=True,
+        )
+        return result.stdout.strip()
+
+    def device(path: Path) -> int:
+        while not path.exists() and path != path.parent:
+            path = path.parent
+        return path.stat().st_dev
+
+    try:
+        architecture.check_environment()
+        root = Path(docker("info", "--format", "{{.DockerRootDir}}"))
+        if not root.is_absolute() or root == root.parent:
+            raise ValueError(unavailable)
+        root = root.resolve(strict=True)
+        identity, pid = docker("container", "inspect", "--format", "{{.Id}} {{.State.Pid}}", nginx_id).split()
+        if identity != nginx_id or not re.fullmatch(r"[1-9][0-9]*", pid):
+            raise ValueError(unavailable)
+        info = Path("/proc") / pid / "mountinfo"
+        overlay_dirs = compact_overlay_paths(PurePosixPath(root.as_posix()), info.read_text(encoding="utf-8"))
+        upper, work, *image_dirs = (Path(str(path)) for path in overlay_dirs)
+        dirs = [upper, work, *image_dirs, root, root / "buildkit", Path("/opt"), Path("/usr"),
+                Path("/var/cache/apt"), Path("/var/lib/apt"), Path("/var/lib/dpkg")]
+        if not upper.is_dir() or not work.is_dir():
+            raise ValueError(unavailable)
+        target = Path(validate_install_dir(install_dir))
+        install_device = device(target)
+        if any(device(path) != install_device for path in dirs):
+            raise ValueError(unavailable)
+        return shutil.disk_usage(next(path for path in (target, *target.parents) if path.exists())).free
+    except (OSError, KeyError, IndexError, UnicodeError, subprocess.SubprocessError, ValueError) as exc:
+        raise ValueError(unavailable) from exc
+
+
+def compact_checkpoint(install_dir: str, nginx_id: str, config_path: Path, initial: str) -> int:
+    """Use the selected budget at every cold-install disk checkpoint."""
+    values = {}
+    for line in config_path.read_text(encoding="utf-8").splitlines():
+        key, _, value = line.partition("=")
+        if key in {"LOCAL_TEMP_BUDGET_GB", "MIN_FREE_DISK_GB"}:
+            if key in values:
+                raise ValueError("重复的任务预算或磁盘安全线")
+            try:
+                values[key] = float(value)
+            except ValueError:
+                raise ValueError("小盘安装任务预算或磁盘安全线格式无效") from None
+    budget = values.get("LOCAL_TEMP_BUDGET_GB", 0)
+    reserve = values.get("MIN_FREE_DISK_GB", 0)
+    needed = compact_runtime_bytes(budget, reserve)
+    available = compact_disk_free(install_dir, nginx_id)
+    if initial:
+        if not re.fullmatch(r"[0-9]{1,20}", initial) or int(initial) < needed + COMPACT_HEADROOM_GIB * GIB:
+            raise ValueError("小盘首次安装容量复检基线无效")
+        minimum = max(needed, int(initial) - COMPACT_HEADROOM_GIB * GIB)
+    else:
+        minimum = needed + COMPACT_HEADROOM_GIB * GIB
+    if available < minimum:
+        raise ValueError(f"小盘安装余量或任务安全线不足，需要 {minimum / GIB:.2f} GiB，可用 {available / GIB:.2f} GiB")
+    return available
+
+
+def compact_runtime_bytes(budget: float, reserve: float) -> int:
+    if not (MINIMUM_BUDGET_GIB <= budget <= 100000 and COMPACT_RESERVE_GIB <= reserve <= 100000):
+        raise ValueError("小盘安装任务预算至少 2 GiB，磁盘安全线至少 3 GiB")
+    return math.ceil((budget + reserve) * GIB)
+
+
+if __name__ == "__main__":
+    import sys
+
+    if len(sys.argv) != 6 or sys.argv[1] != "--compact-checkpoint":
+        raise SystemExit("无效的小盘安装复检参数")
+    try:
+        print(compact_checkpoint(sys.argv[2], sys.argv[3], Path(sys.argv[4]), sys.argv[5]))
+    except (OSError, UnicodeError, OverflowError):
+        raise SystemExit("无法读取小盘安装容量") from None
+    except ValueError as exc:
+        raise SystemExit(str(exc)) from None
