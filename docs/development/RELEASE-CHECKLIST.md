@@ -1,6 +1,6 @@
 # 发布检查清单
 
-本页面向维护者。用户安装、升级见[VPS 指南](../VPS-INSTALL.md)、[内网指南](../LAN-INSTALL.md)和[Compose 教程](../COMPOSE.md)。版本唯一来源为 `src/tg2cloud/version.py`；文档整理本身不提升版本。当前正式版的发布事实见[v1.6.2 记录](V162-ACCEPTANCE.md)，以下步骤供后续维护复用。
+本页面向维护者。用户安装、升级见[VPS 指南](../VPS-INSTALL.md)、[内网指南](../LAN-INSTALL.md)和[Compose 教程](../COMPOSE.md)。版本唯一来源为 `src/tg2cloud/version.py`；文档整理本身不提升版本。当前正式版的发布事实见[v1.6.3 记录](V163-ACCEPTANCE.md)，以下步骤供后续维护复用。
 
 ## 1. 本地准备
 
@@ -13,8 +13,8 @@
 可生成审阅计划，下面的目标版本仅为示例，须高于当前版本：
 
 ```bash
-python -B .github/scripts/prepare_release.py --version 1.6.3 --directory build/release-plan-163
-python -B .github/scripts/maintenance_preflight.py --previous-tag v1.6.1 --json
+python -B .github/scripts/prepare_release.py --version 1.6.4 --directory build/release-plan-164
+python -B .github/scripts/maintenance_preflight.py --previous-tag v1.6.2 --json
 ```
 
 工具不提交、不推送、不创建 Tag，也不安装到 VPS。候选目录必须全新，不为了通过预检放宽规则。
@@ -30,10 +30,10 @@ python -B .github/scripts/maintenance_preflight.py --previous-tag v1.6.1 --json
 
 ```bash
 python -B .github/scripts/prepare_bootstrap.py --directory build/bootstrap-candidate
-python -B .github/scripts/release_metadata.py --tag v1.6.2
+python -B .github/scripts/release_metadata.py --tag v1.6.3
 ```
 
-只生成候选或检查元数据不代表已经发布。当前 helper 身份及实际 A/B 结果见[当前发布记录](V162-ACCEPTANCE.md)。
+只生成候选或检查元数据不代表已经发布。当前 helper 身份及实际 A/B 结果见[当前发布记录](V163-ACCEPTANCE.md)。
 
 ## 3. 源码发布
 

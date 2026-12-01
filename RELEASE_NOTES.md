@@ -12,4 +12,4 @@
 
 加入 v1.6.2 双网关可信升级基线，数据库仍为 schema 3。已有实例按原部署方式升级，并先备份配置、数据库和 Session。CloudDrive2 需要 `/dev/fuse`。
 
-本地全量检查 1,702 项通过、35 项条件跳过。两种网关在 1 GB VPS 上的真实镜像冷拉取、构建峰值和转存尚待验收。发布资产及验收记录见[本版记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/docs/development/V163-ACCEPTANCE.md)。
+本地全量检查 1,702 项通过、35 项条件跳过。同标签原生双架构检查通过，源码、共享镜像与两版 Compose 部署包均已核验。两种网关在 1 GB VPS 上的真实镜像冷拉取、构建峰值和转存尚待验收。发布资产及验收记录见[本版记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/docs/development/V163-ACCEPTANCE.md)。

@@ -27,7 +27,7 @@
 
 Oracle Ampere A1 的 Ubuntu 24.04／26.04、Debian ARM64 需确认 `uname -m` 为 aarch64／arm64、`getconf LONG_BIT` 为 64、`dpkg --print-architecture` 为 arm64。检查 Docker／Compose 与 `/dev/fuse`；CloudDrive2 仍需 FUSE 和原权限，OpenList 不要求 FUSE。脚本不会调整 Oracle 安全组或防火墙，真实挂载、HTTPS、转存和回退仍需独立验收。
 
-当前源码的 CloudDrive2 和 OpenList 一键部署均要求至少 900 MiB 总内存。安装文件系统低于推荐的 20 GB 总容量会提示。实际放行还要满足暂存预算、磁盘保留线、Docker 数据盘和 inode 检查。以所用安装器的实时检测为准，接近门槛时先验证真实转存。
+当前源码的 CloudDrive2 和 OpenList 一键部署均要求至少 900 MiB 总内存。安装文件系统低于推荐的 20 GB 总容量会提示。实际放行还要满足暂存预算、磁盘保留线、Docker 数据盘和 inode 检查。已有 Docker、可复用 Docker Nginx 和有效证书，且安装目录与镜像、构建缓存同盘时，一键首次安装可用 3 GiB 安装余量和 3 GiB 磁盘安全线。暂存预算按可用空间计算。接近门槛时先验证真实转存。
 
 ## VPS 信息清单
 

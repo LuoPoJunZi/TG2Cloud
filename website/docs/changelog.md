@@ -2,7 +2,7 @@
 
 ## TG2Cloud v1.6.3
 
-待发布。两种网关的小盘首次安装按可用空间推荐暂存预算，符合条件时安装余量与安全线各为 3 GiB。分开读取 Nginx 配置与诊断输出。见[仓库完整更新记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/CHANGELOG.md)。
+2026-12-01，[v1.6.3 正式版](https://github.com/LuoPoJunZi/TG2Cloud/releases/tag/v1.6.3)已发布。两种网关的小盘首次安装按可用空间推荐暂存预算，符合条件时安装余量与安全线各为 3 GiB。分开读取 Nginx 配置与诊断输出。见[仓库完整更新记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/CHANGELOG.md)。
 
 ## TG2Cloud v1.6.2
 

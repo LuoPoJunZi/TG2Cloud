@@ -2,7 +2,7 @@
 
 ## TG2Cloud v1.6.3
 
-两种网关的一键首次安装在已有 Docker、可复用 Docker Nginx 和有效证书、实际镜像和构建存储同盘时，使用 3 GiB 安装余量和 3 GiB 磁盘安全线。按可用空间计算流式和均衡预算，执行前以及关键安装阶段复检。复用 Docker Nginx 时仅读取 `nginx -T` 的标准输出，避免诊断行混入配置解析。加入 v1.6.2 两种网关的可信升级基线，数据库保持 schema 3。1 GB VPS 冷安装和真实转存待验收。见[本版记录](docs/development/V163-ACCEPTANCE.md)。
+2026-12-01，[v1.6.3 正式版](https://github.com/LuoPoJunZi/TG2Cloud/releases/tag/v1.6.3)已发布。源码、原生双架构镜像和两套 Compose 包均已核验。两种网关的一键首次安装在已有 Docker、可复用 Docker Nginx 和有效证书、实际镜像和构建存储同盘时，使用 3 GiB 安装余量和 3 GiB 磁盘安全线。按可用空间计算流式和均衡预算，执行前以及关键安装阶段复检。复用 Docker Nginx 时仅读取 `nginx -T` 的标准输出，避免诊断行混入配置解析。加入 v1.6.2 两种网关的可信升级基线，数据库保持 schema 3。1 GB VPS 冷安装和真实转存待验收。见[本版记录](docs/development/V163-ACCEPTANCE.md)。
 
 ## TG2Cloud v1.6.2
 

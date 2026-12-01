@@ -1,6 +1,6 @@
 # 安装、下载与校验
 
-本文档对应 **TG2Cloud v1.6.3**（待发布）。当前正式版为 v1.6.2，核对日期为 2026-12-01。下载请使用[本版 Release](https://github.com/LuoPoJunZi/TG2Cloud/releases/tag/v1.6.2)。真实 VPS 验收范围见[本版记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/docs/development/V163-ACCEPTANCE.md)。
+当前正式版为 **TG2Cloud v1.6.3**，核对日期为 2026-12-01。下载请使用[本版 Release](https://github.com/LuoPoJunZi/TG2Cloud/releases/tag/v1.6.3)。真实 VPS 验收范围见[本版记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/docs/development/V163-ACCEPTANCE.md)。
 
 业务部署只使用正式稳定源码，部署平台为 Linux。已有外部 WebDAV 工具须在主菜单 15 的子菜单选择 8 升级，才会使用新向导。
 
@@ -77,8 +77,8 @@ tg2cloud uninstall --edition all --check
 
 | 文件 | 用途 |
 | --- | --- |
-| [TG2Cloud-v1.6.2-source.tar.gz](https://github.com/LuoPoJunZi/TG2Cloud/releases/download/v1.6.2/TG2Cloud-v1.6.2-source.tar.gz) | 同标签源码，包含两 Edition 运行资源 |
-| [SHA256SUMS.txt](https://github.com/LuoPoJunZi/TG2Cloud/releases/download/v1.6.2/SHA256SUMS.txt) | 对应该次 Actions 源码包的校验清单 |
+| [TG2Cloud-v1.6.3-source.tar.gz](https://github.com/LuoPoJunZi/TG2Cloud/releases/download/v1.6.3/TG2Cloud-v1.6.3-source.tar.gz) | 同标签源码，包含两 Edition 运行资源 |
+| [SHA256SUMS.txt](https://github.com/LuoPoJunZi/TG2Cloud/releases/download/v1.6.3/SHA256SUMS.txt) | 对应该次 Actions 源码包的校验清单 |
 
 将两个文件保存到同一目录，在 Linux 中执行：
 
@@ -86,9 +86,9 @@ tg2cloud uninstall --edition all --check
 sha256sum -c SHA256SUMS.txt
 ```
 
-v1.6.2 源码包的 SHA256 为 `c5aa441045f2d4dbc78874d41aca0a40ef820721b705f080ff51c63e9b61d18c`。校验不一致时停止，不混用其他版本的清单。校验和不是数字签名。
+v1.6.3 源码包的 SHA256 为 `f58965ef3d275a3f2593617c2e24881a1942aa090afd6984e0cb22b7aa2e84f3`。校验不一致时停止，不混用其他版本的清单。校验和不是数字签名。
 
-[本版 Release](https://github.com/LuoPoJunZi/TG2Cloud/releases/tag/v1.6.2) · [最新 Release](https://github.com/LuoPoJunZi/TG2Cloud/releases/latest) · [全部 Releases](https://github.com/LuoPoJunZi/TG2Cloud/releases)
+[本版 Release](https://github.com/LuoPoJunZi/TG2Cloud/releases/tag/v1.6.3) · [最新 Release](https://github.com/LuoPoJunZi/TG2Cloud/releases/latest) · [全部 Releases](https://github.com/LuoPoJunZi/TG2Cloud/releases)
 
 ### 在线入口与源码资产的区别
 
