@@ -1,6 +1,6 @@
 services:
   openlist:
-    image: openlistteam/openlist@sha256:c555c6e1c8af2aead38ed12ec761ac077fdf046d19cf033414be8e056aec6b64
+    image: openlistteam/openlist@sha256:a014c4d7c9ea4960a57eb22d0541c1753d141016846e8e0f67f3547d573d4547
     container_name: tg2cloud-openlist
     user: "1001:1001"
     environment:
