@@ -10,6 +10,13 @@ CloudDrive2 和 OpenList 已有 Docker、可复用外部 Docker Nginx 和有效�
 
 本地全量检查 1,737 项，1,702 通过、35 项条件跳过。在系统可见内存符合 900 MiB 门槛、18.1 GiB 总盘和 13.5 GiB 可用的合成场景中，两种网关均推荐流式 3 GiB，均衡 4 GiB。两种方案均保留 3 GiB。双网关容量、架构、部署与 VPS 规划的 56 项定向回归和 ShellCheck 通过。
 
+## 辅助代码与在线入口
+
+辅助提交 A 为 `6c4e9de0f3bc26635e4cac29c75a2921ac17dd35`。公开 Git 对象中的 80 个 helper 文件与本地一致，5 个匿名下载样本逐字节一致。仓库、文档、站点与 VPS 安装器检查通过。A 保持原公开入口版本，原生测试中的四项发布元数据测试在两架构上因入口版本仍为 v1.6.2 拒绝通过。入口提交同步两个固定 pin 与 VPS 入口版本后，重新完成全部适用检查才创建 Tag。
+
+- [辅助提交测试记录](https://github.com/LuoPoJunZi/TG2Cloud/actions/runs/46557994902)
+- [VPS 安装器检查](https://github.com/LuoPoJunZi/TG2Cloud/actions/runs/46557994741)
+
 ## 发布资源
 
 同标签原生双架构检查与资产当前未生成。待核验 `TG2Cloud-v1.6.3-source.tar.gz`、`TG2Cloud-v1.6.3-compose-clouddrive2.tar.gz`、`TG2Cloud-v1.6.3-compose-openlist.tar.gz`、SHA256 清单与共享镜像，不填写虚构摘要。

@@ -2,7 +2,7 @@
 
 TG2Cloud 以 Linux、Python 主体和 Bash 轻量入口维护。两 Edition 共享 Bot，独立 Compose 与一键脚本分别管理实例；源码构建不依赖本地归档或私有配置。
 
-当前正式版为 v1.6.2。当前入口固定 helper `2ad8411d6e15d5c98071bf2cce3b982f71b56eaa`，辅助提交 A 和入口 B 状态见[本版记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/docs/development/V162-ACCEPTANCE.md)。
+当前正式版为 v1.6.2。当前入口固定 helper `6c4e9de0f3bc26635e4cac29c75a2921ac17dd35`，辅助提交 A 和入口 B 状态见[本版记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/docs/development/V163-ACCEPTANCE.md)。
 
 ## 获取主项目源码
 

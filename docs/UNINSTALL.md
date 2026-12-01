@@ -4,7 +4,7 @@
 
 只清理核验属于 TG2Cloud 的所选资源，不删除云端文件，不卸载系统 Docker / Nginx，不接管其他项目或独立 Compose。另一 Edition、共享代理和外部 WebDAV 的依赖必须先处理。完整卸载不等于还原整个 Linux 系统。
 
-当前在线入口固定辅助 A `2ad8411d6e15d5c98071bf2cce3b982f71b56eaa`；不另设卸载 Shell 下载命令。核验依据见[当前发布记录](development/V162-ACCEPTANCE.md)。
+当前在线入口固定辅助 A `6c4e9de0f3bc26635e4cac29c75a2921ac17dd35`；不另设卸载 Shell 下载命令。核验依据见[当前发布记录](development/V163-ACCEPTANCE.md)。
 
 <a id="v132-统一菜单与最后实例清理"></a>
 
