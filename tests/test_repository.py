@@ -323,8 +323,10 @@ class UserDocumentationTests(unittest.TestCase):
         self.assertTrue((ROOT / "LICENSE").is_file())
 
     def test_archived_evidence_links_resolve_to_real_immutable_git_files(self):
-        text = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
-        links = re.findall(r"https://github.com/LuoPoJunZi/TG2Cloud/blob/([0-9a-f]{40})/(docs/development/[^)#\s]+)", text)
+        links = []
+        for source_name in ("CHANGELOG.md", "website/docs/changelog.md"):
+            text = (ROOT / source_name).read_text(encoding="utf-8")
+            links.extend(re.findall(r"https://github.com/LuoPoJunZi/TG2Cloud/blob/([0-9a-f]{40})/(docs/development/[^)#\s]+)", text))
         self.assertTrue(links)
         for commit in {commit for commit, _ in links}:
             result = subprocess.run(["git", "ls-tree", "-r", "--name-only", commit, "--", "docs/development"],
@@ -333,6 +335,29 @@ class UserDocumentationTests(unittest.TestCase):
             for identity, name in links:
                 if identity == commit:
                     self.assertIn(name, files)
+
+    def test_main_branch_retains_only_latest_three_acceptance_records_and_no_stale_links(self):
+        history = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+        versions = re.findall(r"^## TG2Cloud v(\d+\.\d+\.\d+)\s*$", history, re.MULTILINE)
+        expected_files = {f"V{version.replace('.', '')}-ACCEPTANCE.md" for version in versions[:3]}
+        actual_files = {path.name for path in (ROOT / "docs/development").glob("V*-ACCEPTANCE.md")}
+        self.assertEqual(len(expected_files), 3)
+        self.assertEqual(actual_files, expected_files)
+        index = (ROOT / "docs/README.md").read_text(encoding="utf-8")
+        for filename in sorted(expected_files):
+            self.assertTrue((ROOT / "docs/development" / filename).is_file())
+            self.assertIn(f"(development/{filename})", index)
+        recent_tags = {f"v{version}" for version in versions[:3]}
+        public_markdown = list(self.GUIDES) + [
+            path.relative_to(ROOT).as_posix() for path in sorted((ROOT / "website/docs").rglob("*.md"))
+        ]
+        for relative_path in public_markdown:
+            text = (ROOT / relative_path).read_text(encoding="utf-8")
+            with self.subTest(document=relative_path):
+                for target in re.findall(r"https://github\.com/LuoPoJunZi/TG2Cloud/blob/main/(docs/development/V[^)#\s]+)", text):
+                    self.assertTrue((ROOT / target).is_file(), f"Broken main-branch link in {relative_path}: {target}")
+                for tag in re.findall(r"https://github\.com/LuoPoJunZi/TG2Cloud/releases/download/(v\d+\.\d+\.\d+)/", text):
+                    self.assertIn(tag, recent_tags, f"Out-of-retention download link in {relative_path}: {tag}")
 
     def test_readmes_and_index_offer_standalone_bot_and_storage_guides(self):
         for name in ("BOT-USAGE.md", "STORAGE.md"):

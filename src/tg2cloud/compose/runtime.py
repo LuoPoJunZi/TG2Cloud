@@ -5,6 +5,7 @@ import argparse
 import base64
 import ipaddress
 import json
+import math
 import os
 import re
 import secrets
@@ -22,6 +23,30 @@ from tg2cloud.persistence.bundle import pack
 from tg2cloud.version import VERSION
 
 MARKER = "tg2cloud-compose.json"
+GIB = 1024**3
+STANDARD_MIN_RESERVE_GB = 8
+STANDARD_MIN_FREE_BYTES = 9 * GIB
+TINY_DISK_MIN_BUDGET_GB = 1
+TINY_DISK_MIN_RESERVE_GB = 1
+TINY_DISK_MIN_FREE_BYTES = (TINY_DISK_MIN_BUDGET_GB + TINY_DISK_MIN_RESERVE_GB) * GIB
+
+
+def _format_gb(value: float) -> str:
+    rounded = round(value, 2)
+    return str(int(rounded)) if rounded == int(rounded) else f"{rounded:g}"
+
+
+def tiny_disk_defaults(available_bytes: int | None) -> tuple[str, str]:
+    """Recommend conservative budget/reserve defaults for 2-9 GiB free space."""
+    if available_bytes is None:
+        return "2", "1.5"
+    avail_gb = available_bytes / GIB
+    reserve = 2.0 if avail_gb >= 6.0 else (1.5 if avail_gb >= 3.5 else 1.0)
+    budget = max(
+        float(TINY_DISK_MIN_BUDGET_GB),
+        min(4.0, math.floor((avail_gb - reserve) * 2) / 2),
+    )
+    return _format_gb(budget), _format_gb(reserve)
 
 
 class ComposeError(ValueError):
@@ -88,16 +113,31 @@ def _fallback_safe_directory(value: str) -> str:
     return "/".join(parts)
 
 
-def collect(ui, product, access_plan=None):
+def collect(ui, product, access_plan=None, *, available_bytes=None, tiny_disk=False):
     try:
         from tg2cloud.domain.classification import safe_directory
     except ModuleNotFoundError:
         safe_directory = _fallback_safe_directory
+
+    def budget_validator(value):
+        configuration.size_gb(value)
+        if tiny_disk and float(value) < TINY_DISK_MIN_BUDGET_GB:
+            raise ComposeError(f"极小盘模式下任务暂存预算至少 {TINY_DISK_MIN_BUDGET_GB}GB")
+        return value
+
     def reserve(value):
         configuration.size_gb(value)
-        if float(value) < 8:
-            raise ComposeError("至少保留 8GB 空闲空间")
+        minimum = TINY_DISK_MIN_RESERVE_GB if tiny_disk else STANDARD_MIN_RESERVE_GB
+        if float(value) < minimum:
+            if tiny_disk:
+                raise ComposeError(f"极小盘模式下最少保留空间至少 {minimum}GB")
+            raise ComposeError(f"至少保留 {minimum}GB 空闲空间")
         return value
+
+    if tiny_disk:
+        default_budget, default_reserve = tiny_disk_defaults(available_bytes)
+    else:
+        default_budget, default_reserve = "20", "8"
     values = {
         "api_id": ui.ask("Telegram API ID", validate=configuration.positive),
         "api_hash": ui.ask("Telegram API Hash（隐藏输入）", secret=True,
@@ -110,8 +150,8 @@ def collect(ui, product, access_plan=None):
         "webdav_password": ui.ask("WebDAV 密码（回车自动生成；隐藏输入）", secret=True,
                                   default=secrets.token_urlsafe(12)),
         "target": ui.ask("Bot 保存子目录（可留空）", validate=safe_directory),
-        "budget": ui.ask("任务暂存预算 GB", default="20", validate=configuration.size_gb),
-        "reserve": ui.ask("最少保留空间 GB", default="8", validate=reserve),
+        "budget": ui.ask("任务暂存预算 GB", default=default_budget, validate=budget_validator),
+        "reserve": ui.ask("最少保留空间 GB", default=default_reserve, validate=reserve),
         "timezone": "Asia/Shanghai", "admin_password": secrets.token_urlsafe(24),
     }
     result = configuration.new_config(product, values)
@@ -226,13 +266,29 @@ def setup(root, ui):
             for child in path.rglob("*"):
                 if child.is_symlink() or not child.is_dir() or child.relative_to(root).as_posix() not in allowed:
                     raise ComposeError("已有目录或数据未登记，停止；不覆盖旧安装")
+    initial_free = shutil.disk_usage(root).free
+    tiny_disk = False
+    if initial_free < TINY_DISK_MIN_FREE_BYTES:
+        raise ComposeError("安装文件系统可用空间不足，即使极小盘模式也至少需要 2GB 可用空间；未写入配置")
+    if initial_free < STANDARD_MIN_FREE_BYTES:
+        print(
+            f"当前可用空间 {initial_free / GIB:.2f}GB，低于常规 Compose 最低要求（9GB：至少 8GB 保留 + 1GB 预算）。"
+        )
+        if not ui.confirm(
+            "是否启用极小盘模式（允许最少保留空间降至 1GB，大文件自动走流式转存；升级或备份后需及时清理 backups）"
+        ):
+            raise ComposeError("安装文件系统可用空间不足，未启用极小盘模式；未写入配置")
+        tiny_disk = True
     access_plan = {}
-    config = collect(ui, product, access_plan)
+    config = collect(ui, product, access_plan, available_bytes=initial_free, tiny_disk=tiny_disk)
     settings = validate_config(root, config, product.key)
     free = shutil.disk_usage(root).free
     if free < settings.local_budget_bytes + settings.min_free_disk_bytes:
         raise ComposeError("安装文件系统空间不足，请调整暂存预算；未写入配置")
-    print(f"计划：{product.display_name}；Compose 独立安装；暂存预算 {config['LOCAL_TEMP_BUDGET_GB']}GB；保留 {config['MIN_FREE_DISK_GB']}GB")
+    mode_label = "Compose 独立安装（极小盘模式）" if tiny_disk else "Compose 独立安装"
+    print(f"计划：{product.display_name}；{mode_label}；暂存预算 {config['LOCAL_TEMP_BUDGET_GB']}GB；保留 {config['MIN_FREE_DISK_GB']}GB")
+    if tiny_disk:
+        print("提示：超过暂存预算的单文件将自动使用流式传输；升级或备份后请及时清理 backups。")
     print("仅生成本目录配置和权限；请先确认没有另一实例使用同一 Bot Token。")
     if not ui.confirm("确认初始化"):
         return False

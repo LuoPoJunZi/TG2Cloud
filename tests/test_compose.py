@@ -155,6 +155,75 @@ class ComposeTests(unittest.TestCase):
             runtime.setup(path, UI())
         self.assertFalse((path / ".env").exists())
 
+    def test_tiny_disk_defaults_and_interactive_initialization(self):
+        for available_gib, expected in (
+            (2.0, ("1", "1")),
+            (3.0, ("2", "1")),
+            (4.0, ("2.5", "1.5")),
+            (5.5, ("4", "1.5")),
+            (6.5, ("4", "2")),
+            (8.5, ("4", "2")),
+        ):
+            self.assertEqual(runtime.tiny_disk_defaults(int(available_gib * runtime.GIB)), expected)
+
+        for edition in PRODUCTS:
+            with self.subTest(edition=edition), tempfile.TemporaryDirectory(dir=self.root) as temp:
+                path = Path(temp)
+                for relative, data in packaging.bundle_files(ROOT, edition, IMAGE).items():
+                    (path / relative).parent.mkdir(parents=True, exist_ok=True)
+                    (path / relative).write_bytes(data)
+                ui = UI()
+                with patch.object(runtime.shutil, "disk_usage", return_value=NS(free=4 * runtime.GIB)), patch.object(runtime.os, "chown", create=True):
+                    self.assertTrue(runtime.setup(path, ui))
+                config = runtime.saved_config(path, edition)
+                self.assertEqual(config["LOCAL_TEMP_BUDGET_GB"], "2.5")
+                self.assertEqual(config["MIN_FREE_DISK_GB"], "1.5")
+                settings = runtime.validate_config(path, config, edition)
+                self.assertEqual(settings.local_budget_bytes, int(2.5 * runtime.GIB))
+                self.assertEqual(settings.min_free_disk_bytes, int(1.5 * runtime.GIB))
+
+    def test_tiny_disk_rejects_declined_or_invalid_inputs_and_preserves_standard_floor(self):
+        class ChoiceUI(UI):
+            def __init__(self, confirm_tiny=True, overrides=None):
+                super().__init__()
+                self.confirm_tiny = confirm_tiny
+                self.overrides = overrides or {}
+            def confirm(self, prompt):
+                if "极小盘" in prompt:
+                    return self.confirm_tiny
+                return True
+            def ask(self, prompt, default="", secret=False, validate=configuration.plain):
+                value = self.overrides.get(prompt, default)
+                if value != default or prompt not in {"任务暂存预算 GB", "最少保留空间 GB"}:
+                    return super().ask(prompt, default=value, secret=secret, validate=validate)
+                return validate(value)
+
+        # 1. Declining tiny-disk mode stops before creating any private files.
+        with tempfile.TemporaryDirectory(dir=self.root) as temp:
+            path = Path(temp)
+            for relative, data in packaging.bundle_files(ROOT, "openlist", IMAGE).items():
+                (path / relative).parent.mkdir(parents=True, exist_ok=True)
+                (path / relative).write_bytes(data)
+            with patch.object(runtime.shutil, "disk_usage", return_value=NS(free=4 * runtime.GIB)), self.assertRaisesRegex(ValueError, "极小盘"):
+                runtime.setup(path, ChoiceUI(confirm_tiny=False))
+            self.assertFalse((path / ".env").exists())
+
+        # 2. Invalid tiny-disk values (<1GB or sum exceeding free) and standard-disk reserve (<8GB) are rejected.
+        for free_gib, overrides in (
+            (4.0, {"任务暂存预算 GB": "0.5"}),
+            (4.0, {"最少保留空间 GB": "0.5"}),
+            (4.0, {"任务暂存预算 GB": "3", "最少保留空间 GB": "2"}),
+            (100.0, {"最少保留空间 GB": "3"}),
+        ):
+            with self.subTest(free_gib=free_gib, overrides=overrides), tempfile.TemporaryDirectory(dir=self.root) as temp:
+                path = Path(temp)
+                for relative, data in packaging.bundle_files(ROOT, "openlist", IMAGE).items():
+                    (path / relative).parent.mkdir(parents=True, exist_ok=True)
+                    (path / relative).write_bytes(data)
+                with patch.object(runtime.shutil, "disk_usage", return_value=NS(free=int(free_gib * runtime.GIB))), self.assertRaises(ValueError):
+                    runtime.setup(path, ChoiceUI(confirm_tiny=True, overrides=overrides))
+                self.assertFalse((path / ".env").exists())
+
     def test_commit_failure_does_not_leave_a_new_config(self):
         path = self.candidate("openlist")
         original = runtime.write_exclusive

@@ -27,7 +27,9 @@ def commands(stage: str, root: Path = ROOT) -> list[list[str]]:
             [python, "-B", ".github/scripts/check_python.py", "compile"],
             [python, "-B", ".github/scripts/release_metadata.py"],
             [python, "-B", ".github/scripts/prepare_bootstrap.py"],
-            [python, "-m", "bandit", "-q", "-r", "src", "scripts", ".github/scripts/source_release.py"],
+            [python, "-m", "bandit", "-q", "-r", "src", "scripts",
+             ".github/scripts/source_release.py", ".github/scripts/cleanup_actions.py",
+             ".github/scripts/cleanup_releases.py"],
             [python, "-m", "pip_audit", "-r", "requirements/bot.lock.txt"],
             [python, "-m", "pip_audit", "-r", "requirements/dev.lock.txt"],
         ]

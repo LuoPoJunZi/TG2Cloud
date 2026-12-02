@@ -1,0 +1,65 @@
+name: Release retention cleanup
+
+on:
+  workflow_run:
+    workflows: ["Compose images and bundles"]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Preview only; disable explicitly to delete stable releases beyond the latest 3"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-retention-cleanup
+  cancel-in-progress: false
+
+jobs:
+  cleanup:
+    if: >-
+      github.repository == 'LuoPoJunZi/TG2Cloud' &&
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' ||
+       github.event.workflow_run.conclusion == 'success')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - name: Checkout trusted maintenance code from this workflow revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+      - name: Set up maintenance Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.13"
+      - name: Preserve latest 3 stable releases and verify retention
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          TG2CLOUD_RELEASE_AUTO_DELETE: ${{ vars.TG2CLOUD_RELEASE_AUTO_DELETE }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          args=()
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$DRY_RUN" == false ]] ||
+             [[ "$GITHUB_EVENT_NAME" == workflow_run && "$TG2CLOUD_RELEASE_AUTO_DELETE" == true ]]; then
+            args+=(--apply)
+          fi
+          python3 -B .github/scripts/cleanup_releases.py "${args[@]}"
+      - name: Save release retention audit
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-cleanup-audit-${{ github.run_id }}-${{ github.run_attempt }}
+          path: build/release-cleanup/
+          retention-days: 30
+          if-no-files-found: warn

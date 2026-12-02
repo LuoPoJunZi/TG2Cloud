@@ -93,7 +93,7 @@ rollback_install() {
   ROLLBACK_ARMED=false
   [[ -n "$BACKUP" && -f "$BACKUP" ]] || return 1
   if [[ "$BOT_STARTED" == true ]]; then
-    if ! (cd "$INSTALL_DIR" && docker compose stop --time 30 "$BOT_SERVICE") ||
+    if ! (cd "$INSTALL_DIR" && docker compose stop --timeout 30 "$BOT_SERVICE") ||
        [[ "$(docker inspect --format '{{.State.Running}}' "$BOT_CONTAINER")" != false ]]; then
       log "无法确认新 Bot 已停止；保留当前数据和升级前备份，请人工核对。"
       return 1

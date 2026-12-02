@@ -203,13 +203,42 @@ test('website brand copies match the canonical repository assets byte for byte',
 
 test('historical acceptance stays traceable through immutable links rather than current tutorials',async()=>{
   const history=await readFile(new URL('../../CHANGELOG.md',import.meta.url),'utf8');
-  for(const version of ['130','143','144','145']){
-    assert.match(history,new RegExp(`/blob/[0-9a-f]{40}/docs/development/V${version}-ACCEPTANCE\\.md`));
+  const siteChangelog=await readFile(new URL('../docs/changelog.md',import.meta.url),'utf8');
+  const versions=[...history.matchAll(/^## TG2Cloud v(\d+\.\d+\.\d+)[ \t]*\r?$/gm)].map(match=>match[1]);
+  const firstRegular=versions.indexOf('1.5.3');
+  assert.ok(firstRegular>=3,'连续详细验收记录自 1.5.3 起');
+  const archived=versions.slice(3,firstRegular+1).map(version=>version.replaceAll('.',''));
+  for(const version of ['130','143','144','145',...archived]){
+    assert.match(history,new RegExp('/blob/[0-9a-f]{40}/docs/development/V'+version+'-ACCEPTANCE\\.md'));
+  }
+  for(const version of archived){
+    assert.match(siteChangelog,new RegExp('/blob/[0-9a-f]{40}/docs/development/V'+version+'-ACCEPTANCE\\.md'));
+    assert.ok(!siteChangelog.includes('/blob/main/docs/development/V'+version+'-ACCEPTANCE.md'));
   }
   const index=await readFile(new URL('../../docs/README.md',import.meta.url),'utf8');
   assert.ok(index.includes('(../CHANGELOG.md)'));
-  assert.ok(index.includes(`(development/V${config.version.replaceAll('.','')}-ACCEPTANCE.md)`));
-  assert.doesNotMatch(index,/\]\(development\/V(?:130|143|144|145)-ACCEPTANCE\.md\)/);
+  const indexed=[...index.matchAll(/\]\(development\/V(\d+)-ACCEPTANCE\.md\)/g)].map(match=>match[1]);
+  assert.deepEqual([...new Set(indexed)].sort(),versions.slice(0,3).map(version=>version.replaceAll('.','')).sort());
+  assert.ok(siteChangelog.includes('/blob/main/'+currentRecord));
+  assert.doesNotMatch(siteChangelog,/不固定“只保留几版”/);
+  for(const relativeDoc of ['changelog.md','download.md','deploy/compose.md','deploy/compose-management.md']){
+    const docText=await readFile(new URL(`../docs/${relativeDoc}`,import.meta.url),'utf8');
+    for(const match of docText.matchAll(/https:\/\/github\.com\/LuoPoJunZi\/TG2Cloud\/blob\/main\/(docs\/development\/V[^)#\s]+)/g)){
+      const target=new URL(`../../${match[1]}`,import.meta.url);
+      await readFile(target,'utf8');
+    }
+  }
+});
+
+test('Compose guides agree on the availability of tiny-disk setup',async()=>{
+  const repoGuide=await readFile(new URL('../../docs/COMPOSE.md',import.meta.url),'utf8');
+  const siteGuide=await read('docs/deploy/compose.md');
+  const notice=guide=>guide.split(/\r?\n/).find(line=>line.startsWith('**极小盘模式'));
+  assert.ok(notice(repoGuide));
+  assert.equal(notice(siteGuide),notice(repoGuide));
+  if(config.publishedVersion==='1.6.3'){
+    assert.match(notice(siteGuide),/待发布.*v1\.6\.3.*至少保留 8 GB/);
+  }
 });
 
 test('current release evidence separates actual CI and assets from unrun real services',async()=>{

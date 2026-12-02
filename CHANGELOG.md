@@ -1,5 +1,9 @@
 # 更新记录
 
+## TG2Cloud v1.6.4
+
+v1.6.4 待发布。CloudDrive2 保护升级时的原 Docker 网络端点，两 Edition 修正回退停止参数。独立 Compose 增加按可用空间推荐的极小盘选项。Release 清理默认只读预览。数据库维持 schema 3，加入 v1.6.3 双网关可信升级基线。见[本版记录](docs/development/V164-ACCEPTANCE.md)。
+
 ## TG2Cloud v1.6.3
 
 2026-12-01，[v1.6.3 正式版](https://github.com/LuoPoJunZi/TG2Cloud/releases/tag/v1.6.3)已发布。源码、原生双架构镜像和两套 Compose 包均已核验。两种网关的一键首次安装在已有 Docker、可复用 Docker Nginx 和有效证书、实际镜像和构建存储同盘时，使用 3 GiB 安装余量和 3 GiB 磁盘安全线。按可用空间计算流式和均衡预算，执行前以及关键安装阶段复检。复用 Docker Nginx 时仅读取 `nginx -T` 的标准输出，避免诊断行混入配置解析。加入 v1.6.2 两种网关的可信升级基线，数据库保持 schema 3。1 GB VPS 冷安装和真实转存待验收。见[本版记录](docs/development/V163-ACCEPTANCE.md)。
@@ -10,21 +14,21 @@
 
 ## TG2Cloud v1.6.1
 
-2026-11-29，[v1.6.1 正式版](https://github.com/LuoPoJunZi/TG2Cloud/releases/tag/v1.6.1)发布源码。2026-11-30 核验了共享镜像和两套 Compose 包。改进 CloudDrive2 旧配置升级、双网关失败快照、任务取消与配额、监听恢复和外部 WebDAV 运维。补充 v1.6.0 可信升级基线。保留 schema 3 和已有部署路径。发布状态与实机边界见[本版记录](docs/development/V161-ACCEPTANCE.md)。
+2026-11-29，[v1.6.1 正式版](https://github.com/LuoPoJunZi/TG2Cloud/releases/tag/v1.6.1)发布源码。2026-11-30 核验了共享镜像和两套 Compose 包。改进 CloudDrive2 旧配置升级、双网关失败快照、任务取消与配额、监听恢复和外部 WebDAV 运维。补充 v1.6.0 可信升级基线。保留 schema 3 和已有部署路径。发布状态与实机边界见[本版记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/4e38b61d648ade284a76e971d1b173a509610e59/docs/development/V161-ACCEPTANCE.md)。
 
 ## TG2Cloud v1.6.0
 
-版本日期：2026-11-19。[v1.6.0 正式版](https://github.com/LuoPoJunZi/TG2Cloud/releases/tag/v1.6.0)已发布；A／B、同标签原生双架构 CI、源码、共享镜像和两版 Compose 资源已核验。本版定位为稳定维护与文档整合：现行教程按功能说明，修正旧菜单与过期描述，保留全版本历史、验收证据、旧锚点和必要兼容条件；加入原 v1.5.9 不可变提交的可信升级基线。下载、上传、监听、命名、队列、去重、恢复和资源保护的业务实现保留；schema 3、依赖与固定网关镜像不变，两种部署继续分别维护。实际 CI、资产与尚未执行的真实 VPS 项目见[本版记录](docs/development/V160-ACCEPTANCE.md)。
+版本日期：2026-11-19。[v1.6.0 正式版](https://github.com/LuoPoJunZi/TG2Cloud/releases/tag/v1.6.0)已发布；A／B、同标签原生双架构 CI、源码、共享镜像和两版 Compose 资源已核验。本版定位为稳定维护与文档整合：现行教程按功能说明，修正旧菜单与过期描述，保留全版本历史、验收证据、旧锚点和必要兼容条件；加入原 v1.5.9 不可变提交的可信升级基线。下载、上传、监听、命名、队列、去重、恢复和资源保护的业务实现保留；schema 3、依赖与固定网关镜像不变，两种部署继续分别维护。实际 CI、资产与尚未执行的真实 VPS 项目见[本版记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/4e38b61d648ade284a76e971d1b173a509610e59/docs/development/V160-ACCEPTANCE.md)。
 
 ## TG2Cloud v1.5.9
 
-版本日期：2026-11-15。[v1.5.9 正式版](https://github.com/LuoPoJunZi/TG2Cloud/releases/tag/v1.5.9)已发布；同标签原生双架构 CI、源码、共享镜像和两版 Compose 包已核验。普通下载与流式取源增加 300 秒有效字节无进度保护，安全回收后按既有次数限制重试；监听有限冷却、正常慢速下载与目的端背压分别处理。业务就绪识别停滞，诊断区分等待下载名额与等待停滞回收。无数据库迁移、新依赖或安装参数变化，两种部署使用同一 Bot 核心。实际 CI、资源及发布后 VPS 验收见[本版记录](docs/development/V159-ACCEPTANCE.md)。
+版本日期：2026-11-15。[v1.5.9 正式版](https://github.com/LuoPoJunZi/TG2Cloud/releases/tag/v1.5.9)已发布；同标签原生双架构 CI、源码、共享镜像和两版 Compose 包已核验。普通下载与流式取源增加 300 秒有效字节无进度保护，安全回收后按既有次数限制重试；监听有限冷却、正常慢速下载与目的端背压分别处理。业务就绪识别停滞，诊断区分等待下载名额与等待停滞回收。无数据库迁移、新依赖或安装参数变化，两种部署使用同一 Bot 核心。实际 CI、资源及发布后 VPS 验收见[本版记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/4e38b61d648ade284a76e971d1b173a509610e59/docs/development/V159-ACCEPTANCE.md)。
 
-发布后验收补充（2026-11-15）：用户提供 Debian 13、Linux（AMD64）的 CloudDrive2 一键脚本升级日志及两次诊断，并确认 v1.5.8 → v1.5.9 升级与实际转存完成。配置保留、数据库备份、Bot／CLI 版本、容器健康、本机 HTTPS、业务就绪及监听健康通过，排队原因明确为等待下载名额。300 秒停滞回收故障路径、OpenList、独立 Compose、其他架构及公网／回退等仍未实机验收；详细范围见[用户验收记录](docs/development/V159-ACCEPTANCE.md)。
+发布后验收补充（2026-11-15）：用户提供 Debian 13、Linux（AMD64）的 CloudDrive2 一键脚本升级日志及两次诊断，并确认 v1.5.8 → v1.5.9 升级与实际转存完成。配置保留、数据库备份、Bot／CLI 版本、容器健康、本机 HTTPS、业务就绪及监听健康通过，排队原因明确为等待下载名额。300 秒停滞回收故障路径、OpenList、独立 Compose、其他架构及公网／回退等仍未实机验收；详细范围见[用户验收记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/4e38b61d648ade284a76e971d1b173a509610e59/docs/development/V159-ACCEPTANCE.md)。
 
 ## TG2Cloud v1.5.8
 
-版本日期：2026-11-08。[v1.5.8 正式版](https://github.com/LuoPoJunZi/TG2Cloud/releases/tag/v1.5.8)已发布；同标签原生双架构 CI、源码、共享镜像及两 Edition format 3 部署包已核验，详见[发布记录](docs/development/V158-ACCEPTANCE.md)。真实用户 VPS 实机验收尚未执行，由用户在发布后进行。
+版本日期：2026-11-08。[v1.5.8 正式版](https://github.com/LuoPoJunZi/TG2Cloud/releases/tag/v1.5.8)已发布；同标签原生双架构 CI、源码、共享镜像及两 Edition format 3 部署包已核验，详见[发布记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/4e38b61d648ade284a76e971d1b173a509610e59/docs/development/V158-ACCEPTANCE.md)。真实用户 VPS 实机验收尚未执行，由用户在发布后进行。
 
 - Compose 新增随部署包离线运行的管理菜单，复用家人授权、分类通知、监听登录、诊断、WebDAV 验收和外部只读入口；专用升级、备份、资源限额及卸载保持独立归属，不调用一键脚本重新部署。
 - Compose format 3 使用 Bot 配置白名单，隔离 OpenList 首次管理员密码；增加 Bot 默认进程限额和可选 CPU／内存限制，应用后核对容器实际值。保留旧 format 1／2 的原模板核验、配置、任务及两个 Session。
@@ -40,7 +44,7 @@
 
 ## TG2Cloud v1.5.7
 
-版本日期：2026-11-04。[v1.5.7 正式版](https://github.com/LuoPoJunZi/TG2Cloud/releases/tag/v1.5.7) 已发布；监听下载恢复与诊断维护版，实际 CI 和资产结果见[本版记录](docs/development/V157-ACCEPTANCE.md)。真实 Telegram、VPS 与两网关验收尚未执行。
+版本日期：2026-11-04。[v1.5.7 正式版](https://github.com/LuoPoJunZi/TG2Cloud/releases/tag/v1.5.7) 已发布；监听下载恢复与诊断维护版，实际 CI 和资产结果见[本版记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/4e38b61d648ade284a76e971d1b173a509610e59/docs/development/V157-ACCEPTANCE.md)。真实 Telegram、VPS 与两网关验收尚未执行。
 
 - 短限流在原文件分片等待，普通监听下载增加有上限的持久冷却恢复；保留授权、取消、资源和远端现场保护，重启不重置恢复次数。
 - 来源空附件响应最多复核一次，展示准确失败原因；诊断正确识别 `source_access`。
@@ -49,7 +53,7 @@
 
 ## TG2Cloud v1.5.6
 
-版本日期：2026-11-01。[v1.5.6 正式版](https://github.com/LuoPoJunZi/TG2Cloud/releases/tag/v1.5.6) 已发布，运行安全与诊断维护版；实际 CI、资产和未执行项目见[本版记录](docs/development/V156-ACCEPTANCE.md)。
+版本日期：2026-11-01。[v1.5.6 正式版](https://github.com/LuoPoJunZi/TG2Cloud/releases/tag/v1.5.6) 已发布，运行安全与诊断维护版；实际 CI、资产和未执行项目见[本版记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/4e38b61d648ade284a76e971d1b173a509610e59/docs/development/V156-ACCEPTANCE.md)。
 
 - WebDAV 密码通过 rclone 标准输入处理；配置以私有临时文件生成并替换，失败或并发变化保留原配置。混淆不是加密。
 - 两 Edition、一键脚本／独立 Compose 以及受管共享代理配置容器日志轮转；不修改 Docker daemon，不操作其他项目日志。
@@ -60,7 +64,7 @@
 
 ## TG2Cloud v1.5.5
 
-版本日期：2026-10-30。[v1.5.5 正式版](https://github.com/LuoPoJunZi/TG2Cloud/releases/tag/v1.5.5) 已发布；命名与监听管理增强，同标签 CI 与实际资产已核验。测试 VPS 结果和边界见[本版记录](docs/development/V155-ACCEPTANCE.md)。
+版本日期：2026-10-30。[v1.5.5 正式版](https://github.com/LuoPoJunZi/TG2Cloud/releases/tag/v1.5.5) 已发布；命名与监听管理增强，同标签 CI 与实际资产已核验。测试 VPS 结果和边界见[本版记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/4e38b61d648ade284a76e971d1b173a509610e59/docs/development/V155-ACCEPTANCE.md)。
 
 - 清理新文件与说明候选两端的变形域名／账号推广标记，保留有效标题、扩展名及原名审计；纯推广无标题使用安全兜底，不追溯修改已有文件。
 - 修复仅清理原名后重新分析说明时丢失 Telegram 链接标记，避免推广链接文字再次成为文件名。
@@ -72,7 +76,7 @@
 
 ## TG2Cloud v1.5.4
 
-版本日期：2026-10-30。[v1.5.4 正式版](https://github.com/LuoPoJunZi/TG2Cloud/releases/tag/v1.5.4) 已发布；本地回归、同标签原生双架构 CI、源码、镜像与两份 Compose 包已核验。修复后的实机回归尚未执行，范围见[本版记录](docs/development/V154-ACCEPTANCE.md)。
+版本日期：2026-10-30。[v1.5.4 正式版](https://github.com/LuoPoJunZi/TG2Cloud/releases/tag/v1.5.4) 已发布；本地回归、同标签原生双架构 CI、源码、镜像与两份 Compose 包已核验。修复后的实机回归尚未执行，范围见[本版记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/4e38b61d648ade284a76e971d1b173a509610e59/docs/development/V154-ACCEPTANCE.md)。
 
 - 修复监听遗漏 Telegram `FLOOD_PREMIUM_WAIT` 下载限速：短等待后继续原分片，避免三次整文件重试后失败；普通限流与超限仍保留账号冷却及人工恢复。
 - 统一监听添加、轮询、连接和下载的两类限流识别；保留更长冷却，恢复后清除过期状态，等待中继续核对身份及取消。
@@ -84,7 +88,7 @@
 
 ## TG2Cloud v1.5.3
 
-版本日期：2026-10-29。[v1.5.3 正式版](https://github.com/LuoPoJunZi/TG2Cloud/releases/tag/v1.5.3) 已发布；入口 B、同标签原生双架构检查、源码包、共享镜像和两 Edition Compose 部署包已核验。真实 VPS、DNS／ACME、Telegram 与网关转存仍待用户验收。见[发布与兼容记录](docs/development/V153-ACCEPTANCE.md)。
+版本日期：2026-10-29。[v1.5.3 正式版](https://github.com/LuoPoJunZi/TG2Cloud/releases/tag/v1.5.3) 已发布；入口 B、同标签原生双架构检查、源码包、共享镜像和两 Edition Compose 部署包已核验。真实 VPS、DNS／ACME、Telegram 与网关转存仍待用户验收。见[发布与兼容记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/4e38b61d648ade284a76e971d1b173a509610e59/docs/development/V153-ACCEPTANCE.md)。
 
 - 全新安装统一使用 `data/tg2cloud.db`；已有唯一旧库继续使用，不自动改名或重建。双库、链接和无主旁文件拒绝操作；业务 schema 3 不变。
 - Bot、监听、管理、诊断、备份和隔离恢复复用统一的数据库选择；两 Edition 一键升级／回退按原文件名备份、恢复，保留现有 Session 与任务。
@@ -219,12 +223,13 @@
 
 发布后验收补充：用户已提供 v1.4.5 的 CloudDrive2 ARM64 升级与单独 WebDAV 写入日志，按[记录范围](https://github.com/LuoPoJunZi/TG2Cloud/blob/c7e0b4b7497fbfa258c752dcff4666d1e2011eae/docs/development/V145-ACCEPTANCE.md)保留；上段未验收说明是发布当时状态，不扩展到本版或其他场景。
 
-本文件是 TG2Cloud 的完整版本记录，保留 **v1.0.0 至 v1.6.3 共 44 个版本**分别新增、修复和调整的内容，不以 GitHub 当前保留的 Release 数量裁剪历史。下表用于速查，点击版本可阅读当时的详细改动与验收边界。
+本文件是 TG2Cloud 的完整版本记录，保留 **v1.0.0 至 v1.6.4 共 45 个版本**分别新增、修复和调整的内容，不以 GitHub 当前保留的 Release 数量裁剪历史。主分支详细验收仅保留最近三个正式稳定版（发布准备中保留 `V164`、`V163`、`V162`）。较早验收可在固定提交查阅。GitHub Release 清理预设为只读预览，旧附件可用性以 GitHub 为准。下表用于速查，点击版本可阅读当时的详细改动与验收边界。
 
 截至 **2026-10-21**，GitHub 保留 [v1.4.2](https://github.com/LuoPoJunZi/TG2Cloud/releases/tag/v1.4.2)、[v1.4.1](https://github.com/LuoPoJunZi/TG2Cloud/releases/tag/v1.4.1)、[v1.2.1](https://github.com/LuoPoJunZi/TG2Cloud/blob/c7e0b4b7497fbfa258c752dcff4666d1e2011eae/CHANGELOG.md#tg2cloud-v121) 三个 Release／Tag。v1.0.2 及其他版本的发布页和标签虽已移除，下面的变更记录仍完整保留；“当时已发布／测试通过”不代表今天仍可下载，也不代表当前所有环境已验收。
 
 | 版本 | 这一版主要做了什么 |
 | --- | --- |
+| [v1.6.4](#tg2cloud-v164) | 保留 CloudDrive2 网络端点、修正回退停止参数和独立 Compose 极小盘。 |
 | [v1.6.3](#tg2cloud-v163) | 小盘首次安装、动态预算与 Nginx 预检修复。 |
 | [v1.6.2](#tg2cloud-v162) | 对齐两种一键部署资源门槛。 |
 | [v1.6.1](#tg2cloud-v161) | 升级兼容、备份与转存安全维护。 |

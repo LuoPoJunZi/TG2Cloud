@@ -13,7 +13,7 @@
 
 一键脚本与 Compose 是不同部署方式，已有实例按原方式升级，不能相互覆盖或接管。
 
-教程按当前功能组织；历史版本改动集中在[完整版本记录](../CHANGELOG.md)。当前发布、验证与兼容范围见[本版记录](development/V163-ACCEPTANCE.md)，两种部署按原方式升级。
+教程按当前功能组织；历史版本改动集中在[完整版本记录](../CHANGELOG.md)。当前发布、验证与兼容范围见[本版记录](development/V164-ACCEPTANCE.md)，两种部署按原方式升级。
 
 ## 使用与可选功能
 
@@ -37,23 +37,15 @@
 
 ## 开发与发布
 
+- [v1.6.4 发布准备与兼容记录](development/V164-ACCEPTANCE.md) · 升级故障处理和独立 Compose 极小盘。
 - [v1.6.3 发布与兼容记录](development/V163-ACCEPTANCE.md) · 小盘首次安装和低配验收。
 - [v1.6.2 发布与兼容记录](development/V162-ACCEPTANCE.md)：资源门槛对齐、发布核验和低配主机验收。
-- [v1.6.1 发布与兼容记录](development/V161-ACCEPTANCE.md)：升级、快照、转存取消与监听维护。
-- [v1.6.0 发布与兼容记录](development/V160-ACCEPTANCE.md)：文档整合、源码／镜像／Compose 发布核验及尚未执行的实机范围。
-- [v1.5.9 发布与兼容记录](development/V159-ACCEPTANCE.md)：下载无进度保护、就绪降级与排队原因。
-- [v1.5.8 发布与兼容记录](development/V158-ACCEPTANCE.md)：两种部署的共享兼容、Compose 管理与安全维护；实机验收安排在发布后。
 
 - [贡献指南](../.github/CONTRIBUTING.md)
 - [仓库结构与维护规范](development/REPOSITORY.md)
 - [Linux 开发与测试](development/DEVELOPMENT.md)
 - [发布检查清单](development/RELEASE-CHECKLIST.md)
-- [v1.5.7 发布与兼容记录](development/V157-ACCEPTANCE.md)：监听冷却恢复、来源提示与实际日志限额；CI、资产与未执行的实机项目。
-- [v1.5.6 发布与兼容记录](development/V156-ACCEPTANCE.md)：运行安全与诊断维护、发布和未执行的实机验收范围。
-- [v1.5.5 发布记录](development/V155-ACCEPTANCE.md)：前版命名／监听增强及历史验收证据。
-- [v1.5.4 发布与兼容记录](development/V154-ACCEPTANCE.md)：监听下载修复、验证边界与升级步骤。
-- [v1.5.3 发布与兼容记录](development/V153-ACCEPTANCE.md)：实际 CI、资产摘要与尚未执行的实机清单。
-- [所有 TG2Cloud 版本分别做了什么](../CHANGELOG.md)：保留版本事实；旧验收资料以固定历史提交链接查阅，不作为当前教程。
+- [所有 TG2Cloud 版本分别做了什么](../CHANGELOG.md)：保留全部版本事实；主分支仅留最近三版详细验收，更早验收通过固定历史提交链接查阅，不作为当前教程。
 - [当前发布说明](../RELEASE_NOTES.md)
 
 ## 项目与许可

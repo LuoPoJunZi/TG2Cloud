@@ -13,8 +13,8 @@
 可生成审阅计划，下面的目标版本仅为示例，须高于当前版本：
 
 ```bash
-python -B .github/scripts/prepare_release.py --version 1.6.4 --directory build/release-plan-164
-python -B .github/scripts/maintenance_preflight.py --previous-tag v1.6.2 --json
+python -B .github/scripts/prepare_release.py --version 1.6.5 --directory build/release-plan-165
+python -B .github/scripts/maintenance_preflight.py --previous-tag v1.6.3 --json
 ```
 
 工具不提交、不推送、不创建 Tag，也不安装到 VPS。候选目录必须全新，不为了通过预检放宽规则。
@@ -56,9 +56,9 @@ python -B .github/scripts/release_metadata.py --tag v1.6.3
 
 ## 5. 文档与安装目标复核
 
-资产验证后才把网站 `publishedVersion`、`releaseStatus`、下载链接和摘要改为实际发布状态；同步 README、docs 与网站，并运行网站构建和全部测试。
+资产验证后才把网站 `publishedVersion`、`releaseStatus`、下载链接和摘要改为实际发布状态；同步 README、docs 与网站，并运行网站构建和全部测试。每次新稳定版验收就绪后，主分支 `docs/development/V*-ACCEPTANCE.md` 仅保留最近三个正式稳定版：将超出的最老一版移出主分支文件树，并在 `CHANGELOG.md` 与 `website/docs/changelog.md` 中改为归档前不可变提交 SHA 链接，同步精简 `docs/README.md` 索引。
 
-核对公开入口实际解析的新稳定 Release、Bot 与离线 CLI 版本，以及 Tag 和资产没有被移动或替换。历史下载可能被移除，历史版本事实留在 CHANGELOG；旧验收记录使用固定历史提交链接，不在现行教程中累积旧 pin。
+核对公开入口实际解析的新稳定 Release、Bot 与离线 CLI 版本，以及 Tag 和资产没有被移动或替换。历史下载随三版保留规则清理后不再保留官方附件，但全部历史版本事实留在 CHANGELOG；旧验收记录使用固定历史提交链接，不在现行教程中累积旧 pin。
 
 ## 6. 发布后实机验收
 
@@ -76,3 +76,14 @@ python -B .github/scripts/release_metadata.py --tag v1.6.3
 - 在 Actions 选择本工作流可手动运行，默认 `dry_run=true` 只预览；只有显式关闭预览才删除。审计清单和结果作为 `actions-cleanup-audit` 产物保留 30 天，不包含凭据、个人 Session 或完整运行环境。
 
 工作流只从自身可信主分支修订读取维护代码，不执行触发事件分支或下载产物中的代码。Token 仅需 `contents: read` 和 `actions: write`，删除接口仅允许本仓库单个 Actions run；不修改代码、Tag、Release 文件、GHCR 镜像或仓库保留期限，也不操作 VPS。此维护不需要提升 TG2Cloud 版本。GitHub 自身的过期策略仍然有效，保留规则不代表永久保存历史日志。
+
+## 8. 正式 Release 三版自动保留
+
+[Release retention cleanup](../../.github/workflows/release-cleanup.yml) 与 Actions 清理同源，在主分支的 `Compose images and bundles` 成功完成后触发，由主分支 `.github/scripts/cleanup_releases.py` 维护正式 Release 数量，同样不提升 TG2Cloud 版本：
+
+- 按数值语义版本 `vMAJOR.MINOR.PATCH` 保留最近三个正式稳定版 Release 及其 5 个官方附件；草稿（`draft`）、预发布（`prerelease`）及非稳定格式标签既不计入三版名额、也不列入删除。
+- 只调用显式正整数 ID 的 `DELETE /repos/{owner}/{repo}/releases/{id}` 删除旧 Release 页面与附件，**绝不删除 Git Tag、Git 提交历史、GHCR 镜像、可信升级基线目录（`baselines.py`）或 Actions 历史记录**；删前如仍存在依赖未录入 `baselines.CATALOG` 的极早版本直接下载场景，先在预览中复核。
+- 仅在同时确认“当前主分支工作流、无并发发布（`release.yml` / `compose-images.yml` 无运行或排队中）、本次触发版本确为最新稳定版、`/releases/latest` 对齐、5 个官方附件齐全、对应 Tag 可解析出 commit、共享双架构 GHCR 镜像可用、`install.sh` / `install-lan.sh` 版本一致”后才允许自动删除；后台重跑旧标签、发布失败或缺少任意产物时自动安全跳过。
+- 每次串行删除前都会重新全量拉取当前 Release 列表核对最新保留集合并单独复检目标状态；遇并发变动或限流立即保留或停止，不重试过时删除。
+- 自动触发默认只生成预览。维护者确认首次预览的清理清单、文档链接和旧版附件下载依赖后，可在仓库 Actions 变量中将 `TG2CLOUD_RELEASE_AUTO_DELETE` 设为 `true`，启用以后每次完整发布后的自动清理。变量缺省或为其他值时保持预览。
+- 手动触发默认 `dry_run=true`。只有维护者明确选择 `dry_run=false` 才请求本次执行。每次运行生成保留 30 天的 `release-cleanup-audit` 产物，草稿仅计数。拒删或库存变化造成保留目标未达成时记录剩余候选，部分完成的执行以失败状态退出。

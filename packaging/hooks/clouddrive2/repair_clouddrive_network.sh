@@ -11,6 +11,8 @@ DOCKER_NETWORK="tg2cloud-clouddrive2-net"
 MODE="${1:-full}"
 REPAIR_TEMP_ENV=""
 ENV_STAGE=""
+LAST_PROBE_FAILURE=""
+RESOLVED_CD2_IP=""
 
 cleanup_temp_env() {
   [[ -z "${REPAIR_TEMP_ENV:-}" ]] || rm -f -- "$REPAIR_TEMP_ENV"
@@ -96,6 +98,88 @@ recover_webdav_credentials() {
   )
   rm -f -- "$REPAIR_TEMP_ENV"
   REPAIR_TEMP_ENV=""
+  return 1
+}
+
+sanitize_docker_error() {
+  local raw="${1:-}"
+  if [[ -z "$raw" ]]; then
+    printf '%s' "（无额外输出）"
+    return 0
+  fi
+  printf '%s' "$raw" \
+    | tr '\r' ' ' \
+    | sed -E \
+      -e 's#([a-zA-Z][a-zA-Z0-9+.-]*://)[^/@[:space:]]+:[^/@[:space:]]+@#\1***:***@#g' \
+      -e 's/((password|passwd|token|secret|authorization|auth|cookie)[[:space:]]*[:=][[:space:]]*)[^[:space:];,]+/\1[REDACTED]/Ig' \
+    | tr '\n' ' ' \
+    | sed -E 's/[[:space:]]+/ /g; s/^[[:space:]]+//; s/[[:space:]]+$//' \
+    | cut -c1-400
+}
+
+probe_loopback_19798() {
+  curl -fsS --max-time 5 http://127.0.0.1:19798/ >/dev/null 2>&1
+}
+
+resolve_bot_ip() {
+  local target_host="$1"
+  docker exec -e TG2CLOUD_CD2_ENDPOINT="$target_host" \
+    "$BOT_CONTAINER" python -c \
+    'import os,socket; print(socket.gethostbyname(os.environ["TG2CLOUD_CD2_ENDPOINT"]))' \
+    2>/dev/null
+}
+
+probe_bot_endpoint() {
+  local target_host="$1"
+  docker exec -e TG2CLOUD_CD2_ENDPOINT="$target_host" \
+    "$BOT_CONTAINER" python -c \
+    'import os,socket; h=os.environ["TG2CLOUD_CD2_ENDPOINT"]; socket.getaddrinfo(h,19798); s=socket.create_connection((h,19798),5); s.close()' \
+    >/dev/null 2>&1
+}
+
+container_has_target_alias() {
+  local container_name="$1"
+  local aliases_csv="$2"
+  local alias
+  local -a aliases=()
+  if [[ "$container_name" == "$CD2_MANAGED_CONTAINER" ]]; then
+    return 0
+  fi
+  IFS=',' read -r -a aliases <<< "$aliases_csv"
+  for alias in "${aliases[@]}"; do
+    if [[ "$alias" == "$CD2_MANAGED_CONTAINER" ]]; then
+      return 0
+    fi
+  done
+  return 1
+}
+
+verify_cd2_network_health() {
+  local target_host="$1"
+  local expected_ip="${2:-}"
+  local attempts="${TG2CLOUD_PROBE_ATTEMPTS:-45}"
+  local interval="${TG2CLOUD_PROBE_INTERVAL:-2}"
+  local attempt resolved_ip=""
+  LAST_PROBE_FAILURE=""
+  RESOLVED_CD2_IP=""
+  for (( attempt = 1; attempt <= attempts; attempt++ )); do
+    if ! probe_loopback_19798; then
+      LAST_PROBE_FAILURE="宿主机回环 127.0.0.1:19798 不可达"
+    elif ! resolved_ip="$(resolve_bot_ip "$target_host")" || [[ -z "$resolved_ip" ]]; then
+      LAST_PROBE_FAILURE="Bot 容器内无法通过 Docker DNS 解析 $target_host"
+    elif [[ -n "$expected_ip" && "$resolved_ip" != "$expected_ip" ]]; then
+      LAST_PROBE_FAILURE="Bot 解析 $target_host 得到 $resolved_ip，与容器当前端点 $expected_ip 不一致"
+    elif ! probe_bot_endpoint "$target_host"; then
+      LAST_PROBE_FAILURE="Bot 容器无法连通 $target_host ($resolved_ip):19798"
+    else
+      RESOLVED_CD2_IP="$resolved_ip"
+      LAST_PROBE_FAILURE=""
+      return 0
+    fi
+    if (( attempt < attempts )) && [[ "$interval" != "0" ]]; then
+      sleep "$interval"
+    fi
+  done
   return 1
 }
 
@@ -215,45 +299,103 @@ if [[ "$CD2_NETWORK_MODE" == "host" || "$CD2_NETWORK_MODE" == container:* ]]; th
   docker compose config --quiet
   docker compose up -d --force-recreate "$BOT_SERVICE"
   CD2_ENDPOINT_HOST="127.0.0.1"
+  log "等待 CloudDrive2 管理端口和 Bot 本地回环连通"
+  if ! verify_cd2_network_health "$CD2_ENDPOINT_HOST" ""; then
+    docker ps -a --filter "name=$CD2_CONTAINER" || true
+    fail "Bot 仍无法通过 $CD2_ENDPOINT_HOST:19798 访问 CloudDrive2（${LAST_PROBE_FAILURE:-探测失败}）"
+  fi
 else
-  if [[ "$(
-    docker inspect \
-      --format '{{if index .NetworkSettings.Networks "tg2cloud-clouddrive2-net"}}yes{{end}}' \
-      "$CD2_CONTAINER"
-  )" == "yes" ]]; then
-    log "刷新现有 $DOCKER_NETWORK 网络连接和 $CD2_MANAGED_CONTAINER 别名"
-    docker network disconnect "$DOCKER_NETWORK" "$CD2_CONTAINER"
-  fi
-  docker network connect --alias "$CD2_MANAGED_CONTAINER" \
-    "$DOCKER_NETWORK" "$CD2_CONTAINER"
   docker compose up -d "$BOT_SERVICE"
-fi
 
-log "等待 CloudDrive2 管理端口和 Bot 内部 DNS/TCP 连通"
-NETWORK_OK="false"
-for _ in $(seq 1 45); do
-  if curl -fsS --max-time 5 http://127.0.0.1:19798/ >/dev/null 2>&1 \
-    && docker exec -e TG2CLOUD_CD2_ENDPOINT="$CD2_ENDPOINT_HOST" \
-      "$BOT_CONTAINER" python -c \
-      'import os,socket; h=os.environ["TG2CLOUD_CD2_ENDPOINT"]; socket.getaddrinfo(h,19798); s=socket.create_connection((h,19798),5); s.close()' \
-      >/dev/null 2>&1; then
-    NETWORK_OK="true"
-    break
+  CD2_CONTAINER_ID="$(docker inspect --format '{{.Id}}' "$CD2_CONTAINER" 2>/dev/null || true)"
+  CD2_ALL_NETWORKS="$(
+    # shellcheck disable=SC2016
+    docker inspect --format '{{range $k,$v := .NetworkSettings.Networks}}{{$k}} {{end}}' \
+      "$CD2_CONTAINER" 2>/dev/null || true
+  )"
+  CD2_ALL_NETWORKS_LABEL="${CD2_ALL_NETWORKS% }"
+  CD2_NET_LIST=()
+  read -r -a CD2_NET_LIST <<< "$CD2_ALL_NETWORKS"
+  CD2_OTHER_NETWORKS="$(
+    for net in "${CD2_NET_LIST[@]}"; do
+      [[ "$net" == "$DOCKER_NETWORK" ]] || printf '%s ' "$net"
+    done
+  )"
+  CD2_OTHER_NETWORKS="${CD2_OTHER_NETWORKS% }"
+  CD2_TARGET_NET_INFO="$(
+    # shellcheck disable=SC2016
+    docker inspect \
+      --format '{{with index .NetworkSettings.Networks "'"$DOCKER_NETWORK"'"}}{{.EndpointID}}|{{.IPAddress}}|{{range $i, $a := .Aliases}}{{if $i}},{{end}}{{$a}}{{end}}{{end}}' \
+      "$CD2_CONTAINER" 2>/dev/null
+  )" || fail "无法检查 CloudDrive2 的目标网络端点；已保留原连接"
+  NET_CONTAINERS_INFO="$(
+    # shellcheck disable=SC2016
+    docker network inspect \
+      --format '{{range $cid, $ep := .Containers}}{{$cid}}|{{$ep.EndpointID}}|{{$ep.Name}}|{{$ep.IPv4Address}}{{"\n"}}{{end}}' \
+      "$DOCKER_NETWORK" 2>/dev/null
+  )" || fail "无法检查目标网络成员；已保留原连接"
+
+  CONFLICT_HOLDER="$(
+    awk -F'|' -v self_id="$CD2_CONTAINER_ID" -v target="$CD2_MANAGED_CONTAINER" '
+      NF >= 3 && $3 == target && $1 != self_id { print $1; exit }
+    ' <<< "$NET_CONTAINERS_INFO"
+  )"
+  if [[ -n "$CONFLICT_HOLDER" ]]; then
+    fail "目标网络 $DOCKER_NETWORK 中已有其他容器 ($CONFLICT_HOLDER) 占用 $CD2_MANAGED_CONTAINER；保留现有网络（${CD2_ALL_NETWORKS_LABEL:-无}），拒绝断开或修改"
   fi
-  sleep 2
-done
 
-if [[ "$NETWORK_OK" != "true" ]]; then
-  docker ps -a --filter "name=$CD2_CONTAINER" || true
-  docker network inspect "$DOCKER_NETWORK" || true
-  fail "Bot 仍无法通过 $CD2_ENDPOINT_HOST:19798 访问 CloudDrive2"
+  if [[ -n "$CD2_TARGET_NET_INFO" ]]; then
+    IFS='|' read -r CD2_ENDPOINT_ID CD2_ENDPOINT_IP CD2_ENDPOINT_ALIASES <<< "$CD2_TARGET_NET_INFO"
+    if [[ -z "$CD2_CONTAINER_ID" || -z "$CD2_ENDPOINT_ID" || -z "$CD2_ENDPOINT_IP" ]]; then
+      fail "无法核对容器 $CD2_CONTAINER 在 $DOCKER_NETWORK 中的身份或端点归属；保留原连接及现有网络（${CD2_ALL_NETWORKS_LABEL:-无}）"
+    fi
+    if [[ -n "${NET_CONTAINERS_INFO//[[:space:]]/}" ]]; then
+      NET_ENDPOINT_ID="$(
+        awk -F'|' -v self_id="$CD2_CONTAINER_ID" '
+          NF >= 2 && $1 == self_id { print $2; exit }
+        ' <<< "$NET_CONTAINERS_INFO"
+      )"
+      if [[ -z "$NET_ENDPOINT_ID" || "$NET_ENDPOINT_ID" != "$CD2_ENDPOINT_ID" ]]; then
+        fail "容器 $CD2_CONTAINER 的网络端点与 $DOCKER_NETWORK 归属记录不一致（container=${CD2_ENDPOINT_ID}, network=${NET_ENDPOINT_ID:-missing}）；保留原端点及现有网络（${CD2_ALL_NETWORKS_LABEL:-无}）"
+      fi
+    fi
+
+    log "检测到 $CD2_CONTAINER 已在 $DOCKER_NETWORK，正在核验原连接"
+    if ! verify_cd2_network_health "$CD2_ENDPOINT_HOST" "$CD2_ENDPOINT_IP"; then
+      docker ps -a --filter "name=$CD2_CONTAINER" || true
+      docker network inspect "$DOCKER_NETWORK" || true
+      alias_hint=""
+      if ! container_has_target_alias "$CD2_CONTAINER" "${CD2_ENDPOINT_ALIASES:-}"; then
+        alias_hint="缺少 $CD2_MANAGED_CONTAINER 别名，请在维护窗口单独修复。"
+      fi
+      fail "已有端点探测失败（${LAST_PROBE_FAILURE:-未知原因}）；已保留 $CD2_CONTAINER 的原端点 ($CD2_ENDPOINT_IP) 及现有网络（${CD2_ALL_NETWORKS_LABEL:-无}），未执行断开。${alias_hint}"
+    fi
+    log "复用现有健康端点（零断连）：$CD2_CONTAINER ($CD2_ENDPOINT_IP)"
+  else
+    log "将现有容器 $CD2_CONTAINER 增量接入 $DOCKER_NETWORK 并配置 $CD2_MANAGED_CONTAINER 别名"
+    if ! DOCKER_NET_ERR="$(
+      docker network connect --alias "$CD2_MANAGED_CONTAINER" \
+        "$DOCKER_NETWORK" "$CD2_CONTAINER" 2>&1
+    )"; then
+      fail "将 $CD2_CONTAINER 接入 $DOCKER_NETWORK 失败，已保留容器原有网络（${CD2_OTHER_NETWORKS:-none}）：$(sanitize_docker_error "$DOCKER_NET_ERR")"
+    fi
+    CD2_ENDPOINT_IP="$(
+      docker inspect \
+        --format '{{with index .NetworkSettings.Networks "'"$DOCKER_NETWORK"'"}}{{.IPAddress}}{{end}}' \
+        "$CD2_CONTAINER" 2>/dev/null || true
+    )"
+    [[ -n "$CD2_ENDPOINT_IP" ]] \
+      || fail "接入 $DOCKER_NETWORK 后无法读取 $CD2_CONTAINER 的端点 IP；原有网络（${CD2_OTHER_NETWORKS:-none}）保留不变"
+    log "等待 CloudDrive2 管理端口和 Bot 内部 DNS/TCP 连通"
+    if ! verify_cd2_network_health "$CD2_ENDPOINT_HOST" "$CD2_ENDPOINT_IP"; then
+      docker ps -a --filter "name=$CD2_CONTAINER" || true
+      docker network inspect "$DOCKER_NETWORK" || true
+      fail "Bot 仍无法通过 $CD2_ENDPOINT_HOST:19798 访问 CloudDrive2（${LAST_PROBE_FAILURE:-探测失败}）"
+    fi
+  fi
 fi
 
-CD2_IP="$(
-  docker exec -e TG2CLOUD_CD2_ENDPOINT="$CD2_ENDPOINT_HOST" \
-    "$BOT_CONTAINER" python -c \
-    'import os,socket; print(socket.gethostbyname(os.environ["TG2CLOUD_CD2_ENDPOINT"]))'
-)"
+CD2_IP="$RESOLVED_CD2_IP"
 log "Bot 已解析并连通 CloudDrive2：$CD2_IP:19798"
 
 if [[ "$MODE" != "--network-only" ]]; then

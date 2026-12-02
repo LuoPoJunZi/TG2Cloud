@@ -1,15 +1,14 @@
-## TG2Cloud v1.6.3
+## TG2Cloud v1.6.4
 
-本版改进两种网关的一键首次安装，重点覆盖已有 Docker 与外部 HTTPS 入口的小容量主机。
+本版改进两种 Edition 的升级故障处理，并为独立 Docker Compose 增加极小盘交互选项。
 
 ## 主要变更
 
-- 已有 Docker、可复用 Docker Nginx 和有效证书，且安装目录与镜像及构建存储同盘时，CloudDrive2 与 OpenList 共用 3 GiB 安装余量和 3 GiB 磁盘安全线。
-- 流式和均衡方案按可用空间计算。1 GB 内存、13.5 GiB 可用空间的模拟中，两种网关均推荐流式优先，暂存 3 GiB。均衡预算为 4 GiB。拉取、构建和启动阶段会复检容量。
-- 复用 Docker Nginx 时将配置正文与诊断输出分开读取，保留命令失败检查和原有站点归属校验。
+- CloudDrive2 升级先检查现有 Docker 网络连接。别名缺失或探测失败时保留原网关端点，避免连网故障造成断连。
+- 修正两 Edition 升级回退的 Docker Compose 停止超时参数。确认新 Bot 停止后再验证升级后快照，供人工选择回退路径。
+- 独立 Compose 根据可用空间推荐极小盘方案，用户显式启用后可将暂存预算和保留空间下限分别设为 1 GiB。约 10 GB 总盘能否部署取决于系统、镜像和网关缓存占用。
+- 仓库只保留最近三份详细验收记录，全部版本更新集中在 CHANGELOG。Release 自动清理默认预览，启用后才可删除旧发布。
 
-## 升级与验收
+## 升级和验收
 
-加入 v1.6.2 双网关可信升级基线，数据库仍为 schema 3。已有实例按原部署方式升级，并先备份配置、数据库和 Session。CloudDrive2 需要 `/dev/fuse`。
-
-本地全量检查 1,702 项通过、35 项条件跳过。同标签原生双架构检查通过，源码、共享镜像与两版 Compose 部署包均已核验。两种网关在 1 GB VPS 上的真实镜像冷拉取、构建峰值和转存尚待验收。发布资产及验收记录见[本版记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/docs/development/V163-ACCEPTANCE.md)。
+数据库仍为 schema 3，加入 v1.6.3 双网关可信升级基线。按原部署方式升级并先备份数据库、配置和 Session。低配 VPS、真实网关和转存需要独立实机验收。验证和资产状态见[本版记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/docs/development/V164-ACCEPTANCE.md).

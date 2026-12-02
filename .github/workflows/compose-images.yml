@@ -1,4 +1,5 @@
 name: Compose images and bundles
+run-name: Compose images and bundles (${{ inputs.release_tag }})
 
 on:
   workflow_dispatch:

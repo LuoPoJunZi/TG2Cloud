@@ -757,6 +757,284 @@ class DeploymentStructureTests(unittest.TestCase):
                 ),
             )
 
+    def _run_cd2_network_repair(self, env_vars: dict[str, str], compose_text: str | None = None):
+        script = (SOURCE / "packaging/hooks/clouddrive2/repair_clouddrive_network.sh").read_text(encoding="utf-8")
+        # Allow temporary directory instead of /opt/ while preserving all production checks and flow.
+        test_script = script.replace(
+            '[[ "$INSTALL_DIR" =~ ^/opt/[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$ ]]',
+            '[[ -n "$INSTALL_DIR" ]]',
+            1,
+        )
+        harness = r'''
+set -Eeuo pipefail
+TEST_ROOT="$(cd -- "$1" && pwd -P)"
+INSTALL_DIR="$TEST_ROOT/install"
+SCRIPT_PATH="$INSTALL_DIR/repair_clouddrive_network.sh"
+CALLS_LOG="$TEST_ROOT/docker_calls.log"
+STATE_FILE="$TEST_ROOT/docker_state"
+id() { printf '0\n'; }
+sleep() { :; }
+curl() {
+  if [[ "$*" == *"http://127.0.0.1:19798/"* ]]; then
+    [[ "${TG2CLOUD_TEST_LOOPBACK_OK:-true}" == "true" ]]
+    return $?
+  fi
+  return 1
+}
+docker() {
+  printf '%s\n' "$*" >> "$CALLS_LOG"
+  case "$1" in
+    compose)
+      return 0
+      ;;
+    ps)
+      if [[ -n "${TG2CLOUD_TEST_PS_LINE:-}" ]]; then
+        printf '%s\n' "$TG2CLOUD_TEST_PS_LINE"
+      fi
+      return 0
+      ;;
+    container)
+      return 1
+      ;;
+    network)
+      if [[ "$2" == "inspect" ]]; then
+        if [[ "$3" == "tg115" ]]; then return 1; fi
+        if [[ "${*: -1}" == "tg2cloud-clouddrive2-net" ]]; then
+          if [[ "$*" == *"{{range \$cid"* ]]; then
+            [[ "${TG2CLOUD_TEST_NETWORK_INSPECT_FAIL:-false}" == "false" ]] || return 1
+            printf '%s\n' "${TG2CLOUD_TEST_NET_CONTAINERS:-}"
+            return 0
+          fi
+          return 0
+        fi
+        return 1
+      elif [[ "$2" == "disconnect" ]]; then
+        if [[ "${TG2CLOUD_TEST_DISCONNECT_FAIL:-false}" == "true" ]]; then
+          printf 'Error response from daemon: disconnect failed\n' >&2
+          return 1
+        fi
+        printf 'disconnected\n' >> "$STATE_FILE"
+        return 0
+      elif [[ "$2" == "connect" ]]; then
+        if [[ -n "${TG2CLOUD_TEST_CONNECT_ERR:-}" ]]; then
+          printf '%s\n' "$TG2CLOUD_TEST_CONNECT_ERR" >&2
+          return 1
+        fi
+        printf 'connected\n' >> "$STATE_FILE"
+        return 0
+      fi
+      ;;
+    inspect)
+      local target="${@: -1}"
+      if [[ "$target" == "tg115-clouddrive2" ]]; then return 1; fi
+      if [[ "$*" == *"{{.State.Running}}"* ]]; then printf 'true\n'; return 0; fi
+      if [[ "$*" == *"{{.Id}}"* ]]; then printf '%s\n' "${TG2CLOUD_TEST_CD2_ID:-cd2container00001111}"; return 0; fi
+      if [[ "$*" == *"{{.HostConfig.NetworkMode}}"* ]]; then printf '%s\n' "${TG2CLOUD_TEST_NET_MODE:-bridge}"; return 0; fi
+      if [[ "$*" == *"{{range \$k,\$v := .NetworkSettings.Networks}}"* ]]; then
+        if grep -q '^connected$' "$STATE_FILE" 2>/dev/null; then
+          printf '%s\n' "${TG2CLOUD_TEST_NETWORKS_AFTER_CONNECT:-other-net tg2cloud-clouddrive2-net }"
+        elif grep -q '^disconnected$' "$STATE_FILE" 2>/dev/null; then
+          printf '%s\n' "${TG2CLOUD_TEST_OTHER_NETWORKS:-other-net }"
+        else
+          printf '%s\n' "${TG2CLOUD_TEST_INITIAL_NETWORKS:-}"
+        fi
+        return 0
+      fi
+      if [[ "$*" == *"{{with index .NetworkSettings.Networks"* ]]; then
+        [[ "${TG2CLOUD_TEST_ENDPOINT_INSPECT_FAIL:-false}" == "false" ]] || return 1
+        if [[ "$*" == *"{{.IPAddress}}"* ]] && [[ "$*" != *"{{.EndpointID}}"* ]]; then
+          if grep -q '^connected$' "$STATE_FILE" 2>/dev/null; then
+            printf '%s\n' "${TG2CLOUD_TEST_IP_AFTER_CONNECT:-172.20.0.12}"
+          else
+            printf '%s\n' "${TG2CLOUD_TEST_EXISTING_IP:-}"
+          fi
+          return 0
+        fi
+        if grep -q '^connected$' "$STATE_FILE" 2>/dev/null; then
+          printf '%s\n' "${TG2CLOUD_TEST_TARGET_NET_AFTER_CONNECT:-}"
+        elif grep -q '^disconnected$' "$STATE_FILE" 2>/dev/null; then
+          printf ''
+        else
+          printf '%s\n' "${TG2CLOUD_TEST_TARGET_NET_INFO:-}"
+        fi
+        return 0
+      fi
+      return 0
+      ;;
+    exec)
+      local host="" arg
+      for arg in "$@"; do
+        if [[ "$arg" == TG2CLOUD_CD2_ENDPOINT=* ]]; then
+          host="${arg#TG2CLOUD_CD2_ENDPOINT=}"
+        fi
+      done
+      if [[ "$*" == *"gethostbyname"* ]]; then
+        if [[ "${TG2CLOUD_TEST_DNS_FAIL:-false}" == "true" ]]; then
+          return 1
+        fi
+        if [[ "$host" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+          printf '%s\n' "$host"
+        else
+          printf '%s\n' "${TG2CLOUD_TEST_DNS_IP:-172.20.0.10}"
+        fi
+        return 0
+      fi
+      if [[ "$*" == *"create_connection"* ]]; then
+        [[ "${TG2CLOUD_TEST_TCP_OK:-true}" == "true" ]]
+        return $?
+      fi
+      return 0
+      ;;
+  esac
+  return 0
+}
+export INSTALL_DIR
+source "$SCRIPT_PATH" --network-only
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            inst = root / "install"
+            inst.mkdir(parents=True)
+            (inst / ".env").write_text("DEPLOY_CLOUDDRIVE2=true\nWEBDAV_URL_B64=b2xk\n", encoding="utf-8")
+            default_compose = (
+                "services:\n"
+                "  tg2cloud-clouddrive2-bot:\n"
+                "    container_name: tg2cloud-clouddrive2-bot\n"
+                "    networks:\n"
+                "      - tg2cloud-clouddrive2-net\n"
+                "networks:\n"
+                "  tg2cloud-clouddrive2-net:\n"
+            )
+            (inst / "docker-compose.yml").write_text(compose_text or default_compose, encoding="utf-8")
+            (inst / "repair_clouddrive_network.sh").write_text(test_script, encoding="utf-8", newline="\n")
+            env = os.environ | {
+                "TG2CLOUD_PROBE_ATTEMPTS": "1",
+                "TG2CLOUD_PROBE_INTERVAL": "0",
+                **env_vars,
+            }
+            result = subprocess.run(
+                [BASH, "-s", "--", bash_path(root)],
+                input=harness.encode(),
+                env=env,
+                capture_output=True,
+                timeout=30,
+                check=False,
+                **({"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}),
+            )
+            calls = (root / "docker_calls.log").read_text(encoding="utf-8") if (root / "docker_calls.log").exists() else ""
+            compose_after = (inst / "docker-compose.yml").read_text(encoding="utf-8")
+            env_after = (inst / ".env").read_text(encoding="utf-8")
+            return result, calls, compose_after, env_after
+
+    def test_cd2_repair_reuses_healthy_endpoint_without_disconnect(self) -> None:
+        result, calls, _, _ = self._run_cd2_network_repair({
+            "TG2CLOUD_TEST_PS_LINE": "tg2cloud-clouddrive2|cloudnas/clouddrive2:latest|",
+            "TG2CLOUD_TEST_INITIAL_NETWORKS": "other-net tg2cloud-clouddrive2-net ",
+            "TG2CLOUD_TEST_TARGET_NET_INFO": "ep-1|172.20.0.10|tg2cloud-clouddrive2",
+            "TG2CLOUD_TEST_NET_CONTAINERS": "cd2container00001111|ep-1|tg2cloud-clouddrive2|172.20.0.10/16",
+            "TG2CLOUD_TEST_DNS_IP": "172.20.0.10",
+        })
+        self.assertEqual(result.returncode, 0, result.stdout.decode() + result.stderr.decode())
+        self.assertIn("TG2CLOUD_REPAIR=SUCCESS", result.stdout.decode())
+        self.assertIn("零断连", result.stdout.decode())
+        self.assertNotIn("network disconnect", calls)
+        self.assertNotIn("network connect", calls)
+
+    def test_cd2_repair_preserves_existing_endpoint_when_probes_or_ownership_fail(self) -> None:
+        base_env = {
+            "TG2CLOUD_TEST_PS_LINE": "tg2cloud-clouddrive2|cloudnas/clouddrive2:latest|",
+            "TG2CLOUD_TEST_INITIAL_NETWORKS": "other-net tg2cloud-clouddrive2-net ",
+            "TG2CLOUD_TEST_TARGET_NET_INFO": "ep-1|172.20.0.10|tg2cloud-clouddrive2",
+            "TG2CLOUD_TEST_NET_CONTAINERS": "cd2container00001111|ep-1|tg2cloud-clouddrive2|172.20.0.10/16",
+            "TG2CLOUD_TEST_DNS_IP": "172.20.0.10",
+        }
+        cases = (
+            ("loopback_down", {"TG2CLOUD_TEST_LOOPBACK_OK": "false"}, "127.0.0.1:19798 不可达"),
+            ("dns_fail", {"TG2CLOUD_TEST_DNS_FAIL": "true"}, "Docker DNS 解析"),
+            ("ip_mismatch", {"TG2CLOUD_TEST_DNS_IP": "172.20.0.99"}, "不一致"),
+            ("tcp_fail", {"TG2CLOUD_TEST_TCP_OK": "false"}, "无法连通"),
+            ("network_inspect_fail", {"TG2CLOUD_TEST_NETWORK_INSPECT_FAIL": "true"}, "无法检查目标网络成员"),
+            ("endpoint_inspect_fail", {"TG2CLOUD_TEST_ENDPOINT_INSPECT_FAIL": "true"}, "无法检查 CloudDrive2 的目标网络端点"),
+            (
+                "ownership_mismatch",
+                {"TG2CLOUD_TEST_NET_CONTAINERS": "cd2container00001111|ep-other|tg2cloud-clouddrive2|172.20.0.10/16"},
+                "归属记录不一致",
+            ),
+        )
+        for name, overrides, expected_msg in cases:
+            with self.subTest(case=name):
+                result, calls, _, _ = self._run_cd2_network_repair(base_env | overrides)
+                stderr = result.stderr.decode()
+                self.assertNotEqual(result.returncode, 0)
+                self.assertNotIn("network disconnect", calls)
+                self.assertNotIn("network connect", calls)
+                self.assertIn(expected_msg, stderr)
+                self.assertIn("保留", stderr)
+
+    def test_cd2_repair_handles_iptables_connect_failure_without_disconnecting(self) -> None:
+        # 1. Unjoined container hits Docker iptables chain missing error -> preserves original networks & reports sanitized error.
+        result, calls, _, _ = self._run_cd2_network_repair({
+            "TG2CLOUD_TEST_PS_LINE": "custom-cd2|cloudnas/clouddrive2:latest|",
+            "TG2CLOUD_TEST_INITIAL_NETWORKS": "other-net ",
+            "TG2CLOUD_TEST_TARGET_NET_INFO": "",
+            "TG2CLOUD_TEST_CONNECT_ERR": "iptables -t filter -I DOCKER https://user:secretpass@127.0.0.1:19798 --dport 19798: No chain/target/match by that name",
+        })
+        stderr = result.stderr.decode()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertNotIn("network disconnect", calls)
+        self.assertIn("other-net", stderr)
+        self.assertIn("No chain/target/match by that name", stderr)
+        self.assertNotIn("secretpass", stderr)
+
+    def test_cd2_repair_preserves_joined_custom_gateway_without_alias(self) -> None:
+        env = {
+            "TG2CLOUD_TEST_PS_LINE": "custom-cd2|cloudnas/clouddrive2:latest|",
+            "TG2CLOUD_TEST_INITIAL_NETWORKS": "other-net tg2cloud-clouddrive2-net ",
+            "TG2CLOUD_TEST_TARGET_NET_INFO": "ep-2|172.20.0.11|custom-cd2",
+            "TG2CLOUD_TEST_NET_CONTAINERS": "cd2container00001111|ep-2|custom-cd2|172.20.0.11/16",
+            "TG2CLOUD_TEST_CONNECT_ERR": "Error response from daemon: No chain/target/match by that name",
+        }
+        result, calls, _, _ = self._run_cd2_network_repair(env | {"TG2CLOUD_TEST_DNS_FAIL": "true"})
+        stderr = result.stderr.decode()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertNotIn("network disconnect", calls)
+        self.assertNotIn("network connect", calls)
+        self.assertIn("原端点 (172.20.0.11)", stderr)
+        self.assertIn("other-net", stderr)
+        self.assertIn("缺少 tg2cloud-clouddrive2 别名", stderr)
+
+        result, calls, _, _ = self._run_cd2_network_repair(env | {"TG2CLOUD_TEST_DNS_IP": "172.20.0.11"})
+        self.assertEqual(result.returncode, 0, result.stdout.decode() + result.stderr.decode())
+        self.assertIn("零断连", result.stdout.decode())
+        self.assertNotIn("network disconnect", calls)
+        self.assertNotIn("network connect", calls)
+
+    def test_cd2_repair_connects_unjoined_container_and_preserves_host_compat(self) -> None:
+        # 1. Incremental connect succeeds when container is not yet in target network.
+        result, calls, _, _ = self._run_cd2_network_repair({
+            "TG2CLOUD_TEST_PS_LINE": "custom-cd2|cloudnas/clouddrive2:latest|",
+            "TG2CLOUD_TEST_INITIAL_NETWORKS": "other-net ",
+            "TG2CLOUD_TEST_TARGET_NET_INFO": "",
+            "TG2CLOUD_TEST_IP_AFTER_CONNECT": "172.20.0.12",
+            "TG2CLOUD_TEST_DNS_IP": "172.20.0.12",
+        })
+        self.assertEqual(result.returncode, 0, result.stdout.decode() + result.stderr.decode())
+        self.assertIn("network connect --alias tg2cloud-clouddrive2 tg2cloud-clouddrive2-net custom-cd2", calls)
+        self.assertNotIn("network disconnect", calls)
+        self.assertIn("TG2CLOUD_REPAIR=SUCCESS", result.stdout.decode())
+
+        # 2. Host network mode compatibility preserved without bridge network mutations.
+        result, calls, compose_after, env_after = self._run_cd2_network_repair({
+            "TG2CLOUD_TEST_PS_LINE": "tg2cloud-clouddrive2|cloudnas/clouddrive2:latest|",
+            "TG2CLOUD_TEST_NET_MODE": "host",
+        })
+        self.assertEqual(result.returncode, 0, result.stdout.decode() + result.stderr.decode())
+        self.assertIn("network_mode: host", compose_after)
+        self.assertIn("CD2_WEBDAV_URL_B64=aHR0cDovLzEyNy4wLjAuMToxOTc5OC9kYXY=", env_after)
+        self.assertNotIn("network connect", calls)
+        self.assertNotIn("network disconnect", calls)
+        self.assertIn("TG2CLOUD_REPAIR=SUCCESS", result.stdout.decode())
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -190,17 +190,26 @@ class CanonicalShellTests(unittest.TestCase):
     def test_post_start_rollback_reports_only_verified_snapshots(self):
         from tg2cloud.deployment.uninstall import backup_targets
         for edition in PRODUCTS:
-            for mode in ("ok", "post-stop-copy-fail", "post-stop"):
+            for mode in ("ok", "post-stop-stop-fail", "post-stop-copy-fail", "post-stop"):
                 with self.subTest(edition=edition, mode=mode):
                     fixture = self.fixture()
+                    old_backup = fixture.root / "backups" / "database-OLD12345.db"
+                    old_backup.write_bytes(fixture.snapshot.read_bytes())
                     script = (ROOT / "packaging/hooks" / edition / "remote_install.sh").read_text(encoding="utf-8")
                     prefix = script.split('[[ "$(id -u)" -eq 0 ]]', 1)[0]
                     with patch.object(shell, "PREFIX", prefix):
-                        result, _ = fixture.execute("rollback_install\n", mode, before="BOT_STARTED=true\n")
+                        result, calls = fixture.execute("rollback_install\n", mode, before="BOT_STARTED=true\n")
                     self.assertNotEqual(result.returncode, 0)
+                    self.assertNotIn("unknown flag: --time", result.stderr)
+                    self.assertIn(f"compose stop --timeout 30 {PRODUCTS[edition].bot_service}", calls)
+                    self.assertNotRegex(calls, r"compose stop --time(?:\s|=|$)")
                     files = list((fixture.root / "backups").glob("database-post-start-*.db"))
                     self.assertEqual(len(files), int(mode == "post-stop"), result.stdout + result.stderr)
-                    self.assertEqual(list((fixture.root / "backups").iterdir()), files)
+                    self.assertEqual(set((fixture.root / "backups").iterdir()), {old_backup, *files})
+                    fixture.assert_database(old_backup, 2)
+                    fixture.assert_database(fixture.database, 1)
+                    if mode in ("ok", "post-stop-stop-fail"):
+                        self.assertIn("无法确认新 Bot 已停止", result.stdout + result.stderr)
                     if files:
                         fixture.assert_database(files[0], 1)
                         pattern = backup_targets((edition,), {}, False)[Path(PRODUCTS[edition].backup_dir)]

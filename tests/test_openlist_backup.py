@@ -82,7 +82,17 @@ docker() {
     start) rm -f -- "$test_root/gateway-stopped" ;;
     compose)
       if [[ "$2" == rm && "$TG2CLOUD_TEST_MODE" == cannot-stop-bot ]]; then return 1; fi
-      if [[ "$2" == stop ]]; then touch "$test_root/gateway-stopped"; fi
+      if [[ "$2" == stop ]]; then
+        local arg
+        for arg in "${@:3}"; do
+          if [[ "$arg" == --time || "$arg" == --time=* ]]; then
+            printf 'unknown flag: --time\n' >&2
+            return 1
+          fi
+        done
+        if [[ "$TG2CLOUD_TEST_MODE" == post-stop-stop-fail ]]; then return 1; fi
+        touch "$test_root/gateway-stopped"
+      fi
       if [[ "$2" == up ]]; then rm -f -- "$test_root/gateway-stopped"; fi
       ;;
   esac
@@ -364,6 +374,30 @@ class OpenListBackupTests(unittest.TestCase):
                 self.assertFalse((self.root / "gateway-stopped").exists())
                 self.assert_database(self.database, 1)
                 self.assertNotIn("clouddrive2", calls)
+
+    def test_post_start_rollback_uses_compose_timeout_and_guards_snapshots(self):
+        old_backup = self.root / "backups" / "database-OLD12345.db"
+        old_backup.write_bytes(self.snapshot.read_bytes())
+        for mode, expected_snapshots in (
+            ("post-stop-stop-fail", 0),
+            ("ok", 0),
+            ("post-stop", 1),
+        ):
+            with self.subTest(mode=mode):
+                for path in list((self.root / "backups").glob("database-post-start-*.db")):
+                    path.unlink()
+                (self.root / "calls").unlink(missing_ok=True)
+                result, calls = self.execute("rollback_install\n", mode, before="BOT_STARTED=true\n")
+                self.assertNotEqual(result.returncode, 0)
+                self.assertNotIn("unknown flag: --time", result.stderr)
+                self.assertIn("compose stop --timeout 30 tg2cloud-openlist-bot", calls)
+                snapshots = list((self.root / "backups").glob("database-post-start-*.db"))
+                self.assertEqual(len(snapshots), expected_snapshots, result.stdout + result.stderr)
+                self.assertTrue(old_backup.exists())
+                self.assert_database(old_backup, 2)
+                self.assert_database(self.database, 1)
+                if expected_snapshots:
+                    self.assert_database(snapshots[0], 1)
 
 
 if __name__ == "__main__":
