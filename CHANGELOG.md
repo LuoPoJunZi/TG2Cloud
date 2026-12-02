@@ -2,7 +2,7 @@
 
 ## TG2Cloud v1.6.4
 
-v1.6.4 待发布。CloudDrive2 保护升级时的原 Docker 网络端点，两 Edition 修正回退停止参数。独立 Compose 增加按可用空间推荐的极小盘选项。Release 清理默认只读预览。数据库维持 schema 3，加入 v1.6.3 双网关可信升级基线。见[本版记录](docs/development/V164-ACCEPTANCE.md)。
+2026-12-02，[v1.6.4 正式版](https://github.com/LuoPoJunZi/TG2Cloud/releases/tag/v1.6.4)已发布。源码、双架构镜像与两套 Compose 包已核验。CloudDrive2 保护升级时的原 Docker 网络端点，两 Edition 修正回退停止参数。独立 Compose 增加按可用空间推荐的极小盘选项。Release 清理默认只读预览。数据库维持 schema 3，加入 v1.6.3 双网关可信升级基线。见[本版记录](docs/development/V164-ACCEPTANCE.md)。
 
 ## TG2Cloud v1.6.3
 

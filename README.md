@@ -33,7 +33,7 @@ Telegram → TG2Cloud → rclone → CloudDrive2 / OpenList WebDAV → 你的云
 - 普通下载与大文件流式传输，配合动态并发和磁盘保护。
 - 公网 HTTPS / 可信内网部署，提供磁盘预算推荐和保留配置升级。
 
-当前稳定版 **[v1.6.3](https://github.com/LuoPoJunZi/TG2Cloud/releases/tag/v1.6.3)**，支持 Linux；发布与兼容范围见[本版记录](docs/development/V163-ACCEPTANCE.md)。
+当前稳定版 **[v1.6.4](https://github.com/LuoPoJunZi/TG2Cloud/releases/tag/v1.6.4)**，支持 Linux；发布与兼容范围见[本版记录](docs/development/V164-ACCEPTANCE.md)。
 
 稳定维护与文档整合版；一键脚本、共享镜像及两版 Compose 资源已同步发布并核验。
 

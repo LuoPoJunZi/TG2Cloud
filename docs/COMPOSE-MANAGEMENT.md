@@ -1,6 +1,6 @@
 # Compose 统一管理与安全维护
 
-本页适用于带完整 helper 的 **format 3 部署包**；旧包缺少 `manage.sh` 时先按下文兼容流程核验。安装步骤见[Compose 教程](COMPOSE.md)，资源与兼容范围见[发布记录](development/V163-ACCEPTANCE.md)，不能只复制 main 的单个脚本。
+本页适用于带完整 helper 的 **format 3 部署包**；旧包缺少 `manage.sh` 时先按下文兼容流程核验。安装步骤见[Compose 教程](COMPOSE.md)，资源与兼容范围见[发布记录](development/V164-ACCEPTANCE.md)，不能只复制 main 的单个脚本。
 
 ## 管理入口
 
@@ -127,6 +127,6 @@ gpg --output /私密目录/恢复检查.tar.gz --decrypt /私密目录/备份.ta
 
 ## 发布和验收边界
 
-一键脚本 helper A／入口 B、远端 CI、同 Tag 原生镜像和两版 format 3 包统一核验，真实状态见[发布记录](development/V163-ACCEPTANCE.md)。本地实现或文档出现不代表发布资产已齐，不混用旧 helper 与新包。
+一键脚本 helper A／入口 B、远端 CI、同 Tag 原生镜像和两版 format 3 包统一核验，真实状态见[发布记录](development/V164-ACCEPTANCE.md)。本地实现或文档出现不代表发布资产已齐，不混用旧 helper 与新包。
 
 发布后分别在隔离的 Linux 主机检查新装、完整 format 2 保留数据升级、早期无 helper 包的安全停止、默认端口、认证隔离、实际限额、监听、家人授权、外部 WebDAV、备份回读、失败回退和单 Edition 卸载。真实 Telegram、两网关上传、公网 DNS／ACME 及长期负载必须实机验收，自动化模拟不替代这些结果。
