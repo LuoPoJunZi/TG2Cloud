@@ -10,7 +10,11 @@ CloudDrive2 的原网络端点会在探测或别名检查失败时保留。Cloud
 
 ## 本地验证
 
-发布前全量回归和 GitHub 检查按实际结果补录。已有回归覆盖 CloudDrive2 端点保留、Docker 连网失败、两 Edition 停止后快照、极小盘交互和 Release 只读预览保护。
+本地全量 Python 检查 1,757 项，1,722 通过、35 条件跳过。ShellCheck、仓库检查、Ruff、字节码编译和文档站 40 项测试通过。已有回归覆盖 CloudDrive2 端点保留、Docker 连网失败、两 Edition 停止后快照、极小盘交互和 Release 只读预览保护。
+
+## 发布提交与 CI
+
+辅助提交 A `bb83c50e717627aa38cf31feb9cc1cf3efc54ee3` 通过 [VPS installer checks](https://github.com/LuoPoJunZi/TG2Cloud/actions/runs/46823798095)、[docs-quality](https://github.com/LuoPoJunZi/TG2Cloud/actions/runs/46823812424)、[repository-quality](https://github.com/LuoPoJunZi/TG2Cloud/actions/runs/46823830443)、[tests](https://github.com/LuoPoJunZi/TG2Cloud/actions/runs/46823787865)、[website-docs](https://github.com/LuoPoJunZi/TG2Cloud/actions/runs/46823846549)。两个公开入口固定同一个 A SHA，入口提交 B 与 Tag 结果在发布完成后补录。
 
 ## 发布资源
 

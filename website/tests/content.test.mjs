@@ -237,7 +237,7 @@ test('Compose guides agree on the availability of tiny-disk setup',async()=>{
   assert.ok(notice(repoGuide));
   assert.equal(notice(siteGuide),notice(repoGuide));
   if(config.publishedVersion==='1.6.3'){
-    assert.match(notice(siteGuide),/待发布.*v1\.6\.3.*至少保留 8 GB/);
+    assert.match(notice(siteGuide),/v1\.6\.4.*v1\.6\.3.*至少保留 8 GB/);
   }
 });
 
