@@ -8,6 +8,8 @@
 
 ## 发布验证
 
+辅助提交 A `39847331e677a97d4482b831657c4811490c62f1` 已通过五组 CI，两个在线入口固定该提交。正式 Tag 建立前继续验证入口 B。
+
 同标签原生双架构验证、源码发布、Compose 镜像与部署包均待完成。SHA256 与镜像摘要当前未生成，不填写虚构摘要。
 
 预期发布文件包括 `TG2Cloud-v1.6.5-source.tar.gz`、`SHA256SUMS.txt`、`TG2Cloud-v1.6.5-compose-clouddrive2.tar.gz`、`TG2Cloud-v1.6.5-compose-openlist.tar.gz` 和 `COMPOSE-SHA256SUMS.txt`。
