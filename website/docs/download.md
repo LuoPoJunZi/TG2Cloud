@@ -1,6 +1,6 @@
 # 安装、下载与校验
 
-本文更新至 **TG2Cloud v1.6.5**（待发布），核对日期为 2026-12-03。当前下载仍为 **v1.6.4**。下载见[正式版 Release](https://github.com/LuoPoJunZi/TG2Cloud/releases/tag/v1.6.4)。真实 VPS 验收范围见[候选版记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/docs/development/V165-ACCEPTANCE.md)。
+当前稳定版为 **TG2Cloud v1.6.5**，核对日期为 2026-12-03。下载见[正式版 Release](https://github.com/LuoPoJunZi/TG2Cloud/releases/tag/v1.6.5)。真实 VPS 验收范围见[本版记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/docs/development/V165-ACCEPTANCE.md)。
 
 业务部署只使用正式稳定源码，部署平台为 Linux。已有外部 WebDAV 工具须在主菜单 15 的子菜单选择 8 升级，才会使用新向导。
 
@@ -77,8 +77,8 @@ tg2cloud uninstall --edition all --check
 
 | 文件 | 用途 |
 | --- | --- |
-| [TG2Cloud-v1.6.4-source.tar.gz](https://github.com/LuoPoJunZi/TG2Cloud/releases/download/v1.6.4/TG2Cloud-v1.6.4-source.tar.gz) | 同标签源码，包含两 Edition 运行资源 |
-| [SHA256SUMS.txt](https://github.com/LuoPoJunZi/TG2Cloud/releases/download/v1.6.4/SHA256SUMS.txt) | 对应该次 Actions 源码包的校验清单 |
+| [TG2Cloud-v1.6.5-source.tar.gz](https://github.com/LuoPoJunZi/TG2Cloud/releases/download/v1.6.5/TG2Cloud-v1.6.5-source.tar.gz) | 同标签源码，包含两 Edition 运行资源 |
+| [SHA256SUMS.txt](https://github.com/LuoPoJunZi/TG2Cloud/releases/download/v1.6.5/SHA256SUMS.txt) | 对应该次 Actions 源码包的校验清单 |
 
 将两个文件保存到同一目录，在 Linux 中执行：
 
@@ -86,9 +86,9 @@ tg2cloud uninstall --edition all --check
 sha256sum -c SHA256SUMS.txt
 ```
 
-v1.6.4 源码包的 SHA256 为 `d02883409b67ce740db6a910b2d36ca84002c2bf3a0b32cd7aa05c0af153bb61`。校验不一致时停止，不混用其他版本的清单。校验和不是数字签名。
+v1.6.5 源码包的 SHA256 为 `6a96e9e84b01edb42897f4d12d4dd9508381b03ab9d44138173a8799e5848b6d`。校验不一致时停止，不混用其他版本的清单。校验和不是数字签名。
 
-[本版 Release](https://github.com/LuoPoJunZi/TG2Cloud/releases/tag/v1.6.4) · [最新 Release](https://github.com/LuoPoJunZi/TG2Cloud/releases/latest) · [全部 Releases](https://github.com/LuoPoJunZi/TG2Cloud/releases)
+[本版 Release](https://github.com/LuoPoJunZi/TG2Cloud/releases/tag/v1.6.5) · [最新 Release](https://github.com/LuoPoJunZi/TG2Cloud/releases/latest) · [全部 Releases](https://github.com/LuoPoJunZi/TG2Cloud/releases)
 
 ### 在线入口与源码资产的区别
 

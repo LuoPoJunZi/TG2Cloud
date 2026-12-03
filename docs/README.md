@@ -37,7 +37,7 @@
 
 ## 开发与发布
 
-- [v1.6.5 发布与兼容记录](development/V165-ACCEPTANCE.md) · 转存失败恢复与暂存调度（待发布）。
+- [v1.6.5 发布与兼容记录](development/V165-ACCEPTANCE.md) · 转存失败恢复与暂存调度。
 - [v1.6.4 发布与兼容记录](development/V164-ACCEPTANCE.md) · 升级故障处理和独立 Compose 极小盘。
 - [v1.6.3 发布与兼容记录](development/V163-ACCEPTANCE.md) · 小盘首次安装和低配验收。
 

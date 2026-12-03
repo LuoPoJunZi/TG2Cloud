@@ -1,6 +1,6 @@
 # 来源、致谢与素材说明
 
-**TG2Cloud v1.6.5**（待发布），资料核对日期为 2026-12-03。项目与上游的版权及许可证见下文。
+**TG2Cloud v1.6.5**，资料核对日期为 2026-12-03。项目与上游的版权及许可证见下文。
 
 ## 主项目与上游
 
@@ -13,7 +13,7 @@ TG2Cloud 的公开 LICENSE 为 MIT，版权行为 `Copyright (c) 2026 TG115 Cont
 
 主要技术资料：
 - README：https://github.com/LuoPoJunZi/TG2Cloud/blob/main/README.md
-- 当前正式发布：https://github.com/LuoPoJunZi/TG2Cloud/releases/tag/v1.6.4
+- 当前正式发布：https://github.com/LuoPoJunZi/TG2Cloud/releases/tag/v1.6.5
 - 运行维护：https://github.com/LuoPoJunZi/TG2Cloud/blob/main/docs/OPERATIONS.md
 - VPS 单行脚本：https://github.com/LuoPoJunZi/TG2Cloud/blob/main/docs/VPS-INSTALL.md
 - CHANGELOG：https://github.com/LuoPoJunZi/TG2Cloud/blob/main/CHANGELOG.md

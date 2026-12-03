@@ -2,7 +2,7 @@
 
 ## TG2Cloud v1.6.5
 
-v1.6.5 待发布，改进两种网关转存失败后的恢复、重试与暂存调度。CloudDrive2 在满足恢复条件时换用新临时名重传，保留旧远端对象供核对。失败保留文件按实存大小计入预算，额度不足时符合条件的新任务可改走流式。新增放弃本地副本与批量归档纯下载失败入口。数据库仍为 schema 3，加入 v1.6.4 双网关可信升级基线。见[本版记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/docs/development/V165-ACCEPTANCE.md)与[仓库完整更新记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/CHANGELOG.md)。
+2026-12-03，[v1.6.5 正式版](https://github.com/LuoPoJunZi/TG2Cloud/releases/tag/v1.6.5)已发布。源码、双架构镜像和两套 Compose 包已核验。本版改进两种网关转存失败后的恢复、重试与暂存调度。CloudDrive2 在满足恢复条件时换用新临时名重传，保留旧远端对象供核对。失败保留文件按实存大小计入预算，额度不足时符合条件的新任务可改走流式。新增放弃本地副本与批量归档纯下载失败入口。数据库仍为 schema 3，加入 v1.6.4 双网关可信升级基线。见[本版记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/docs/development/V165-ACCEPTANCE.md)与[仓库完整更新记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/CHANGELOG.md)。
 
 ## TG2Cloud v1.6.4
 

@@ -2,7 +2,7 @@
 
 在自己的 Debian / Ubuntu Linux 主机上运行向导，选择 CloudDrive2 或 OpenList。新装先收集信息、预检和确认；已有标准实例保留配置升级。公网管理使用 HTTPS；可信内网和独立 Compose 分别使用[内网入口](LAN-INSTALL.md)与[Compose 教程](COMPOSE.md)。
 
-当前入口固定辅助代码 A `39847331e677a97d4482b831657c4811490c62f1`；业务只安装正式稳定 Release。实际版本、CI、资产和未执行的实机项目见[当前发布记录](development/V164-ACCEPTANCE.md)，不在本教程累积旧版 pin。
+当前入口固定辅助代码 A `39847331e677a97d4482b831657c4811490c62f1`；业务只安装正式稳定 Release。实际版本、CI、资产和未执行的实机项目见[当前发布记录](development/V165-ACCEPTANCE.md)，不在本教程累积旧版 pin。
 
 <a id="公网-nat-的已知限制与待发布修复"></a>
 
@@ -12,7 +12,7 @@ Oracle 等使用公网 NAT 的主机可能只有私有网卡地址。公网 A �
 
 公网 NAT 确认仅在单一公网 A、所有 AAAA 均匹配本机、没有其他公网 IPv4 网卡且端口归属安全时提供。用户手动填写**云控制台分配给本机的公网 IPv4**，与 A 记录比对并确认映射；不从 DNS 自动填写，不借第三方查询出口 IP。留空、拒绝或不一致即停止；确认只在当前进程有效，执行前会复核，后续 ACME 和 HTTPS 自检仍须通过。
 
-使用本页公开入口获取当前稳定工具，已有离线管理及外部 WebDAV 工具须各自显式升级。NAT 检查与 CPU 架构检测分别进行；历史反馈见[完整更新记录](../CHANGELOG.md)，当前实测范围见[发布记录](development/V164-ACCEPTANCE.md)。
+使用本页公开入口获取当前稳定工具，已有离线管理及外部 WebDAV 工具须各自显式升级。NAT 检查与 CPU 架构检测分别进行；历史反馈见[完整更新记录](../CHANGELOG.md)，当前实测范围见[发布记录](development/V165-ACCEPTANCE.md)。
 
 ## 支持范围
 
@@ -257,7 +257,7 @@ cd /opt/tg2cloud-openlist && docker compose down
 
 ## 验证与验收范围
 
-自动检查、历史用户反馈和本次实际业务验收分别记录。新安装、保留配置升级、WebDAV、真实 Telegram 转存、外部网络、续期及回退都要核对自己的环境；当前 CI、资产和待验收清单见[发布记录](development/V164-ACCEPTANCE.md)。
+自动检查、历史用户反馈和本次实际业务验收分别记录。新安装、保留配置升级、WebDAV、真实 Telegram 转存、外部网络、续期及回退都要核对自己的环境；当前 CI、资产和待验收清单见[发布记录](development/V165-ACCEPTANCE.md)。
 
 ## 参数、升级后检查与下一步
 
@@ -276,6 +276,6 @@ cd /opt/tg2cloud-openlist && docker compose down
 | `--show-credentials` | 私有终端逐项查看已保存凭据。 | 不升级／改密，不能与其他操作标志混用。 |
 | `--install-dir /opt/自定义目录` | 单 Edition 的受支持安装／识别位置。 | 不搬迁数据；与其他受管路径重叠或身份不符会拒绝。 |
 
-升级后核对实际 Bot／CLI 版本、容器健康、原配置、任务及 Session，再分别测试管理入口和自有文件转存。大文件、取消恢复、家人权限及公网访问各自验收，不将一次正常转存扩大为全部场景通过；已确认范围见[当前发布记录](development/V164-ACCEPTANCE.md)。
+升级后核对实际 Bot／CLI 版本、容器健康、原配置、任务及 Session，再分别测试管理入口和自有文件转存。大文件、取消恢复、家人权限及公网访问各自验收，不将一次正常转存扩大为全部场景通过；已确认范围见[当前发布记录](development/V165-ACCEPTANCE.md)。
 
 完整字段和数据位置见[配置参考](CONFIGURATION.md)，独立备份见[备份与恢复预检](BACKUP-RESTORE.md)，命名规则见[命名指南](NAMING.md)，常见异常见 [FAQ](FAQ.md)。
