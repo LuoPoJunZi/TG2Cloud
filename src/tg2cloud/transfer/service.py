@@ -15,9 +15,11 @@ from tg2cloud.monitoring.resources import (
 from tg2cloud.transfer.actions import (
     _cancel_task_command,
     _command_cancel,
+    _confirm_drop_local,
     _confirm_orphan_cleanup,
     _find_orphan_staging,
     _is_orphan_staging,
+    _offer_drop_local,
 )
 from tg2cloud.transfer.destination import _destination_loop, _probe_destination_once
 from tg2cloud.transfer.download import _download_one
@@ -53,6 +55,8 @@ class TaskService:
     _local_complete = _local_complete
     _cancel_task_command = _cancel_task_command
     _command_cancel = _command_cancel
+    _offer_drop_local = _offer_drop_local
+    _confirm_drop_local = _confirm_drop_local
     _confirm_orphan_cleanup = _confirm_orphan_cleanup
     _find_orphan_staging = _find_orphan_staging
     _is_orphan_staging = _is_orphan_staging
@@ -92,6 +96,8 @@ class TaskService:
         self._destination_rate_limit_failures = 0
         self._orphan_cleanup_plan: dict[str, Any] | None = None
         self._cancel_confirmations: dict[int, dict[str, Any]] = {}
+        self._drop_local_confirmations: dict[int, dict[str, Any]] = {}
+        self._failed_cleanup_plans: dict[int, dict[str, Any]] = {}
 
     @property
     def destination_label(self) -> str:

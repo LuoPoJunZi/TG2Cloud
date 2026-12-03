@@ -1,14 +1,13 @@
-## TG2Cloud v1.6.4
+## TG2Cloud v1.6.5
 
-本版改进两种 Edition 的升级故障处理，并为独立 Docker Compose 增加极小盘交互选项。
+本版改进失败转存的恢复与暂存调度，适用于 CloudDrive2 和 OpenList。
 
 ## 主要变更
 
-- CloudDrive2 升级先检查现有 Docker 网络连接。别名缺失或探测失败时保留原网关端点，避免连网故障造成断连。
-- 修正两 Edition 升级回退的 Docker Compose 停止超时参数。确认新 Bot 停止后再验证升级后快照，供人工选择回退路径。
-- 独立 Compose 根据可用空间推荐极小盘方案，用户显式启用后可将暂存预算和保留空间下限分别设为 1 GiB。约 10 GB 总盘能否部署取决于系统、镜像和网关缓存占用。
-- 仓库只保留最近三份详细验收记录，全部版本更新集中在 CHANGELOG。Release 自动清理默认预览，启用后才可删除旧发布。
+- CloudDrive2 普通上传在重试前识别自身不完整的远端暂存对象。符合条件时换用新临时名重传，旧对象保留供核对。
+- 失败保留文件按实际大小计入暂存额度。暂存额度不足且真实磁盘仍有余量时，符合条件的新任务可自动改走流式。
+- 批量重试优先处理有本地保留文件的任务。可以经确认放弃单个本地副本，或批量归档无本地、无远端记录的下载失败。远端待核对对象继续受保护。
 
 ## 升级和验收
 
-数据库仍为 schema 3，加入 v1.6.3 双网关可信升级基线。按原部署方式升级并先备份数据库、配置和 Session。低配 VPS、真实网关和转存需要独立实机验收。验证和资产状态见[本版记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/docs/development/V164-ACCEPTANCE.md).
+业务数据库维持 schema 3。加入 v1.6.4 双网关可信升级基线。升级前备份配置、数据库和 Session，并沿用现有部署方式。真实用户 VPS、WebDAV 和 Telegram 转存验收尚未执行。见[发布与兼容记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/docs/development/V165-ACCEPTANCE.md)。

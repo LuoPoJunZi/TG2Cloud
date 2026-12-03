@@ -121,7 +121,7 @@ class TaskViews:
             "重新转存：/restart <编号>（已取消任务，需确认）\n"
             "冲突恢复：/recover <编号>（保留原文件，换名重传，需确认）\n"
             "任务搜索：/search <文件名>；/tasks <状态> [最后编号]\n"
-            "取消任务：/cancel <编号>\n"
+            "取消任务：/cancel <编号|failed>\n"
             "流式传输：/stream <编号>\n"
             "调度控制：/pause、/resume\n"
             "运行诊断：/doctor\n"
@@ -182,6 +182,12 @@ class TaskViews:
             actions.append(
                 Button.inline("重新排队", data=f"task:retry:{task_id}".encode())
             )
+        if (
+            task["state"] in {"upload_failed_retained", "verification_failed_retained"}
+            and task.get("transfer_mode") != "stream"
+            and not task.get("cancel_requested")
+        ):
+            actions.append(Button.inline("放弃本地副本", data=f"task:drop_local:{task_id}".encode()))
         if (
             task["state"] in {"queued", "download_failed"}
             and not task.get("local_path")
@@ -397,10 +403,24 @@ class TaskViews:
             if snapshot
             else "--"
         )
+        retained_line = ""
         try:
-            used = self.db.used_local_bytes() / 1024**3
+            effective_local = getattr(self.db, "effective_local_bytes", None)
+            used_bytes = (
+                effective_local(download_dir=self.settings.download_dir)
+                if callable(effective_local)
+                else self.db.used_local_bytes()
+            )
+            used = used_bytes / 1024**3
             budget = self.settings.local_budget_bytes / 1024**3
             local = f"{used:.2f} / {budget:.2f} GB"
+            retained_usage = getattr(self.db, "retained_failure_usage", None)
+            if callable(retained_usage):
+                retained_bytes, retained_count = retained_usage(
+                    download_dir=self.settings.download_dir
+                )
+                if retained_bytes > 0 and retained_count > 0:
+                    retained_line = f"失败保留　{retained_bytes / 1024**3:.2f} GB（{retained_count} 项）\n"
         except Exception:
             local = "--"
             self.log.exception("读取 TG2Cloud 本地额度失败")
@@ -410,6 +430,7 @@ class TaskViews:
             f"内存　{memory}\n"
             f"磁盘　{disk}\n"
             f"本地　{local}\n"
+            f"{retained_line}"
             + (f"保护状态　{self._resource_pause_reason}\n" if getattr(self, "_resource_pause_reason", "") else "")
             + "\n"
             f"🕐 更新于 {self._dashboard_time()}"

@@ -17,7 +17,9 @@ from tg2cloud.domain.naming import (
     safe_file_name,
 )
 from tg2cloud.domain.states import FAILED_STATES
+from tg2cloud.storage.policies import policy_for
 from tg2cloud.storage.rclone import MoveUncertainError
+from tg2cloud.transfer.recovery import _owned_unprotected_staging
 
 
 async def _reconcile_uncommitted_remote(service, task_id: int, *, stream: bool = False) -> dict[str, Any]:
@@ -73,6 +75,34 @@ async def _choose_remote_final(self, file_name: str, task_id: int) -> str:
         candidate = in_directory(f"{path.stem} (task-{task_id}-{suffix}){path.suffix}")
         suffix += 1
     return candidate
+
+
+async def _select_staging_temp(
+    service: Any,
+    task_id: int,
+    base_temp: str,
+    safe_name: str,
+    recorded_temp: str,
+) -> str:
+    if policy_for(service.settings).direct_final or not recorded_temp:
+        return base_temp
+    recorded_exists = await service.rclone.exists(recorded_temp)
+    if not recorded_exists and recorded_temp == base_temp:
+        return base_temp
+    prefix = (
+        base_temp[: -len(safe_name)]
+        if base_temp.startswith(f".uploading-{task_id}-") and base_temp.endswith(safe_name)
+        else f".uploading-{task_id}-"
+    )
+    candidates = (base_temp, *(f"{prefix}u{idx}-{safe_name}" for idx in range(2, 34)))
+    for candidate in candidates:
+        if recorded_exists and candidate == recorded_temp:
+            continue
+        if not _owned_unprotected_staging(service, task_id, candidate):
+            continue
+        if not await service.rclone.exists(candidate):
+            return candidate
+    raise RemoteReviewRequired("远端同名暂存文件过多；保留现场等待核对")
 
 
 async def _hold_transfer_failure(self, task_id: int, exc: Exception, *, stream: bool = False) -> bool:
@@ -224,6 +254,7 @@ async def _execute_upload_one(self, task_id: int) -> None:
             self.db.transition(
                 task_id,
                 "verification_failed_retained",
+                local_path=None,
                 error="远端正式文件和 VPS 本地副本都无法确认，已停止自动操作",
                 failure_kind="remote_conflict", verification_method=None, verified_at=None,
                 wait_reason=None,
@@ -297,8 +328,17 @@ async def _execute_upload_one(self, task_id: int) -> None:
             try:
                 if await self._resume_remote(task_id, task, local_path, safe_name):
                     return
+                current = self.db.get(task_id) or task
+                legacy = str(current.get("remote_path") or "")
+                recorded_temp = str(
+                    current.get("remote_temp_path")
+                    or (legacy if legacy.startswith(".uploading-") else "")
+                )
+                candidate_temp = await _select_staging_temp(
+                    self, task_id, remote_temp, safe_name, recorded_temp,
+                )
                 remote_write = await self._begin_remote_write(
-                    task_id, task, safe_name, "uploading", remote_temp,
+                    task_id, task, safe_name, "uploading", candidate_temp,
                 )
                 self._record_progress(task_id, "upload", 0, reset=True)
 

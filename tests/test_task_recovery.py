@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import sqlite3
 import tempfile
 import time
 import unittest
@@ -10,15 +11,18 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 from test_scenarios import FakeRclone, make_service, make_settings
 from test_telethon_compat import callback_data
 
 from tg2cloud.domain.errors import StagingScan, failure_kind
+from tg2cloud.monitoring import readiness
 from tg2cloud.monitoring.resources import ResourceSnapshot
+from tg2cloud.persistence import sqlite as sqlite_mod
 from tg2cloud.persistence.sqlite import TaskDB
 from tg2cloud.storage.rclone import RcloneClient, RcloneError
+from tg2cloud.transfer.scheduler import _resource_loop
 
 
 class RecoveryTests(unittest.IsolatedAsyncioTestCase):
@@ -467,6 +471,867 @@ class RecoveryTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("secret-tok", masked)
         self.assertNotIn("sid=abc", masked)
         self.assertIn("[REDACTED]", masked)
+
+    async def test_clouddrive2_partial_staging_rotates_and_preserves_old_remote_objects(self):
+        local = self.local()
+        task = self.task(state="waiting_upload", local_path=str(local))
+        own_partial = f".uploading-{task['id']}-example.bin"
+        self.service.settings = replace(self.settings, storage_backend="clouddrive2", max_retries=2)
+        self.db.update(task["id"], remote_temp_path=own_partial)
+        self.service.rclone.files[own_partial] = b"pa"
+        seen_remotes: list[str] = []
+        original_upload = FakeRclone.upload.__get__(self.service.rclone)
+
+        async def upload_and_record(path, remote, *, progress=None):
+            seen_remotes.append(remote)
+            await original_upload(path, remote, progress=progress)
+
+        self.service.rclone.upload = upload_and_record
+        await self.service._upload_one(task["id"])
+        done = self.db.get(task["id"])
+        self.assertEqual(done["state"], "completed")
+        self.assertEqual(done["remote_final_path"], "example.bin")
+        self.assertEqual(seen_remotes, [f".uploading-{task['id']}-u2-example.bin"])
+        self.assertEqual(self.service.rclone.removed, [])
+        self.assertEqual(self.service.rclone.files[own_partial], b"pa")
+        self.assertEqual(self.service.rclone.files["example.bin"], b"test")
+        self.assertFalse(local.exists())
+        self.assertIn((task["id"], own_partial), await self.service._find_orphan_staging())
+
+        # Oversized abnormal staging object & object mutating mid-retry are preserved untouched.
+        local_over = self.local()
+        over_task, _ = self.db.create_task(
+            chat_id=self.settings.allowed_user_id, message_id=20,
+            sender_id=self.settings.allowed_user_id, media_key="doc:20",
+            file_name="over.bin", file_size=4,
+        )
+        over_temp = f".uploading-{over_task['id']}-over.bin"
+        self.db.update(over_task["id"], state="waiting_upload", local_path=str(local_over), remote_temp_path=over_temp)
+        self.service.rclone.files[over_temp] = b"oversized-remote-object"
+
+        async def mutate_and_upload(path, remote, *, progress=None):
+            self.service.rclone.files[over_temp] = b"mutated-during-retry"
+            await original_upload(path, remote, progress=progress)
+
+        self.service.rclone.upload = mutate_and_upload
+        await self.service._upload_one(over_task["id"])
+        self.assertEqual(self.db.get(over_task["id"])["state"], "completed")
+        self.assertEqual(self.service.rclone.files[over_temp], b"mutated-during-retry")
+        self.assertEqual(self.service.rclone.removed, [])
+
+        # Protected staging path in retained_objects must hold for manual review, never rotate.
+        local_prot = self.local()
+        prot_task, _ = self.db.create_task(
+            chat_id=self.settings.allowed_user_id, message_id=21,
+            sender_id=self.settings.allowed_user_id, media_key="doc:21",
+            file_name="prot.bin", file_size=4,
+        )
+        prot_temp = f".uploading-{prot_task['id']}-prot.bin"
+        self.db.update(prot_task["id"], state="waiting_upload", local_path=str(local_prot), remote_temp_path=prot_temp)
+        self.db._conn.execute("INSERT INTO retained_objects(path,task_id) VALUES(?,?)", (prot_temp, prot_task["id"]))
+        self.service.rclone.files[prot_temp] = b"pa"
+        self.service.rclone.upload = original_upload
+        await self.service._upload_one(prot_task["id"])
+        self.assertEqual(self.db.get(prot_task["id"])["failure_kind"], "remote_conflict")
+
+        # Final path already claimed, OpenList mode, and stream mode keep strict RemoteReviewRequired.
+        local2 = self.local()
+        guarded, _ = self.db.create_task(
+            chat_id=self.settings.allowed_user_id, message_id=2,
+            sender_id=self.settings.allowed_user_id, media_key="doc:2",
+            file_name="guarded.bin", file_size=4,
+        )
+        self.db.update(
+            guarded["id"], state="waiting_upload", local_path=str(local2),
+            remote_temp_path=f".uploading-{guarded['id']}-guarded.bin", remote_final_path="guarded.bin",
+        )
+        self.service.rclone.files[f".uploading-{guarded['id']}-guarded.bin"] = b"pa"
+        await self.service._upload_one(guarded["id"])
+        self.assertEqual(self.db.get(guarded["id"])["failure_kind"], "remote_conflict")
+
+        self.service.settings = replace(self.settings, storage_backend="openlist", max_retries=2)
+        openlist_task, _ = self.db.create_task(
+            chat_id=self.settings.allowed_user_id, message_id=3,
+            sender_id=self.settings.allowed_user_id, media_key="doc:3",
+            file_name="ol.bin", file_size=4,
+        )
+        self.db.update(
+            openlist_task["id"], state="waiting_upload", local_path=str(local2),
+            remote_temp_path=f".uploading-{openlist_task['id']}-ol.bin",
+        )
+        self.service.rclone.files[f".uploading-{openlist_task['id']}-ol.bin"] = b"pa"
+        await self.service._upload_one(openlist_task["id"])
+        self.assertEqual(self.db.get(openlist_task["id"])["failure_kind"], "remote_conflict")
+
+        # Absent recorded_temp == base_temp must reuse base_temp without rotating to u2.
+        self.service.settings = replace(self.settings, storage_backend="clouddrive2", max_retries=2)
+        local3 = self.local()
+        absent_task, _ = self.db.create_task(
+            chat_id=self.settings.allowed_user_id, message_id=4,
+            sender_id=self.settings.allowed_user_id, media_key="doc:4",
+            file_name="absent.bin", file_size=4,
+        )
+        absent_temp = f".uploading-{absent_task['id']}-absent.bin"
+        self.db.update(absent_task["id"], state="waiting_upload", local_path=str(local3), remote_temp_path=absent_temp)
+        seen_absent_remotes: list[str] = []
+
+        async def upload_absent(path, remote, *, progress=None):
+            seen_absent_remotes.append(remote)
+            await original_upload(path, remote, progress=progress)
+
+        self.service.rclone.upload = upload_absent
+        await self.service._upload_one(absent_task["id"])
+        self.assertEqual(self.db.get(absent_task["id"])["state"], "completed")
+        self.assertEqual(seen_absent_remotes, [absent_temp])
+        self.assertEqual(self.service.rclone.removed, [])
+
+    async def test_retained_failures_fallback_and_missing_local_budget_accounting(self):
+        unit = 1024
+        for backend in ("clouddrive2", "openlist"):
+            with self.subTest(backend=backend):
+                db_path = Path(self.temp.name) / f"sched-{backend}.db"
+                data_dir = Path(self.temp.name) / f"data-{backend}"
+                dl_dir = Path(self.temp.name) / f"dl-{backend}"
+                data_dir.mkdir(parents=True, exist_ok=True)
+                dl_dir.mkdir(parents=True, exist_ok=True)
+                settings = replace(
+                    self.settings,
+                    storage_backend=backend,
+                    data_dir=data_dir,
+                    download_dir=dl_dir,
+                    local_budget_bytes=6 * unit,
+                    min_free_disk_bytes=10 * unit,
+                    memory_hard_min_bytes=100,
+                    control_interval=3,
+                )
+                db = TaskDB(db_path)
+                self.addCleanup(db.close)
+                service = make_service(settings, db)
+                service.client = SimpleNamespace(is_connected=lambda: True)
+                service.destination_healthy = True
+                service.destination_scope = "target"
+                service._sample_fresh = lambda: True
+                service._destination_ready = lambda: True
+                service._enforce_disk_emergency = AsyncMock()
+                service._stream_count = lambda: 0
+                service.download_window = SimpleNamespace(value=2, update=Mock())
+                service.upload_window = SimpleNamespace(value=1, update=Mock())
+                service._download_one = AsyncMock()
+                service.snapshot = ResourceSnapshot(10.0, 2 * unit, 0, 50 * unit, 0, time.time(), (("disk", 50 * unit),))
+                service.monitor = SimpleNamespace(sample=lambda svc=service: svc.snapshot)
+
+                async def run_one_resource_cycle(svc=service, out_dir=data_dir):
+                    svc._stop = asyncio.Event()
+
+                    async def stop_after_one(_, target=svc):
+                        target._stop.set()
+
+                    with patch("tg2cloud.transfer.scheduler.asyncio.sleep", side_effect=stop_after_one):
+                        await _resource_loop(svc)
+                    return json.loads((out_dir / "readiness.json").read_text(encoding="utf-8"))
+
+                # Missing-local verification_failed_retained keeps review hold, does not count as
+                # confirmed on-disk retained failure, and must not trigger stream fallback.
+                ghost, _ = db.create_task(
+                    chat_id=settings.allowed_user_id, message_id=1,
+                    sender_id=settings.allowed_user_id, media_key=f"g:{backend}",
+                    file_name="ghost.bin", file_size=6 * unit,
+                )
+                ghost_missing = dl_dir / "missing-ghost.bin"
+                db.update(
+                    ghost["id"], state="verification_failed_retained",
+                    local_path=str(ghost_missing), failure_kind="remote_conflict", error="REMOTE_REVIEW: x",
+                )
+                self.assertEqual(db.used_local_bytes(), 6 * unit)
+                self.assertEqual(db.effective_local_bytes(download_dir=dl_dir), 0)
+                self.assertEqual(db.retained_failure_usage(download_dir=dl_dir), (0, 0))
+                self.assertNotIn("失败保留", service._format_vps_resources())
+                report = await run_one_resource_cycle()
+                self.assertEqual(report["checks"]["capacity"], "ok")
+                self.assertNotIn("budget", report["admission"]["blocked_by"])
+                self.assertFalse(service.download_window.update.call_args.kwargs["backlog_pressure"])
+
+                queued_normal, _ = db.create_task(
+                    chat_id=settings.allowed_user_id, message_id=2,
+                    sender_id=settings.allowed_user_id, media_key=f"q1:{backend}",
+                    file_name="normal.bin", file_size=4 * unit,
+                )
+                with patch("tg2cloud.transfer.scheduler.shutil.disk_usage", return_value=SimpleNamespace(free=50 * unit)):
+                    await service._start_downloads()
+                await asyncio.gather(*service.download_tasks.values())
+                self.assertEqual(db.get(queued_normal["id"])["state"], "reserved")
+                self.assertEqual(db.get(queued_normal["id"])["transfer_mode"], "local")
+                db.update(queued_normal["id"], state="completed")
+
+                # recover() clears missing local_path on needs_review while preserving state/failure_kind.
+                db.recover(dl_dir, task_id=ghost["id"])
+                ghost_after = db.get(ghost["id"])
+                self.assertEqual(ghost_after["state"], "verification_failed_retained")
+                self.assertEqual(ghost_after["failure_kind"], "remote_conflict")
+                self.assertIsNone(ghost_after["local_path"])
+
+                # Truncated retained file on disk (128B actual vs 5120B file_size) must count as 128B
+                # in both budget admission and resource/readiness observations.
+                real_local = dl_dir / "real-retained.bin"
+                real_local.write_bytes(b"x" * 128)
+                retained, _ = db.create_task(
+                    chat_id=settings.allowed_user_id, message_id=3,
+                    sender_id=settings.allowed_user_id, media_key=f"r:{backend}",
+                    file_name="real.bin", file_size=5 * unit,
+                )
+                db.update(retained["id"], state="upload_failed_retained", local_path=str(real_local))
+                self.assertEqual(db.retained_failure_usage(download_dir=dl_dir), (128, 1))
+                self.assertEqual(db.effective_local_bytes(download_dir=dl_dir), 128)
+                report = await run_one_resource_cycle()
+                self.assertEqual(report["checks"]["capacity"], "ok")
+                self.assertFalse(service.download_window.update.call_args.kwargs["backlog_pressure"])
+
+                queued_truncated_ok, _ = db.create_task(
+                    chat_id=settings.allowed_user_id, message_id=4,
+                    sender_id=settings.allowed_user_id, media_key=f"q_trunc:{backend}",
+                    file_name="trunc-ok.bin", file_size=4 * unit,
+                )
+                with patch("tg2cloud.transfer.scheduler.shutil.disk_usage", return_value=SimpleNamespace(free=50 * unit)):
+                    await service._start_downloads()
+                await asyncio.gather(*service.download_tasks.values())
+                self.assertEqual(db.get(queued_truncated_ok["id"])["state"], "reserved")
+                self.assertEqual(db.get(queued_truncated_ok["id"])["transfer_mode"], "local")
+                db.update(queued_truncated_ok["id"], state="completed")
+
+                # Full on-disk upload_failed_retained (5 * 1024B) drives backlog_pressure and stream fallback.
+                real_local.write_bytes(b"y" * (5 * unit))
+                self.assertEqual(db.retained_failure_usage(download_dir=dl_dir), (5 * unit, 1))
+                self.assertEqual(db.effective_local_bytes(download_dir=dl_dir), 5 * unit)
+                self.assertIn("失败保留", service._format_vps_resources())
+                await run_one_resource_cycle()
+                self.assertTrue(service.download_window.update.call_args.kwargs["backlog_pressure"])
+                readiness.publish(service, {"queued": 1})
+                direct_report = json.loads((data_dir / "readiness.json").read_text(encoding="utf-8"))
+                self.assertEqual(direct_report["checks"]["capacity"], "ok")
+
+                queued_fb, _ = db.create_task(
+                    chat_id=settings.allowed_user_id, message_id=5,
+                    sender_id=settings.allowed_user_id, media_key=f"q2:{backend}",
+                    file_name="fallback.bin", file_size=4 * unit,
+                )
+                # Occupied shared upload_window blocks stream fallback cleanly.
+                service.upload_tasks[999] = asyncio.create_task(asyncio.sleep(30))
+                self.addCleanup(service.upload_tasks[999].cancel)
+                with patch("tg2cloud.transfer.scheduler.shutil.disk_usage", return_value=SimpleNamespace(free=50 * unit)):
+                    await service._start_downloads()
+                self.assertEqual(db.get(queued_fb["id"])["state"], "queued")
+                self.assertEqual(db.get(queued_fb["id"])["wait_reason"], "流式任务等待共享上传窗口")
+
+                service.upload_tasks.clear()
+                with patch("tg2cloud.transfer.scheduler.shutil.disk_usage", return_value=SimpleNamespace(free=50 * unit)):
+                    await service._start_downloads()
+                await asyncio.gather(*service.download_tasks.values())
+                self.assertEqual(db.get(queued_fb["id"])["state"], "reserved")
+                self.assertEqual(db.get(queued_fb["id"])["transfer_mode"], "stream")
+
+        # Active local transfer + truncated retained file shares unified accounting and waits when full.
+        active_task, _ = self.db.create_task(
+            chat_id=self.settings.allowed_user_id, message_id=10,
+            sender_id=self.settings.allowed_user_id, media_key="doc:10",
+            file_name="active.bin", file_size=4 * unit,
+        )
+        self.db.update(active_task["id"], state="downloading")
+        trunc_retained = self.settings.download_dir / "trunc-active.bin"
+        trunc_retained.write_bytes(b"z" * 128)
+        retained_extra, _ = self.db.create_task(
+            chat_id=self.settings.allowed_user_id, message_id=11,
+            sender_id=self.settings.allowed_user_id, media_key="doc:11",
+            file_name="ret-extra.bin", file_size=5 * unit,
+        )
+        self.db.update(retained_extra["id"], state="upload_failed_retained", local_path=str(trunc_retained))
+        self.assertEqual(self.db.effective_local_bytes(download_dir=self.settings.download_dir), 4 * unit + 128)
+        waiting_task, _ = self.db.create_task(
+            chat_id=self.settings.allowed_user_id, message_id=12,
+            sender_id=self.settings.allowed_user_id, media_key="doc:12",
+            file_name="wait.bin", file_size=4 * unit,
+        )
+        ok, reason = self.db.reserve(
+            waiting_task["id"], budget_bytes=6 * unit, current_free_bytes=50 * unit,
+            minimum_free_bytes=10 * unit, download_dir=self.settings.download_dir,
+        )
+        self.assertFalse(ok)
+        self.assertEqual(reason, "等待本地临时空间额度")
+
+    async def test_scheduling_short_circuits_explicit_stream_and_scans_retained_once(self):
+        budget = 4096
+        settings = replace(
+            self.settings,
+            local_budget_bytes=budget,
+            min_free_disk_bytes=1024,
+            memory_hard_min_bytes=100,
+        )
+        service = make_service(settings, self.db)
+        service.destination_healthy = True
+        service._sample_fresh = lambda: True
+        service._destination_ready = lambda: True
+        service._stream_count = lambda: 0
+        service.download_window = SimpleNamespace(value=50, update=Mock())
+        service.upload_window = SimpleNamespace(value=1, update=Mock())
+        service._download_one = AsyncMock()
+        service.snapshot = ResourceSnapshot(10.0, 2 * 1024**3, 0, 1024 * 1024, 0, time.time(), (("disk", 1024 * 1024),))
+
+        retained_count = 20
+        for idx in range(1, retained_count + 1):
+            local_path = settings.download_dir / f"retained-{idx}.bin"
+            local_path.write_bytes(b"a" * 256)
+            task, _ = self.db.create_task(
+                chat_id=settings.allowed_user_id, message_id=idx,
+                sender_id=settings.allowed_user_id, media_key=f"ret:{idx}",
+                file_name=f"ret-{idx}.bin", file_size=5120,
+            )
+            self.db.update(task["id"], state="upload_failed_retained", local_path=str(local_path))
+
+        explicit_req, _ = self.db.create_task(
+            chat_id=settings.allowed_user_id, message_id=101,
+            sender_id=settings.allowed_user_id, media_key="exp:101",
+            file_name="explicit.bin", file_size=512,
+        )
+        self.db.update(explicit_req["id"], transfer_mode="stream")
+        oversized_req, _ = self.db.create_task(
+            chat_id=settings.allowed_user_id, message_id=102,
+            sender_id=settings.allowed_user_id, media_key="exp:102",
+            file_name="oversized.bin", file_size=budget + 1024,
+        )
+        direct_stream, _ = self.db.create_task(
+            chat_id=settings.allowed_user_id, message_id=103,
+            sender_id=settings.allowed_user_id, media_key="exp:103",
+            file_name="direct-stream.bin", file_size=512,
+        )
+        self.db.update(direct_stream["id"], transfer_mode="stream")
+
+        with patch(
+            "tg2cloud.persistence.sqlite._confirmed_local_size",
+            wraps=sqlite_mod._confirmed_local_size,
+        ) as size_spy:
+            ok, _ = self.db.reserve(
+                direct_stream["id"],
+                budget_bytes=budget,
+                current_free_bytes=1024 * 1024,
+                minimum_free_bytes=1024,
+                download_dir=settings.download_dir,
+            )
+            self.assertTrue(ok)
+            self.assertEqual(size_spy.call_count, 0)
+
+            with patch("tg2cloud.transfer.scheduler.shutil.disk_usage", return_value=SimpleNamespace(free=1024 * 1024)):
+                await service._start_downloads()
+            await asyncio.gather(*service.download_tasks.values())
+            self.assertEqual(size_spy.call_count, 0)
+            self.assertEqual(self.db.get(explicit_req["id"])["state"], "reserved")
+            self.assertEqual(self.db.get(oversized_req["id"])["state"], "reserved")
+
+        # Mark explicit stream tasks done and occupy the shared upload window so 25 queued normal tasks
+        # all traverse _start_downloads() in one round without advancing available_slots.
+        self.db.update(explicit_req["id"], state="completed")
+        self.db.update(oversized_req["id"], state="completed")
+        self.db.update(direct_stream["id"], state="completed")
+        service.download_tasks.clear()
+        queued_normal: list[int] = []
+        for idx in range(200, 225):
+            qtask, _ = self.db.create_task(
+                chat_id=settings.allowed_user_id, message_id=idx,
+                sender_id=settings.allowed_user_id, media_key=f"q:{idx}",
+                file_name=f"q-{idx}.bin", file_size=512,
+            )
+            queued_normal.append(qtask["id"])
+        service.upload_tasks[999] = asyncio.create_task(asyncio.sleep(30))
+        self.addCleanup(service.upload_tasks[999].cancel)
+
+        with patch(
+            "tg2cloud.persistence.sqlite._confirmed_local_size",
+            wraps=sqlite_mod._confirmed_local_size,
+        ) as size_spy, patch(
+            "tg2cloud.transfer.scheduler.shutil.disk_usage",
+            return_value=SimpleNamespace(free=1024 * 1024),
+        ):
+            await service._start_downloads()
+
+        self.assertEqual(size_spy.call_count, retained_count)
+        for qid in queued_normal:
+            row = self.db.get(qid)
+            self.assertEqual(row["state"], "queued")
+            self.assertEqual(row["wait_reason"], "流式任务等待共享上传窗口")
+
+        # Verify active_used still increments atomically inside BEGIN IMMEDIATE when retained scan is reused.
+        atomic_root = Path(self.temp.name) / "atomic"
+        atomic_settings = replace(
+            make_settings(atomic_root),
+            local_budget_bytes=600,
+            min_free_disk_bytes=100,
+            memory_hard_min_bytes=100,
+        )
+        atomic_settings.download_dir.mkdir(parents=True, exist_ok=True)
+        atomic_settings.data_dir.mkdir(parents=True, exist_ok=True)
+        atomic_db = TaskDB(atomic_settings.data_dir / "atomic.db")
+        self.addCleanup(atomic_db.close)
+        atomic_service = make_service(atomic_settings, atomic_db)
+        atomic_service.destination_healthy = True
+        atomic_service._sample_fresh = lambda: True
+        atomic_service._destination_ready = lambda: True
+        atomic_service._stream_count = lambda: 0
+        atomic_service.download_window = SimpleNamespace(value=2, update=Mock())
+        atomic_service.upload_window = SimpleNamespace(value=1, update=Mock())
+        atomic_service._download_one = AsyncMock()
+        atomic_service.snapshot = ResourceSnapshot(10.0, 200 * 1024**2, 0, 10000, 0, time.time(), (("disk", 10000),))
+
+        atomic_ret_file = atomic_settings.download_dir / "ret-128.bin"
+        atomic_ret_file.write_bytes(b"r" * 128)
+        atomic_ret, _ = atomic_db.create_task(
+            chat_id=atomic_settings.allowed_user_id, message_id=1,
+            sender_id=atomic_settings.allowed_user_id, media_key="atomic:ret",
+            file_name="ret-128.bin", file_size=500,
+        )
+        atomic_db.update(atomic_ret["id"], state="upload_failed_retained", local_path=str(atomic_ret_file))
+        first_q, _ = atomic_db.create_task(
+            chat_id=atomic_settings.allowed_user_id, message_id=2,
+            sender_id=atomic_settings.allowed_user_id, media_key="atomic:q1",
+            file_name="q1.bin", file_size=300,
+        )
+        second_q, _ = atomic_db.create_task(
+            chat_id=atomic_settings.allowed_user_id, message_id=3,
+            sender_id=atomic_settings.allowed_user_id, media_key="atomic:q2",
+            file_name="q2.bin", file_size=300,
+        )
+        with patch(
+            "tg2cloud.persistence.sqlite._confirmed_local_size",
+            wraps=sqlite_mod._confirmed_local_size,
+        ) as size_spy, patch(
+            "tg2cloud.transfer.scheduler.shutil.disk_usage",
+            return_value=SimpleNamespace(free=10000),
+        ):
+            await atomic_service._start_downloads()
+        await asyncio.gather(*atomic_service.download_tasks.values())
+        self.assertEqual(size_spy.call_count, 1)
+        self.assertEqual(atomic_db.get(first_q["id"])["state"], "reserved")
+        self.assertEqual(atomic_db.get(first_q["id"])["transfer_mode"], "local")
+        self.assertEqual(atomic_db.get(second_q["id"])["state"], "queued")
+        self.assertEqual(atomic_db.get(second_q["id"])["wait_reason"], "等待本地临时空间额度")
+
+    async def test_cross_page_upload_failure_refreshes_retained_usage(self):
+        for backend in ("clouddrive2", "openlist"):
+            with self.subTest(backend=backend):
+                sub_root = Path(self.temp.name) / f"cross-page-{backend}"
+                settings = replace(
+                    make_settings(sub_root),
+                    storage_backend=backend,
+                    local_budget_bytes=6144,
+                    min_free_disk_bytes=1024,
+                    memory_hard_min_bytes=100,
+                )
+                settings.download_dir.mkdir(parents=True, exist_ok=True)
+                settings.data_dir.mkdir(parents=True, exist_ok=True)
+                db = TaskDB(settings.data_dir / "cross.db")
+                self.addCleanup(db.close)
+                service = make_service(settings, db)
+                service.destination_healthy = True
+                service._sample_fresh = lambda: True
+                service._destination_ready = lambda: True
+                service._stream_count = lambda: 0
+                service.download_window = SimpleNamespace(value=2, update=Mock())
+                service.upload_window = SimpleNamespace(value=1, update=Mock())
+                service._download_one = AsyncMock()
+                service.snapshot = ResourceSnapshot(
+                    10.0, 2 * 1024**3, 0, 50 * 1024, 0, time.time(), (("disk", 50 * 1024),)
+                )
+
+                active_local = settings.download_dir / "uploading-5120.bin"
+                active_local.write_bytes(b"u" * 5120)
+                active_up, _ = db.create_task(
+                    chat_id=settings.allowed_user_id, message_id=1,
+                    sender_id=settings.allowed_user_id, media_key=f"up:{backend}",
+                    file_name="uploading.bin", file_size=5120,
+                )
+                db.update(active_up["id"], state="uploading", local_path=str(active_local))
+
+                queued_ids: list[int] = []
+                for idx in range(2, 203):
+                    qtask, _ = db.create_task(
+                        chat_id=settings.allowed_user_id, message_id=idx,
+                        sender_id=settings.allowed_user_id, media_key=f"qp:{backend}:{idx}",
+                        file_name=f"qp-{idx}.bin", file_size=4096,
+                    )
+                    queued_ids.append(qtask["id"])
+
+                yield_calls = 0
+
+                async def sleep_between_pages(_, active_id=active_up["id"], target_db=db):
+                    nonlocal yield_calls
+                    yield_calls += 1
+                    if yield_calls == 2:
+                        target_db.update(active_id, state="upload_failed_retained")
+
+                with patch(
+                    "tg2cloud.transfer.scheduler.asyncio.sleep",
+                    side_effect=sleep_between_pages,
+                ), patch(
+                    "tg2cloud.persistence.sqlite._confirmed_local_size",
+                    wraps=sqlite_mod._confirmed_local_size,
+                ) as size_spy, patch(
+                    "tg2cloud.transfer.scheduler.shutil.disk_usage",
+                    return_value=SimpleNamespace(free=50 * 1024),
+                ):
+                    await service._start_downloads()
+                await asyncio.gather(*service.download_tasks.values())
+
+                self.assertGreaterEqual(yield_calls, 2)
+                page2_task = db.get(queued_ids[-1])
+                self.assertEqual(page2_task["state"], "reserved")
+                self.assertEqual(page2_task["transfer_mode"], "stream")
+                self.assertEqual(db.effective_local_bytes(download_dir=settings.download_dir), 5120)
+                self.assertEqual(size_spy.call_count, 1)
+
+    async def test_retry_all_prioritizes_retained_uploads_and_buttons_cover_ordinary_and_review(self):
+        for idx in range(1, 106):
+            stale, _ = self.db.create_task(
+                chat_id=self.settings.allowed_user_id, message_id=100 + idx,
+                sender_id=self.settings.allowed_user_id, media_key=f"stale:{idx}",
+                file_name=f"stale-{idx}.bin", file_size=4,
+            )
+            self.db.transition(stale["id"], "download_failed", failure_kind="source_access")
+        retained_local = self.local()
+        retained, _ = self.db.create_task(
+            chat_id=self.settings.allowed_user_id, message_id=999,
+            sender_id=self.settings.allowed_user_id, media_key="retained:999",
+            file_name="retained.bin", file_size=4,
+        )
+        self.db.update(
+            retained["id"], state="upload_failed_retained",
+            local_path=str(retained_local), failure_kind="network",
+        )
+        net_buttons = [callback_data(btn) for row in self.service._task_buttons(self.db.get(retained["id"])) for btn in row]
+        self.assertIn(f"task:retry:{retained['id']}".encode(), net_buttons)
+        self.assertIn(f"task:drop_local:{retained['id']}".encode(), net_buttons)
+        self.assertIn(f"task:cancel:{retained['id']}".encode(), net_buttons)
+
+        auth_task, _ = self.db.create_task(
+            chat_id=self.settings.allowed_user_id, message_id=1000,
+            sender_id=self.settings.allowed_user_id, media_key="retained:1000",
+            file_name="auth.bin", file_size=4,
+        )
+        self.db.update(
+            auth_task["id"], state="upload_failed_retained",
+            local_path=str(retained_local), failure_kind="authentication",
+        )
+        auth_buttons = [callback_data(btn) for row in self.service._task_buttons(self.db.get(auth_task["id"])) for btn in row]
+        self.assertIn(f"task:drop_local:{auth_task['id']}".encode(), auth_buttons)
+
+        await self.service._command_retry(SimpleNamespace(reply=AsyncMock()), ["/retry", "all"])
+        self.assertEqual(self.db.get(retained["id"])["state"], "waiting_upload")
+
+    async def test_drop_local_requires_confirmation_keeps_remote_protected_and_frees_budget(self):
+        local = self.local()
+        task = self.task(
+            state="upload_failed_retained",
+            local_path=str(local),
+            remote_final_path="example.bin",
+            failure_kind="remote_conflict",
+            error="REMOTE_REVIEW: conflict",
+        )
+        own_temp = f".uploading-{task['id']}-example.bin"
+        self.db.update(task["id"], remote_temp_path=own_temp)
+        task = self.db.get(task["id"])
+        self.service.rclone.files[own_temp] = b"pa"
+        self.service.rclone.files["example.bin"] = b"user-data"
+
+        # Task buttons offer drop_local alongside recover, never plain cancel.
+        buttons = [callback_data(btn) for row in self.service._task_buttons(task) for btn in row]
+        self.assertIn(f"task:drop_local:{task['id']}".encode(), buttons)
+        self.assertNotIn(f"task:cancel:{task['id']}".encode(), buttons)
+
+        # Foreign caller cannot invoke /cancel <id> local.
+        foreign = self.db.create_task(
+            chat_id=999, message_id=901, sender_id=999, media_key="foreign:901", file_name="x.bin", file_size=4,
+        )[0]
+        foreign_local = self.settings.download_dir / "foreign.bin"
+        foreign_local.write_bytes(b"keep")
+        self.db.update(foreign["id"], state="upload_failed_retained", local_path=str(foreign_local))
+        foreign_reply = AsyncMock()
+        await self.service._handle_command(SimpleNamespace(reply=foreign_reply), f"/cancel {foreign['id']} local")
+        self.assertIn("没有找到这个任务", foreign_reply.call_args.args[0])
+        self.assertTrue(local.exists())
+        self.assertEqual(self.db.used_local_bytes(), 8)
+
+        self.service.snapshot = ResourceSnapshot(10.0, 2 * 1024**3, 0, 50 * 1024**3, 0, time.time(), (("disk", 50 * 1024**3),))
+        self.assertIn("失败保留", self.service._format_vps_resources())
+
+        reply = AsyncMock()
+        await self.service._command_cancel(SimpleNamespace(reply=reply), ["/cancel", str(task["id"]), "local"])
+        self.assertTrue(local.exists())
+        plan = self.service._drop_local_confirmations[task["id"]]
+        self.assertIn(plan["token"], reply.call_args.args[0])
+
+        # Wrong, empty, and non-ASCII tokens leave file and plan intact.
+        for bad_token in ("", "wrong-tok", "中文确认码"):
+            err_reply = AsyncMock()
+            await self.service._command_cancel(
+                SimpleNamespace(reply=err_reply), ["/cancel", str(task["id"]), "local", bad_token],
+            )
+            self.assertIn("清理确认码不正确", err_reply.call_args.args[0])
+            self.assertTrue(local.exists())
+        self.assertIn(task["id"], self.service._drop_local_confirmations)
+
+        # Valid confirmation deletes local file, preserves & protects remote objects, frees task's budget.
+        await self.service._command_cancel(
+            SimpleNamespace(reply=AsyncMock()), ["/cancel", str(task["id"]), "local", plan["token"]],
+        )
+        updated = self.db.get(task["id"])
+        self.assertEqual(updated["state"], "cancelled")
+        self.assertIsNone(updated["local_path"])
+        self.assertFalse(local.exists())
+        self.assertEqual(self.db.used_local_bytes(), 4)
+        self.assertEqual(self.service.rclone.removed, [])
+        self.assertTrue(self.db.protected_remote(own_temp))
+        self.assertTrue(self.db.protected_remote("example.bin"))
+        self.assertFalse(self.service._is_orphan_staging(task["id"], own_temp))
+        self.db.update(foreign["id"], state="cancelled", local_path=None)
+        self.assertNotIn("失败保留", self.service._format_vps_resources())
+
+    async def test_drop_local_prevalidates_candidates_and_handles_commit_or_crash_recovery(self):
+        # 1. Directory .part blocking step 2 must abort BEFORE touching complete local file.
+        local = self.local()
+        task = self.task(state="upload_failed_retained", local_path=str(local))
+        part_dir = self.settings.download_dir / f"{task['id']}.part"
+        part_dir.mkdir()
+        await self.service._command_cancel(SimpleNamespace(reply=AsyncMock()), ["/cancel", str(task["id"]), "local"])
+        plan = self.service._drop_local_confirmations[task["id"]]
+        dir_reply = AsyncMock()
+        await self.service._command_cancel(
+            SimpleNamespace(reply=dir_reply), ["/cancel", str(task["id"]), "local", plan["token"]],
+        )
+        self.assertTrue(local.is_file())
+        self.assertTrue(part_dir.is_dir())
+        self.assertEqual(self.db.get(task["id"])["state"], "upload_failed_retained")
+        self.assertEqual(self.db.get(task["id"])["cancel_requested"], 0)
+        self.assertIn("清理中止", dir_reply.call_args.args[0])
+        part_dir.rmdir()
+
+        # 2. Outside path / real or mocked symlink must abort cleanly without echoing host path.
+        outside = Path(self.temp.name) / "outside.bin"
+        outside.write_bytes(b"keep-me")
+        self.db.update(task["id"], local_path=str(outside))
+        await self.service._command_cancel(SimpleNamespace(reply=AsyncMock()), ["/cancel", str(task["id"]), "local"])
+        plan = self.service._drop_local_confirmations[task["id"]]
+        reply = AsyncMock()
+        await self.service._command_cancel(SimpleNamespace(reply=reply), ["/cancel", str(task["id"]), "local", plan["token"]])
+        self.assertTrue(outside.exists())
+        self.assertEqual(self.db.get(task["id"])["state"], "upload_failed_retained")
+        self.assertEqual(self.db.get(task["id"])["cancel_requested"], 0)
+        self.assertIn("清理中止", reply.call_args.args[0])
+        self.assertNotIn(str(outside), reply.call_args.args[0])
+
+        link_path = self.settings.download_dir / f"{task['id']}-sym.bin"
+        created_real_symlink = False
+        try:
+            link_path.symlink_to(outside)
+            created_real_symlink = True
+        except (OSError, NotImplementedError):
+            link_path.write_bytes(b"placeholder")
+        self.db.update(task["id"], local_path=str(link_path))
+        await self.service._command_cancel(SimpleNamespace(reply=AsyncMock()), ["/cancel", str(task["id"]), "local"])
+        sym_plan = self.service._drop_local_confirmations[task["id"]]
+        sym_reply = AsyncMock()
+        if created_real_symlink:
+            await self.service._command_cancel(
+                SimpleNamespace(reply=sym_reply), ["/cancel", str(task["id"]), "local", sym_plan["token"]],
+            )
+        else:
+            with patch.object(Path, "is_symlink", autospec=True, side_effect=lambda p: p == link_path):
+                await self.service._command_cancel(
+                    SimpleNamespace(reply=sym_reply), ["/cancel", str(task["id"]), "local", sym_plan["token"]],
+                )
+        self.assertTrue(outside.exists())
+        self.assertIn("符号链接", sym_reply.call_args.args[0])
+        self.assertEqual(self.db.get(task["id"])["cancel_requested"], 0)
+        link_path.unlink(missing_ok=True)
+
+        # 3. DB commit failure after deleting local file keeps durable drop intent,
+        # and restart recover() finalizes archive + retained_objects protection!
+        commit_task, _ = self.db.create_task(
+            chat_id=self.settings.allowed_user_id, message_id=905,
+            sender_id=self.settings.allowed_user_id, media_key="commit:905", file_name="v.bin", file_size=4,
+        )
+        commit_local = self.settings.download_dir / f"{commit_task['id']}-v.bin"
+        commit_local.write_bytes(b"test")
+        commit_temp = f".uploading-{commit_task['id']}-v.bin"
+        self.db.update(
+            commit_task["id"], state="upload_failed_retained",
+            local_path=str(commit_local), remote_temp_path=commit_temp, remote_final_path="v.bin",
+            failure_kind="remote_conflict", error="REMOTE_REVIEW: conflict",
+        )
+        await self.service._command_cancel(SimpleNamespace(reply=AsyncMock()), ["/cancel", str(commit_task["id"]), "local"])
+        cplan = self.service._drop_local_confirmations[commit_task["id"]]
+        creply = AsyncMock()
+        with patch.object(self.db, "finish_drop_retained_local", side_effect=sqlite3.OperationalError("disk I/O")):
+            await self.service._command_cancel(
+                SimpleNamespace(reply=creply), ["/cancel", str(commit_task["id"]), "local", cplan["token"]],
+            )
+        self.assertFalse(commit_local.exists())
+        self.assertIn("清理未完成", creply.call_args.args[0])
+        mid = self.db.get(commit_task["id"])
+        self.assertEqual(mid["cancel_requested"], 1)
+        self.assertEqual(mid["wait_reason"], "正在按用户确认清理本地保留副本")
+
+        self.db.recover(self.settings.download_dir, task_id=commit_task["id"])
+        finalized = self.db.get(commit_task["id"])
+        self.assertEqual(finalized["state"], "cancelled")
+        self.assertEqual(finalized["cancel_requested"], 0)
+        self.assertIsNone(finalized["local_path"])
+        self.assertTrue(self.db.protected_remote(commit_temp))
+        self.assertTrue(self.db.protected_remote("v.bin"))
+
+        # 4. Mid-drop_local crash BEFORE local delete unlocks cancel_requested safely on recover().
+        precrash, _ = self.db.create_task(
+            chat_id=self.settings.allowed_user_id, message_id=906,
+            sender_id=self.settings.allowed_user_id, media_key="pre:906", file_name="pre.bin", file_size=4,
+        )
+        precrash_local = self.settings.download_dir / f"{precrash['id']}-pre.bin"
+        precrash_local.write_bytes(b"keep")
+        self.db.update(
+            precrash["id"], state="upload_failed_retained", local_path=str(precrash_local),
+            cancel_requested=1, wait_reason="正在按用户确认清理本地保留副本",
+        )
+        rec = self.db.recover(self.settings.download_dir, task_id=precrash["id"])
+        self.assertEqual(rec["failed"], 1)
+        self.assertEqual(self.db.get(precrash["id"])["cancel_requested"], 0)
+        self.assertEqual(self.db.get(precrash["id"])["state"], "upload_failed_retained")
+        self.assertTrue(precrash_local.exists())
+
+    async def test_cancel_failed_batches_only_pure_download_failures_with_revision_guard(self):
+        pure_a, _ = self.db.create_task(
+            chat_id=self.settings.allowed_user_id, message_id=201,
+            sender_id=self.settings.allowed_user_id, media_key="p:1", file_name="a.bin", file_size=4,
+        )
+        requeued_dl, _ = self.db.create_task(
+            chat_id=self.settings.allowed_user_id, message_id=202,
+            sender_id=self.settings.allowed_user_id, media_key="p:2", file_name="b.bin", file_size=4,
+        )
+        refailed_rev, _ = self.db.create_task(
+            chat_id=self.settings.allowed_user_id, message_id=203,
+            sender_id=self.settings.allowed_user_id, media_key="p:3", file_name="b2.bin", file_size=4,
+        )
+        retained_task, _ = self.db.create_task(
+            chat_id=self.settings.allowed_user_id, message_id=204,
+            sender_id=self.settings.allowed_user_id, media_key="p:4", file_name="c.bin", file_size=4,
+        )
+        review_dl, _ = self.db.create_task(
+            chat_id=self.settings.allowed_user_id, message_id=205,
+            sender_id=self.settings.allowed_user_id, media_key="p:5", file_name="d.bin", file_size=4,
+        )
+        foreign, _ = self.db.create_task(
+            chat_id=999, message_id=206,
+            sender_id=999, media_key="p:6", file_name="e.bin", file_size=4,
+        )
+        local = self.local()
+        self.db.transition(pure_a["id"], "download_failed", failure_kind="source_access")
+        self.db.transition(requeued_dl["id"], "download_failed", failure_kind="network")
+        self.db.transition(refailed_rev["id"], "download_failed", failure_kind="network")
+        self.db.update(retained_task["id"], state="upload_failed_retained", local_path=str(local))
+        self.db.transition(review_dl["id"], "download_failed", failure_kind="remote_conflict", error="REMOTE_REVIEW: x")
+        self.db.transition(foreign["id"], "download_failed", failure_kind="source_access")
+
+        prep_reply = AsyncMock()
+        await self.service._command_cancel(SimpleNamespace(reply=prep_reply), ["/cancel", "failed"])
+        plan = self.service._failed_cleanup_plans[self.settings.allowed_user_id]
+        self.assertIn(plan["token"], prep_reply.call_args.args[0])
+
+        # Before confirmation: one task requeues & creates a new .part; another refails with new revision & .part.
+        self.db.requeue(
+            requeued_dl["id"], sender_id=self.settings.allowed_user_id,
+            expected_updated_at=self.db.get(requeued_dl["id"])["updated_at"], local_complete=False,
+        )
+        part_requeued = self.settings.download_dir / f"{requeued_dl['id']}.part"
+        part_requeued.write_bytes(b"new-download-part")
+
+        self.db.requeue(
+            refailed_rev["id"], sender_id=self.settings.allowed_user_id,
+            expected_updated_at=self.db.get(refailed_rev["id"])["updated_at"], local_complete=False,
+        )
+        self.db.transition(refailed_rev["id"], "download_failed", failure_kind="network")
+        part_refailed = self.settings.download_dir / f"{refailed_rev['id']}.part"
+        part_refailed.write_bytes(b"new-refail-part")
+
+        # Non-ASCII / wrong token must not raise TypeError and must keep the plan intact.
+        for bad in ("中文", "bad"):
+            err = AsyncMock()
+            await self.service._command_cancel(SimpleNamespace(reply=err), ["/cancel", "failed", bad])
+            self.assertIn("清理确认码不正确", err.call_args.args[0])
+
+        done_reply = AsyncMock()
+        await self.service._command_cancel(SimpleNamespace(reply=done_reply), ["/cancel", "failed", plan["token"]])
+        self.assertEqual(self.db.get(pure_a["id"])["state"], "cancelled")
+        self.assertEqual(self.db.get(requeued_dl["id"])["state"], "queued")
+        self.assertTrue(part_requeued.exists())
+        self.assertEqual(self.db.get(refailed_rev["id"])["state"], "download_failed")
+        self.assertTrue(part_refailed.exists())
+        self.assertEqual(self.db.get(retained_task["id"])["state"], "upload_failed_retained")
+        self.assertEqual(self.db.get(review_dl["id"])["state"], "download_failed")
+        self.assertEqual(self.db.get(foreign["id"])["state"], "download_failed")
+        self.assertTrue(local.exists())
+
+    async def test_confirmation_tokens_reject_non_ascii_empty_and_replay_safely(self):
+        self.service._orphan_cleanup_plan = {
+            "token": "abcdef",
+            "expires_at": time.monotonic() + 300,
+            "objects": (),
+        }
+        for bad in ("", "中文测试", "000000"):
+            orphan_reply = AsyncMock()
+            await self.service._confirm_orphan_cleanup(SimpleNamespace(reply=orphan_reply), bad)
+            self.assertIn("不正确", orphan_reply.call_args.args[0])
+        self.assertIsNotNone(self.service._orphan_cleanup_plan)
+
+        task = self.task(state="cancelled")
+        ev = SimpleNamespace(reply=AsyncMock(), edit=AsyncMock())
+        await self.service._offer_recovery(ev, task["id"])
+        rec_token = self.service._recovery_confirmations[task["id"]]["token"]
+        await self.service._confirm_recovery(ev, task["id"], "中文恢复")
+        self.assertEqual(self.db.get(task["id"])["state"], "cancelled")
+        await self.service._confirm_recovery(ev, task["id"], rec_token)
+        self.assertEqual(self.db.get(task["id"])["state"], "queued")
+        await self.service._confirm_recovery(ev, task["id"], rec_token)
+        self.assertIn("失效", ev.edit.call_args.args[0])
+
+        qtask, _ = self.db.create_task(
+            chat_id=self.settings.allowed_user_id, message_id=301,
+            sender_id=self.settings.allowed_user_id, media_key="q:301", file_name="q.bin", file_size=4,
+        )
+        cb_event = SimpleNamespace(
+            data=f"task:cancel:{qtask['id']}".encode(), answer=AsyncMock(), edit=AsyncMock(),
+        )
+        await self.service._handle_callback(cb_event)
+        cancel_tok = self.service._cancel_confirmations[qtask["id"]]["token"]
+        bad_cb = SimpleNamespace(
+            data=f"task:cancel_yes:{qtask['id']}:中文".encode(), answer=AsyncMock(), edit=AsyncMock(),
+        )
+        with patch.object(self.service, "_edit_callback", new=AsyncMock()) as edit_cb:
+            await self.service._handle_callback(bad_cb)
+        edit_cb.assert_not_awaited()
+        self.assertIn("失效", bad_cb.answer.call_args.args[0])
+        self.assertIn(qtask["id"], self.service._cancel_confirmations)
+        await self.service._handle_callback(
+            SimpleNamespace(data=f"task:cancel_yes:{qtask['id']}:000000".encode(), answer=AsyncMock(), edit=AsyncMock()),
+        )
+        self.assertIn(qtask["id"], self.service._cancel_confirmations)
+        self.assertEqual(len(cancel_tok), 6)
+
+        rtask, _ = self.db.create_task(
+            chat_id=self.settings.allowed_user_id, message_id=302,
+            sender_id=self.settings.allowed_user_id, media_key="q:302", file_name="r.bin", file_size=4,
+        )
+        rloc = self.settings.download_dir / f"{rtask['id']}-r.bin"
+        rloc.write_bytes(b"keep")
+        self.db.update(rtask["id"], state="upload_failed_retained", local_path=str(rloc))
+        await self.service._offer_drop_local(SimpleNamespace(reply=AsyncMock(), edit=AsyncMock()), rtask["id"], edit=True)
+        dl_ev = SimpleNamespace(reply=AsyncMock(), edit=AsyncMock())
+        await self.service._confirm_drop_local(dl_ev, rtask["id"], "中文", edit=True)
+        self.assertIn("不正确", dl_ev.edit.call_args.args[0])
+        self.assertTrue(rloc.exists())
+        self.assertIn(rtask["id"], self.service._drop_local_confirmations)
 
 
 class ScanTests(unittest.IsolatedAsyncioTestCase):

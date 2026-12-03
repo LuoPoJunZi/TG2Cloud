@@ -22,6 +22,7 @@ from tg2cloud.telegram.views import (
     TASK_ACTION_TTL_SECONDS,
     truncate_display,
 )
+from tg2cloud.transfer.actions import _matching_hex_token
 
 
 class CommandHandlers:
@@ -173,7 +174,7 @@ class CommandHandlers:
             elif (
                 len(parts) == 3
                 and parts[0] == "task"
-                and parts[1] in {"view", "retry", "stream", "cancel", "restart", "recover"}
+                and parts[1] in {"view", "retry", "stream", "cancel", "restart", "recover", "drop_local"}
             ):
                 task_id = int(parts[2])
                 if task_id <= 0:
@@ -182,7 +183,7 @@ class CommandHandlers:
             elif (
                 len(parts) == 4
                 and parts[0] == "task"
-                and parts[1] in {"cancel_yes", "cancel_no", "recover_yes"}
+                and parts[1] in {"cancel_yes", "cancel_no", "recover_yes", "drop_local_yes"}
                 and parts[3]
             ):
                 task_id = int(parts[2])
@@ -214,6 +215,12 @@ class CommandHandlers:
                 await self._confirm_recovery(event, *value)
             else:
                 await self._offer_recovery(event, value, rename=name == "task:recover", edit=True)
+            return
+        if name == "task:drop_local":
+            await self._offer_drop_local(event, value, edit=True)
+            return
+        if name == "task:drop_local_yes":
+            await self._confirm_drop_local(event, *value, edit=True)
             return
         if name in {"menu:home", "menu:status", "refresh:home"}:
             await self._refresh_destination_for_dashboard()
@@ -314,7 +321,7 @@ class CommandHandlers:
                 plan
                 and plan.get("actor", self.settings.allowed_user_id) == actor
                 and time.monotonic() <= float(plan["expires_at"])
-                and secrets.compare_digest(str(plan["token"]), token)
+                and _matching_hex_token(str(plan["token"]), token)
             )
             if not valid:
                 if plan and time.monotonic() > float(plan["expires_at"]):
@@ -363,6 +370,11 @@ class CommandHandlers:
             return
         if command in {"/task", "/watch", "/retry", "/cancel", "/stream", "/confirm", "/restart", "/recover"}:
             task_id = self._parse_task_id(parts)
+            if task_id is None and command == "/cancel" and len(parts) >= 2 and parts[1].lower() != "failed":
+                try:
+                    task_id = int(parts[1].lstrip("#"))
+                except ValueError:
+                    task_id = None
             task = self.db.get(task_id) if task_id else None
             if task and task["sender_id"] != actor:
                 await event.reply("没有找到这个任务。")
@@ -642,7 +654,13 @@ class CommandHandlers:
         self, event: events.NewMessage.Event, parts: list[str]
     ) -> None:
         if len(parts) == 2 and parts[1].lower() == "all":
-            tasks = self.db.list_states(FAILED_STATES, limit=100, sender_id=current_user(self.settings.allowed_user_id))
+            actor = current_user(self.settings.allowed_user_id)
+            prioritized = getattr(self.db, "list_retryable_failures", None)
+            tasks = (
+                prioritized(limit=100, sender_id=actor)
+                if callable(prioritized)
+                else self.db.list_states(FAILED_STATES, limit=100, sender_id=actor)
+            )
             count = sum(
                 self._retry_task(task)
                 for task in tasks
@@ -724,7 +742,7 @@ class CommandHandlers:
         actor = current_user(self.settings.allowed_user_id)
         valid = (plan and task and time.monotonic() <= plan["expires"]
                  and task["sender_id"] == actor and plan.get("actor", self.settings.allowed_user_id) == actor
-                 and secrets.compare_digest(plan["token"], token))
+                 and _matching_hex_token(str(plan["token"]), token))
         updated = False
         if valid:
             plans.pop(task_id, None)  # Consume before mutation, including failed CAS.

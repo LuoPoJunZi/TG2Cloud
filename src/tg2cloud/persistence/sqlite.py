@@ -21,6 +21,69 @@ from tg2cloud.domain.states import (
 from tg2cloud.persistence.migrations import SCHEMA_VERSION, migrate
 from tg2cloud.persistence.private import private_sqlite
 
+ACTIVE_LOCAL_STATES = (
+    "reserved",
+    "downloading",
+    "downloaded",
+    "waiting_upload",
+    "uploading",
+    "verifying",
+    "finalizing",
+    "cleanup_pending",
+)
+RETAINED_FAILED_STATES = ("upload_failed_retained", "verification_failed_retained")
+
+
+def _confirmed_local_size(
+    raw_path: Any,
+    download_dir: Path | None = None,
+    *,
+    resolved_download_dir: Path | None = None,
+) -> int | None:
+    if not raw_path:
+        return None
+    path = Path(str(raw_path))
+    try:
+        if path.is_symlink() or not path.is_file():
+            return None
+        base = (
+            resolved_download_dir
+            if resolved_download_dir is not None
+            else (download_dir.resolve() if download_dir is not None else None)
+        )
+        if base is not None and not path.resolve().is_relative_to(base):
+            return None
+        return max(0, int(path.stat().st_size))
+    except OSError:
+        return None
+
+
+def _sum_retained_local_bytes(
+    rows: Iterable[sqlite3.Row],
+    *,
+    download_dir: Path | None = None,
+) -> tuple[int, int]:
+    row_list = list(rows)
+    if not row_list:
+        return 0, 0
+    resolved_dir: Path | None = None
+    if download_dir is not None:
+        try:
+            resolved_dir = download_dir.resolve()
+        except OSError:
+            return 0, 0
+    total = 0
+    count = 0
+    for row in row_list:
+        size = _confirmed_local_size(
+            row["local_path"],
+            resolved_download_dir=resolved_dir,
+        )
+        if size is not None:
+            total += size
+            count += 1
+    return total, count
+
 
 class TaskDB:
     def __init__(self, path: Path):
@@ -494,6 +557,231 @@ class TaskDB:
                 ).fetchall()
             ]
 
+    def list_retryable_failures(
+        self, *, limit: int = 100, sender_id: int | None = None
+    ) -> list[dict[str, Any]]:
+        safe_limit = max(1, min(limit, 200))
+        with self._lock:
+            return [
+                dict(row)
+                for row in self._conn.execute(
+                    """
+                    SELECT * FROM tasks
+                    WHERE state IN ('upload_failed_retained', 'verification_failed_retained', 'download_failed')
+                      AND cancel_requested = 0
+                      AND COALESCE(failure_kind, '') != 'remote_conflict'
+                      AND COALESCE(error, '') NOT LIKE 'REMOTE_REVIEW:%'
+                      AND COALESCE(error, '') NOT LIKE 'MOVE_UNCERTAIN:%'
+                      AND (? IS NULL OR sender_id = ?)
+                    ORDER BY
+                      CASE
+                        WHEN state IN ('upload_failed_retained', 'verification_failed_retained') THEN 0
+                        WHEN COALESCE(failure_kind, '') != 'source_access' THEN 1
+                        ELSE 2
+                      END ASC,
+                      id DESC
+                    LIMIT ?
+                    """,
+                    (sender_id, sender_id, safe_limit),
+                ).fetchall()
+            ]
+
+    def claim_drop_retained_local(
+        self, task_id: int, *, sender_id: int, expected_updated_at: float
+    ) -> dict[str, Any] | None:
+        with self._lock:
+            self._conn.execute("BEGIN IMMEDIATE")
+            try:
+                row = self._conn.execute("SELECT * FROM tasks WHERE id=?", (task_id,)).fetchone()
+                task = dict(row) if row else None
+                if (
+                    not task
+                    or task["state"] not in {"upload_failed_retained", "verification_failed_retained"}
+                    or task["sender_id"] != sender_id
+                    or task["updated_at"] != expected_updated_at
+                    or task["cancel_requested"]
+                ):
+                    self._conn.execute("ROLLBACK")
+                    return None
+                self._conn.execute(
+                    """
+                    UPDATE tasks
+                    SET cancel_requested=1,
+                        wait_reason='正在按用户确认清理本地保留副本',
+                        updated_at=?
+                    WHERE id=? AND sender_id=? AND cancel_requested=0
+                      AND state IN ('upload_failed_retained', 'verification_failed_retained')
+                    """,
+                    (time.time(), task_id, sender_id),
+                )
+                self._conn.execute("COMMIT")
+                return task
+            except Exception:
+                self._conn.execute("ROLLBACK")
+                raise
+
+    def abort_drop_retained_local(self, task_id: int, *, sender_id: int, reason: str) -> None:
+        with self._lock:
+            self._conn.execute("BEGIN IMMEDIATE")
+            try:
+                self._conn.execute(
+                    """
+                    UPDATE tasks
+                    SET cancel_requested=0,
+                        wait_reason=?,
+                        updated_at=?
+                    WHERE id=? AND sender_id=?
+                      AND state IN ('upload_failed_retained', 'verification_failed_retained')
+                    """,
+                    (reason[:300], time.time(), task_id, sender_id),
+                )
+                self._conn.execute("COMMIT")
+            except Exception:
+                self._conn.execute("ROLLBACK")
+                raise
+
+    def local_path_shared(self, local_path: str, task_id: int) -> bool:
+        if not local_path:
+            return False
+        with self._lock:
+            return (
+                self._conn.execute(
+                    "SELECT 1 FROM tasks WHERE local_path=? AND id!=? AND state!='cancelled' LIMIT 1",
+                    (local_path, task_id),
+                ).fetchone()
+                is not None
+            )
+
+    def _finalize_drop_retained_local_locked(self, row: Any) -> None:
+        task = dict(row)
+        task_id = int(task["id"])
+        previous = {
+            key: task.get(key)
+            for key in (
+                "state", "remote_path", "remote_temp_path", "remote_final_path",
+                "verification_method", "verified_at", "failure_kind",
+            )
+        }
+        for key in ("remote_path", "remote_temp_path", "remote_final_path"):
+            if task.get(key):
+                self._conn.execute(
+                    "INSERT OR IGNORE INTO retained_objects(path,task_id) VALUES(?,?)",
+                    (task[key], task_id),
+                )
+        now = time.time()
+        self._conn.execute(
+            "INSERT INTO task_recoveries(task_id,happened_at,operation,previous) VALUES(?,?,?,?)",
+            (task_id, now, "drop_local", json.dumps(previous, ensure_ascii=False)),
+        )
+        self._conn.execute(
+            """
+            UPDATE tasks
+            SET state='cancelled',
+                local_path=NULL,
+                remote_path=NULL,
+                remote_temp_path=NULL,
+                remote_final_path=NULL,
+                failure_kind=NULL,
+                verification_method=NULL,
+                verified_at=NULL,
+                cancel_requested=0,
+                downloaded_bytes=0,
+                uploaded_bytes=0,
+                error=NULL,
+                wait_reason=NULL,
+                next_retry_at=0,
+                updated_at=?
+            WHERE id=?
+            """,
+            (now, task_id),
+        )
+
+    def finish_drop_retained_local(self, task_id: int, *, sender_id: int) -> bool:
+        with self._lock:
+            self._conn.execute("BEGIN IMMEDIATE")
+            try:
+                row = self._conn.execute("SELECT * FROM tasks WHERE id=?", (task_id,)).fetchone()
+                task = dict(row) if row else None
+                if (
+                    not task
+                    or task["state"] not in {"upload_failed_retained", "verification_failed_retained"}
+                    or task["sender_id"] != sender_id
+                    or not task["cancel_requested"]
+                ):
+                    self._conn.execute("ROLLBACK")
+                    return False
+                self._finalize_drop_retained_local_locked(row)
+                self._conn.execute("COMMIT")
+                return True
+            except Exception:
+                self._conn.execute("ROLLBACK")
+                raise
+
+    def list_cleanable_download_failures(
+        self, *, limit: int = 100, sender_id: int
+    ) -> list[dict[str, Any]]:
+        safe_limit = max(1, min(limit, 100))
+        with self._lock:
+            return [
+                dict(row)
+                for row in self._conn.execute(
+                    """
+                    SELECT * FROM tasks
+                    WHERE sender_id = ?
+                      AND state = 'download_failed'
+                      AND cancel_requested = 0
+                      AND COALESCE(local_path, '') = ''
+                      AND COALESCE(remote_path, '') = ''
+                      AND COALESCE(remote_temp_path, '') = ''
+                      AND COALESCE(remote_final_path, '') = ''
+                      AND COALESCE(failure_kind, '') != 'remote_conflict'
+                      AND COALESCE(error, '') NOT LIKE 'REMOTE_REVIEW:%'
+                      AND COALESCE(error, '') NOT LIKE 'MOVE_UNCERTAIN:%'
+                    ORDER BY id ASC
+                    LIMIT ?
+                    """,
+                    (sender_id, safe_limit),
+                ).fetchall()
+            ]
+
+    def cancel_clean_download_failure(
+        self, task_id: int, *, sender_id: int, expected_updated_at: float
+    ) -> bool:
+        with self._lock:
+            self._conn.execute("BEGIN IMMEDIATE")
+            try:
+                updated = self._conn.execute(
+                    """
+                    UPDATE tasks
+                    SET state='cancelled',
+                        downloaded_bytes=0,
+                        uploaded_bytes=0,
+                        failure_kind=NULL,
+                        error=NULL,
+                        wait_reason=NULL,
+                        next_retry_at=0,
+                        updated_at=?
+                    WHERE id=?
+                      AND sender_id=?
+                      AND updated_at=?
+                      AND state='download_failed'
+                      AND cancel_requested=0
+                      AND COALESCE(local_path, '') = ''
+                      AND COALESCE(remote_path, '') = ''
+                      AND COALESCE(remote_temp_path, '') = ''
+                      AND COALESCE(remote_final_path, '') = ''
+                      AND COALESCE(failure_kind, '') != 'remote_conflict'
+                      AND COALESCE(error, '') NOT LIKE 'REMOTE_REVIEW:%'
+                      AND COALESCE(error, '') NOT LIKE 'MOVE_UNCERTAIN:%'
+                    """,
+                    (time.time(), task_id, sender_id, expected_updated_at),
+                ).rowcount
+                self._conn.execute("COMMIT")
+                return updated == 1
+            except Exception:
+                self._conn.execute("ROLLBACK")
+                raise
+
     def counts(self, *, sender_id: int | None = None, states: Iterable[str] | None = None) -> dict[str, int]:
         query = "SELECT state, COUNT(*) AS count FROM tasks"
         conditions = []
@@ -584,6 +872,33 @@ class TaskDB:
             ).fetchone()
             return int(row["total"])
 
+    def _retained_local_paths_locked(self) -> list[sqlite3.Row]:
+        return self._conn.execute(
+            "SELECT local_path FROM tasks "
+            "WHERE state IN ('upload_failed_retained', 'verification_failed_retained') "
+            "AND transfer_mode != 'stream' AND COALESCE(local_path, '') != ''"
+        ).fetchall()
+
+    def retained_failure_usage(self, *, download_dir: Path | None = None) -> tuple[int, int]:
+        with self._lock:
+            rows = self._retained_local_paths_locked()
+        return _sum_retained_local_bytes(rows, download_dir=download_dir)
+
+    def effective_local_bytes(self, *, download_dir: Path | None = None) -> int:
+        placeholders = ",".join("?" for _ in ACTIVE_LOCAL_STATES)
+        active_sum_query = (
+            "SELECT COALESCE(SUM(file_size), 0) AS total "  # nosec B608
+            f"FROM tasks WHERE state IN ({placeholders}) "
+            "AND transfer_mode != 'stream'"
+        )
+        with self._lock:
+            active_used = int(
+                self._conn.execute(active_sum_query, ACTIVE_LOCAL_STATES).fetchone()["total"]
+            )
+            retained_rows = self._retained_local_paths_locked()
+        retained_used, _ = _sum_retained_local_bytes(retained_rows, download_dir=download_dir)
+        return active_used + retained_used
+
     def reserve(
         self,
         task_id: int,
@@ -591,9 +906,12 @@ class TaskDB:
         budget_bytes: int,
         current_free_bytes: int,
         minimum_free_bytes: int,
+        stream_slot_available: bool = True,
+        download_dir: Path | None = None,
+        retained_used_bytes: int | None = None,
     ) -> tuple[bool, str]:
-        placeholders = ",".join("?" for _ in LOCAL_STATES)
-        local_sum_query = (
+        placeholders = ",".join("?" for _ in ACTIVE_LOCAL_STATES)
+        active_sum_query = (
             "SELECT COALESCE(SUM(file_size), 0) AS total "  # nosec B608
             f"FROM tasks WHERE state IN ({placeholders}) "
             "AND transfer_mode != 'stream'"
@@ -621,16 +939,6 @@ class TaskDB:
                     self.set_wait_reason(task_id, "等待个人并发额度", states=("queued",))
                     self._conn.execute("COMMIT")
                     return False, "等待个人并发额度"
-                row = self._conn.execute(
-                    local_sum_query,
-                    LOCAL_STATES,
-                ).fetchone()
-                used = int(row["total"])
-                growth_row = self._conn.execute(
-                    growth_query,
-                    GROWING_STATES,
-                ).fetchone()
-                pending_growth = int(growth_row["total"])
                 size = int(task["file_size"])
                 requested_stream = task["transfer_mode"] == "stream"
                 if requested_stream or size > budget_bytes:
@@ -654,7 +962,50 @@ class TaskDB:
                         if requested_stream
                         else "单文件超过本地预算，已切换流式模式"
                     )
+                active_used = int(
+                    self._conn.execute(active_sum_query, ACTIVE_LOCAL_STATES).fetchone()["total"]
+                )
+                if retained_used_bytes is None:
+                    confirmed_retained_used, _ = _sum_retained_local_bytes(
+                        self._retained_local_paths_locked(),
+                        download_dir=download_dir,
+                    )
+                else:
+                    confirmed_retained_used = max(0, int(retained_used_bytes))
+                used = active_used + confirmed_retained_used
+                growth_row = self._conn.execute(
+                    growth_query,
+                    GROWING_STATES,
+                ).fetchone()
+                pending_growth = int(growth_row["total"])
                 if used + size > budget_bytes:
+                    if (
+                        confirmed_retained_used > 0
+                        and confirmed_retained_used + size > budget_bytes
+                        and not task["local_path"]
+                        and not needs_review(dict(task))
+                    ):
+                        if current_free_bytes - pending_growth <= minimum_free_bytes:
+                            reason = "等待真实磁盘空间恢复后使用流式模式"
+                            self.set_wait_reason(task_id, reason, states=("queued",))
+                            self._conn.execute("COMMIT")
+                            return False, reason
+                        if not stream_slot_available:
+                            reason = "流式任务等待共享上传窗口"
+                            self.set_wait_reason(task_id, reason, states=("queued",))
+                            self._conn.execute("COMMIT")
+                            return False, reason
+                        self._conn.execute(
+                            """
+                            UPDATE tasks
+                            SET state = 'reserved', transfer_mode = 'stream',
+                                wait_reason = NULL, error = NULL, failure_kind=NULL, next_retry_at=0, updated_at = ?
+                            WHERE id = ?
+                            """,
+                            (time.time(), task_id),
+                        )
+                        self._conn.execute("COMMIT")
+                        return True, "本地预算被失败保留文件占用，已切换流式模式"
                     reason = "等待本地临时空间额度"
                     self.set_wait_reason(task_id, reason, states=("queued",))
                     self._conn.execute("COMMIT")
@@ -921,9 +1272,66 @@ class TaskDB:
             ).fetchall()
             for row in rows:
                 if row["cancel_requested"]:
+                    if (
+                        row["state"] in RETAINED_FAILED_STATES
+                        and row["wait_reason"] == "正在按用户确认清理本地保留副本"
+                    ):
+                        raw_local = row["local_path"]
+                        local_gone = not raw_local or (
+                            not Path(str(raw_local)).exists() and not Path(str(raw_local)).is_symlink()
+                        )
+                        if local_gone:
+                            part_path = download_dir / f"{int(row['id'])}.part"
+                            try:
+                                if (
+                                    not part_path.is_symlink()
+                                    and part_path.is_file()
+                                    and part_path.resolve().is_relative_to(download_dir.resolve())
+                                ):
+                                    part_path.unlink()
+                            except OSError:
+                                pass
+                            self._conn.execute("BEGIN IMMEDIATE")
+                            try:
+                                fresh = self._conn.execute(
+                                    "SELECT * FROM tasks WHERE id=?", (int(row["id"]),)
+                                ).fetchone()
+                                if (
+                                    fresh
+                                    and fresh["cancel_requested"]
+                                    and fresh["state"] in RETAINED_FAILED_STATES
+                                    and fresh["wait_reason"] == "正在按用户确认清理本地保留副本"
+                                ):
+                                    self._finalize_drop_retained_local_locked(fresh)
+                                self._conn.execute("COMMIT")
+                            except Exception:
+                                self._conn.execute("ROLLBACK")
+                                raise
+                        else:
+                            self._conn.execute(
+                                """
+                                UPDATE tasks
+                                SET cancel_requested=0,
+                                    wait_reason='服务重启前清理本地保留副本未完成；请核对后重新操作',
+                                    updated_at=?
+                                WHERE id=?
+                                """,
+                                (time.time(), int(row["id"])),
+                            )
+                            recovered["failed"] += 1
                     continue
                 if needs_review(dict(row)) or row["failure_kind"] in {"authentication", "permission", "rate_limited"}:
                     # A restart must not retry a MOVE whose result is unknown.
+                    raw_local = row["local_path"]
+                    if (
+                        row["state"] in RETAINED_FAILED_STATES
+                        and raw_local
+                        and not Path(str(raw_local)).exists()
+                        and not Path(str(raw_local)).is_symlink()
+                    ):
+                        self._conn.execute(
+                            "UPDATE tasks SET local_path=NULL WHERE id=?", (int(row["id"]),)
+                        )
                     recovered["failed"] += 1
                     continue
                 task_id = int(row["id"])

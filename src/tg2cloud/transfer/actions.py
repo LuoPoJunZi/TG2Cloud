@@ -3,10 +3,12 @@ from __future__ import annotations
 
 import asyncio
 import secrets
+import sqlite3
 import time
 from pathlib import Path
 from typing import Any, Protocol
 
+from tg2cloud.domain.actors import current_user
 from tg2cloud.domain.errors import (
     STAGING_PATTERN,
     StagingScan,
@@ -15,7 +17,23 @@ from tg2cloud.domain.errors import (
 )
 
 ORPHAN_CLEANUP_LIMIT = 100
+FAILED_CLEANUP_LIMIT = 100
+ACTION_CONFIRM_TTL_SECONDS = 5 * 60
+RETAINED_FAILED_STATES = {"upload_failed_retained", "verification_failed_retained"}
 TERMINAL_TASK_STATES = {"completed", "confirmed", "cancelled"}
+_HEX_TOKEN_CHARS = frozenset("0123456789abcdefABCDEF")
+
+
+def _matching_hex_token(expected: str, provided: str) -> bool:
+    if (
+        not expected
+        or not provided
+        or len(provided) != len(expected)
+        or not provided.isascii()
+        or any(ch not in _HEX_TOKEN_CHARS for ch in provided)
+    ):
+        return False
+    return secrets.compare_digest(expected.encode("ascii"), provided.encode("ascii"))
 
 class ReplySink(Protocol):
     async def reply(self, text: str, **kwargs) -> Any: ...
@@ -66,7 +84,7 @@ async def _confirm_orphan_cleanup(
             "后续操作：请重新发送 /orphans clean"
         )
         return
-    if not secrets.compare_digest(str(plan["token"]), token):
+    if not _matching_hex_token(str(plan["token"]), token):
         await event.reply(
             "清理结果\n\n执行状态：没有执行\n"
             "失败原因：清理确认码不正确\n"
@@ -115,9 +133,396 @@ async def _confirm_orphan_cleanup(
         f"跳过数量：跳过 {protected} 个已消失或受任务保护的文件"
     )
 
+async def _reply_or_edit(
+    service: Any, event: Any, text: str, *, buttons: Any = None, edit: bool = False,
+) -> None:
+    if edit:
+        await service._edit_callback(event, text, buttons)
+    elif buttons is not None:
+        await event.reply(text, buttons=buttons)
+    else:
+        await event.reply(text)
+
+
+async def _offer_drop_local(
+    self, event: Any, task_id: int, *, edit: bool = False,
+) -> None:
+    from telethon import Button
+
+    task = self.db.get(task_id)
+    actor = current_user(self.settings.allowed_user_id)
+    if task and task["sender_id"] != actor:
+        await _reply_or_edit(
+            self,
+            event,
+            "没有找到这个任务。",
+            buttons=self._secondary_buttons(b"queue:1") if edit else None,
+            edit=edit,
+        )
+        return
+    if (
+        not task
+        or task["state"] not in RETAINED_FAILED_STATES
+        or task.get("transfer_mode") == "stream"
+        or task.get("cancel_requested")
+        or task_id in getattr(self, "_cancelling", set())
+        or task_id in self.download_tasks
+        or task_id in self.upload_tasks
+    ):
+        text = "当前任务状态不支持仅清理本地保留副本；正在取消处理中请等待结果。"
+        buttons = self._task_buttons(task) if edit else None
+        await _reply_or_edit(self, event, text, buttons=buttons, edit=edit)
+        return
+    token = secrets.token_hex(6)
+    plans = getattr(self, "_drop_local_confirmations", {})
+    plans[task_id] = {
+        "token": token,
+        "expires": time.monotonic() + ACTION_CONFIRM_TTL_SECONDS,
+        "revision": task["updated_at"],
+        "actor": actor,
+    }
+    self._drop_local_confirmations = plans
+    text = (
+        f"确认放弃本地保留副本 · #{task_id}\n\n"
+        "操作影响：仅删除 VPS 本地保留副本并将任务标为已取消，立即释放本地临时空间额度。\n"
+        "安全说明：网盘上已有或待核对的远端文件将完整保留并受保护，绝不会自动删除。\n"
+        f"确认命令：/cancel {task_id} local {token}\n"
+        "有效时间：请在 5 分钟内确认。"
+    )
+    buttons = [[
+        Button.inline("确认放弃本地", data=f"task:drop_local_yes:{task_id}:{token}".encode()),
+        Button.inline("返回详情", data=f"task:view:{task_id}".encode()),
+    ]]
+    await _reply_or_edit(self, event, text, buttons=buttons, edit=edit)
+
+
+def _validate_download_candidate(path: Path, download_dir: Path, label: str) -> Path | None:
+    if path.is_symlink():
+        raise OSError(f"{label}为符号链接，拒绝删除")
+    if not path.exists():
+        return None
+    if path.is_dir():
+        raise OSError(f"{label}是目录而非普通文件，拒绝删除")
+    if not path.is_file():
+        raise OSError(f"{label}不是普通文件，拒绝删除")
+    resolved = path.resolve()
+    if not resolved.is_relative_to(download_dir.resolve()):
+        raise OSError(f"{label}超出下载目录范围，拒绝删除")
+    return resolved
+
+
+async def _confirm_drop_local(
+    self, event: Any, task_id: int, token: str, *, edit: bool = False,
+) -> None:
+    plans = getattr(self, "_drop_local_confirmations", {})
+    plan = plans.get(task_id)
+    task = self.db.get(task_id)
+    actor = current_user(self.settings.allowed_user_id)
+    if task and task["sender_id"] != actor:
+        await _reply_or_edit(
+            self,
+            event,
+            "没有找到这个任务。",
+            buttons=self._secondary_buttons(b"queue:1") if edit else None,
+            edit=edit,
+        )
+        return
+    if not plan or time.monotonic() > float(plan["expires"]):
+        if plan:
+            plans.pop(task_id, None)
+        await _reply_or_edit(
+            self,
+            event,
+            "确认已失效或不存在；任务和本地副本保持不变，请重新查看任务详情或运行 /cancel 编号 local。",
+            buttons=self._task_buttons(task) if edit else None,
+            edit=edit,
+        )
+        return
+    if (
+        plan.get("actor", self.settings.allowed_user_id) != actor
+        or not _matching_hex_token(str(plan["token"]), token)
+    ):
+        await _reply_or_edit(
+            self,
+            event,
+            "清理确认码不正确；未删除任何本地副本。",
+            buttons=self._task_buttons(task) if edit else None,
+            edit=edit,
+        )
+        return
+    plans.pop(task_id, None)
+    if not hasattr(self, "_cancelling"):
+        self._cancelling = set()
+    if task_id in self._cancelling or task_id in self.download_tasks or task_id in self.upload_tasks:
+        await _reply_or_edit(
+            self,
+            event,
+            "这个任务正在执行或清理中，请等待结果。",
+            buttons=self._task_buttons(self.db.get(task_id)) if edit else None,
+            edit=edit,
+        )
+        return
+    self._cancelling.add(task_id)
+    claimed = None
+    finished = False
+    aborted = False
+    local_deleted = False
+    try:
+        claimed = self.db.claim_drop_retained_local(
+            task_id, sender_id=actor, expected_updated_at=plan["revision"],
+        )
+        if claimed is None:
+            current = self.db.get(task_id)
+            await _reply_or_edit(
+                self,
+                event,
+                self._format_operation_result(
+                    status="没有执行",
+                    operation="放弃本地副本",
+                    note="任务状态已变化，未删除任何内容；请刷新后重试",
+                    task=current,
+                ),
+                buttons=self._task_buttons(current) if edit else None,
+                edit=edit,
+            )
+            return
+        try:
+            local_raw = claimed.get("local_path")
+            if local_raw:
+                local_shared = getattr(self.db, "local_path_shared", None)
+                if callable(local_shared) and local_shared(str(local_raw), task_id):
+                    raise OSError("本地路径正被其他任务引用，拒绝删除")
+            part_target = _validate_download_candidate(
+                self.settings.download_dir / f"{task_id}.part",
+                self.settings.download_dir,
+                "下载临时文件",
+            )
+            local_target = (
+                _validate_download_candidate(
+                    Path(str(local_raw)),
+                    self.settings.download_dir,
+                    "本地保留文件",
+                )
+                if local_raw
+                else None
+            )
+            if part_target is not None:
+                part_target.unlink()
+            if local_target is not None:
+                local_target.unlink()
+                local_deleted = True
+        except OSError as exc:
+            aborted = True
+            reason_msg = (
+                exc.args[0]
+                if exc.errno is None and exc.args
+                else (exc.strerror or "文件系统拒绝删除")
+            )
+            self.db.abort_drop_retained_local(
+                task_id, sender_id=actor, reason=f"无法安全清理本地保留文件：{reason_msg}",
+            )
+            current = self.db.get(task_id)
+            await _reply_or_edit(
+                self,
+                event,
+                self._format_operation_result(
+                    status="清理中止",
+                    operation="放弃本地副本",
+                    note=f"无法安全删除本地文件：{reason_msg}",
+                    task=current,
+                ),
+                buttons=self._task_buttons(current) if edit else None,
+                edit=edit,
+            )
+            return
+        try:
+            finished = self.db.finish_drop_retained_local(task_id, sender_id=actor)
+        except sqlite3.Error as exc:
+            self.log.warning("放弃任务 #%s 本地副本后提交数据库失败：%s", task_id, exc)
+            finished = False
+        if not finished:
+            if local_deleted:
+                current = self.db.get(task_id)
+                await _reply_or_edit(
+                    self,
+                    event,
+                    self._format_operation_result(
+                        status="清理未完成",
+                        operation="放弃本地副本",
+                        note="本地保留副本已移除但数据库提交失败，已保留归档意图与远端保护；重启服务后将自动完成归档并释放额度",
+                        task=current,
+                    ),
+                    buttons=self._task_buttons(current) if edit else None,
+                    edit=edit,
+                )
+                return
+            aborted = True
+            self.db.abort_drop_retained_local(
+                task_id, sender_id=actor, reason="放弃本地副本状态未确认；请核对后重试",
+            )
+            current = self.db.get(task_id)
+            await _reply_or_edit(
+                self,
+                event,
+                self._format_operation_result(
+                    status="清理中止",
+                    operation="放弃本地副本",
+                    note="数据库状态未完成提交，请刷新后重试",
+                    task=current,
+                ),
+                buttons=self._task_buttons(current) if edit else None,
+                edit=edit,
+            )
+            return
+        updated = self.db.get(task_id)
+        await _reply_or_edit(
+            self,
+            event,
+            self._format_operation_result(
+                status="操作成功",
+                operation="放弃本地副本",
+                note="VPS 本地保留副本已清理并释放额度；原远端路径继续保留受保护",
+                task=updated,
+            ),
+            buttons=self._task_buttons(updated) if edit else None,
+            edit=edit,
+        )
+    finally:
+        if claimed is not None and not finished and not aborted and not local_deleted:
+            self.db.abort_drop_retained_local(
+                task_id, sender_id=actor, reason="本地保留副本清理中断；请重新确认操作",
+            )
+        self._cancelling.discard(task_id)
+
+
+async def _handle_cancel_failed(self, event: ReplySink, parts: list[str]) -> None:
+    if len(parts) not in {2, 3}:
+        await event.reply("使用说明\n\n准备清理：/cancel failed\n确认清理：/cancel failed <确认码>")
+        return
+    actor = current_user(self.settings.allowed_user_id)
+    plans = getattr(self, "_failed_cleanup_plans", {})
+    if len(parts) == 2:
+        candidates = [
+            t for t in self.db.list_cleanable_download_failures(
+                limit=FAILED_CLEANUP_LIMIT, sender_id=actor,
+            )
+            if int(t["id"]) not in self.download_tasks
+            and int(t["id"]) not in self.upload_tasks
+            and int(t["id"]) not in getattr(self, "_cancelling", set())
+        ]
+        if not candidates:
+            await event.reply("失败清理\n\n查询结果：没有可安全归档的纯下载失败任务（不会触碰保留本地或远端文件）")
+            return
+        token = secrets.token_hex(4)
+        plans[actor] = {
+            "token": token,
+            "expires": time.monotonic() + ACTION_CONFIRM_TTL_SECONDS,
+            "tasks": tuple((int(t["id"]), float(t["updated_at"])) for t in candidates),
+        }
+        self._failed_cleanup_plans = plans
+        shown = "、".join(f"#{int(t['id'])}" for t in candidates[:20])
+        suffix = "（仅显示前 20 项）" if len(candidates) > 20 else ""
+        await event.reply(
+            "清理确认\n\n"
+            f"待清数量：{len(candidates)} 个纯下载失败任务（本次最多 {FAILED_CLEANUP_LIMIT} 个）\n"
+            f"任务编号：{shown}{suffix}\n"
+            "安全说明：仅归档无本地副本、无远端记录、非待核对的 download_failed 任务\n"
+            "有效时间：5 分钟\n"
+            f"确认命令：/cancel failed {token}"
+        )
+        return
+    plan = plans.get(actor)
+    if not plan or time.monotonic() > float(plan["expires"]):
+        if plan:
+            plans.pop(actor, None)
+        await event.reply(
+            self._format_operation_result(
+                status="没有执行",
+                operation="批量归档失败任务",
+                note="确认码不存在或已过期，请重新发送 /cancel failed",
+            )
+        )
+        return
+    if not _matching_hex_token(str(plan["token"]), parts[2]):
+        await event.reply(
+            self._format_operation_result(
+                status="没有执行",
+                operation="批量归档失败任务",
+                note="清理确认码不正确，未修改任何任务",
+            )
+        )
+        return
+    plans.pop(actor, None)
+    if not hasattr(self, "_cancelling"):
+        self._cancelling = set()
+    if not hasattr(self, "_cancelling_failed"):
+        self._cancelling_failed = set()
+    if actor in self._cancelling_failed:
+        await event.reply("正在批量归档失败任务，请等待结果。")
+        return
+    self._cancelling_failed.add(actor)
+    try:
+        cleaned = 0
+        skipped = 0
+        for tid, revision in plan["tasks"]:
+            if (
+                tid in self.download_tasks
+                or tid in self.upload_tasks
+                or tid in self._cancelling
+            ):
+                skipped += 1
+                continue
+            self._cancelling.add(tid)
+            archived = False
+            try:
+                archived = self.db.cancel_clean_download_failure(
+                    tid, sender_id=actor, expected_updated_at=revision,
+                )
+            finally:
+                self._cancelling.discard(tid)
+            if not archived:
+                skipped += 1
+                continue
+            cleaned += 1
+            part = self.settings.download_dir / f"{tid}.part"
+            try:
+                part_target = _validate_download_candidate(
+                    part, self.settings.download_dir, "下载临时文件",
+                )
+                if part_target is not None:
+                    part_target.unlink()
+            except OSError as exc:
+                self.log.warning("归档任务 #%s 后清理残留 .part 失败：%s", tid, exc.strerror or type(exc).__name__)
+        await event.reply(
+            self._format_operation_result(
+                status="操作成功",
+                operation="批量归档失败任务",
+                note=f"已归档 {cleaned} 个，跳过 {skipped} 个已变更或不适用任务",
+            )
+        )
+    finally:
+        self._cancelling_failed.discard(actor)
+
+
 async def _command_cancel(
     self, event: ReplySink, parts: list[str]
 ) -> None:
+    if len(parts) >= 2 and parts[1].lower() == "failed":
+        await _handle_cancel_failed(self, event, parts)
+        return
+    if len(parts) in {3, 4} and parts[2].lower() == "local":
+        try:
+            task_id = int(parts[1].lstrip("#"))
+        except ValueError:
+            task_id = None
+        if task_id is None or task_id <= 0:
+            await event.reply("使用说明\n\n仅清失败本地：/cancel <任务编号> local")
+            return
+        if len(parts) == 3:
+            await _offer_drop_local(self, event, task_id, edit=False)
+        else:
+            await _confirm_drop_local(self, event, task_id, parts[3], edit=False)
+        return
     task_id = self._parse_task_id(parts)
     if not hasattr(self, "_cancelling"):
         self._cancelling: set[int | None] = set()
@@ -146,10 +551,22 @@ async def _cancel_task_command(
     task_id = self._parse_task_id(parts)
     task = self.db.get(task_id) if task_id else None
     if task is None:
-        await event.reply("使用说明\n\n正确格式：/cancel <任务编号>")
+        await event.reply(
+            "使用说明\n\n正确格式：/cancel <任务编号>\n"
+            "仅清保留本地：/cancel <任务编号> local\n"
+            "批量归档失败：/cancel failed"
+        )
         return
     if needs_review(task):
-        await event.reply("远端文件归属或完整性待核对，取消不会删除这些文件。请先使用 /recover 换名恢复，或人工核对。")
+        extra = (
+            f"\n如确需释放本地空间且保留远端待核对文件，可发送 /cancel {task_id} local（或点 /task {task_id} 的“放弃本地副本”）。"
+            if task["state"] in RETAINED_FAILED_STATES and task.get("transfer_mode") != "stream"
+            else ""
+        )
+        await event.reply(
+            "远端文件归属或完整性待核对，取消不会删除这些文件。请先使用 /recover 换名恢复，或人工核对。"
+            + extra
+        )
         return
     if task["state"] in {
         "completed",

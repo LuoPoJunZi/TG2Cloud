@@ -4,9 +4,20 @@ from pathlib import Path
 from typing import Any
 
 from tg2cloud.domain.actors import current_user
-from tg2cloud.domain.errors import RemoteReviewRequired, needs_review
+from tg2cloud.domain.errors import STAGING_PATTERN, RemoteReviewRequired, needs_review
 from tg2cloud.domain.states import FAILED_STATES
 from tg2cloud.storage.policies import policy_for
+
+
+def _owned_unprotected_staging(service: Any, task_id: int, remote_path: str) -> bool:
+    match = STAGING_PATTERN.fullmatch(remote_path)
+    if not match or int(match[1]) != task_id:
+        return False
+    protected = getattr(service.db, "protected_remote", None)
+    if callable(protected) and protected(remote_path):
+        return False
+    claimed = getattr(service.db, "remote_claimed", None)
+    return not (callable(claimed) and claimed(remote_path, task_id))
 
 
 async def _resume_remote(
@@ -30,13 +41,21 @@ async def _resume_remote(
         await self._complete_cloud_receive(task_id, task, local_path, final)
         return True
     if temp and await self.rclone.exists(temp):
-        if not policy_for(self.settings).allow_legacy_temp_resume:
+        policy = policy_for(self.settings)
+        if not policy.allow_legacy_temp_resume:
             raise RemoteReviewRequired(
                 "检测到旧版 OpenList 临时文件；不会自动改名或覆盖，请先人工核对"
             )
         if await self.rclone.remote_size(temp) == int(task["file_size"]):
             await self._finalize_stream_remote(task_id, task, temp, safe_name, local_path)
             return True
+        if (
+            local_path is not None
+            and not final
+            and not policy.direct_final
+            and _owned_unprotected_staging(self, task_id, temp)
+        ):
+            return False
         raise RemoteReviewRequired("远端临时文件不完整；保留现场，请确认换名重传")
     return False
 

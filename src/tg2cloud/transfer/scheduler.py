@@ -90,7 +90,12 @@ async def _resource_loop(self) -> None:
             self.snapshot = self.monitor.sample()
             await self._enforce_disk_emergency()
             counts = self.db.counts(states=SCHEDULING_STATES)
-            used_local_bytes = self.db.used_local_bytes()
+            effective_local = getattr(self.db, "effective_local_bytes", None)
+            used_local_bytes = (
+                effective_local(download_dir=getattr(self.settings, "download_dir", None))
+                if callable(effective_local)
+                else self.db.used_local_bytes()
+            )
             streams = self._stream_count()
             download_demand = bool(
                 self.download_tasks
@@ -193,6 +198,7 @@ async def _start_downloads(self) -> None:
     self._resource_pause_reason = ""
     available_slots = self.download_window.value - len(self.download_tasks)
     listener_active = None
+    retained_usage_fn = getattr(self.db, "retained_failure_usage", None)
     if available_slots <= 0:
         self._resource_pause_reason = "等待下载并发窗口；请查看内存、目的端与活动任务"
         return
@@ -200,6 +206,7 @@ async def _start_downloads(self) -> None:
         await asyncio.sleep(0)
         if not self._sample_fresh() or not self._destination_ready() or self.db.is_paused():
             return
+        retained_used_bytes: int | None = None
         for task in batch:
             if available_slots <= 0:
                 return
@@ -226,16 +233,35 @@ async def _start_downloads(self) -> None:
                         if listener_active >= allowed:
                             self.db.set_wait_reason(task_id, "监听下载限速，等待并发名额恢复；手动任务继续调度", states=("queued",))
                             continue
-            if ((task.get("transfer_mode") == "stream"
-                 or task["file_size"] > self.settings.local_budget_bytes)
-                    and len(self.upload_tasks) + self._stream_count() >= self.upload_window.value):
+            upload_window = getattr(self, "upload_window", None)
+            explicit_stream = (
+                task.get("transfer_mode") == "stream"
+                or task["file_size"] > self.settings.local_budget_bytes
+            )
+            stream_slot_open = (
+                len(self.upload_tasks) + self._stream_count() < self.upload_window.value
+                if explicit_stream or upload_window is not None
+                else True
+            )
+            if explicit_stream and not stream_slot_open:
                 self.db.set_wait_reason(task_id, "流式任务等待共享上传窗口", states=("queued",))
                 continue
+            reserve_kwargs: dict[str, object] = {}
+            if not stream_slot_open:
+                reserve_kwargs["stream_slot_available"] = False
+            if not explicit_stream and callable(retained_usage_fn):
+                if retained_used_bytes is None:
+                    retained_used_bytes, _ = retained_usage_fn(
+                        download_dir=self.settings.download_dir
+                    )
+                reserve_kwargs["retained_used_bytes"] = retained_used_bytes
             reserved, reason = self.db.reserve(
                 task_id,
                 budget_bytes=self.settings.local_budget_bytes,
                 current_free_bytes=min(self.snapshot.disk_free, shutil.disk_usage(self.settings.download_dir).free),
                 minimum_free_bytes=self.settings.min_free_disk_bytes,
+                download_dir=self.settings.download_dir,
+                **reserve_kwargs,
             )
             if not reserved:
                 self.log.debug("任务 #%s 暂不放行：%s", task_id, reason)

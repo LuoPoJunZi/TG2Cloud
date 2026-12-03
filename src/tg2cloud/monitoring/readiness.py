@@ -62,7 +62,12 @@ def publish(service, counts, *, used_local_bytes: int | None = None) -> None:
     if destination == "failed" and cooldown:
         destination = "cooldown"
     if used_local_bytes is None:
-        used_local_bytes = service.db.used_local_bytes()
+        effective_local = getattr(service.db, "effective_local_bytes", None)
+        used_local_bytes = (
+            effective_local(download_dir=getattr(settings, "download_dir", None))
+            if callable(effective_local)
+            else service.db.used_local_bytes()
+        )
     resources = admission(service, used_local_bytes, free, queued=int(counts.get("queued", 0)))
     from tg2cloud.transfer.watchdog import observation
     transfers = observation(service)
