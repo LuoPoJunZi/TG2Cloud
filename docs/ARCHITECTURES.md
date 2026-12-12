@@ -23,7 +23,7 @@ TG2Cloud 维护 Linux 一键脚本和 Docker Compose。下表区分已实现的�
 
 | 用途 | 当前引用 | 核验结果 |
 | --- | --- | --- |
-| Bot Python | `python:3.12-slim-trixie@sha256:aa943ce411423c7582288f18707ff66eddcbaeb510502d747a72aeb34f30d159` | OCI 索引含 amd64、arm64/v8 |
+| Bot Python | `python:3.12-slim-trixie@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016` | OCI 索引含 amd64、arm64/v8 |
 | CloudDrive2 | `cloudnas/clouddrive2@sha256:5491c21fb14a5774576515f8483ecdbe2780bf525985f426785b99488e7cc09d` | OCI 索引含 amd64、arm64 |
 | OpenList | `openlistteam/openlist@sha256:c555c6e1c8af2aead38ed12ec761ac077fdf046d19cf033414be8e056aec6b64` | OCI 索引含 amd64、arm64 |
 | HTTPS / LAN Nginx | `nginx:1.30.5-alpine` | 当前标签索引含 amd64、arm64/v8 |
@@ -35,7 +35,7 @@ TG2Cloud 维护 Linux 一键脚本和 Docker Compose。下表区分已实现的�
 
 | 镜像 | amd64 | arm64 |
 | --- | --- | --- |
-| Python | `sha256:1148dbb014615300fa7e713b2f94f550c0d1c69780c0805f84f093ceee34dd0b` | `sha256:b224e2fe306f9d303251ada22961635e5b52a69c0414a0050611be31c59f5f5b` |
+| Python | `sha256:4a68d3169325c47e1bafbb86425220f03fbdff6f079a419e8d39407183288217` | `sha256:d85015f061f0c189e6cc615135bf107d344b9eedcfaaf9d13c45aca0377c6a35` |
 | CloudDrive2 | `sha256:d9d1d97d886e0628df54b9ca67596e288d4a9beadccdb6dfb77e0d6ace6293f5` | `sha256:ae3e82d11d68e7f3a49645ff8f6a4692899a31ffae011f3d0ae5582189930cbb` |
 | OpenList | `sha256:c942c98018ae219aeed5bff38e7f638964febe0eddccc68e856b1aeb17a16d2e` | `sha256:e259dcf7300d65cc6ae404cd78d660b08bd39f62ea594ae71d5d28b7fff51f91` |
 

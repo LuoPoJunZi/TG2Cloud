@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import argparse
 import re
-import subprocess
+import subprocess  # nosec B404
 import sys
 from pathlib import Path
 
@@ -33,7 +33,7 @@ def main() -> int:
             command.extend(("--constraint", "requirements/bot.lock.txt"))
         if args.upgrade:
             command.append("--upgrade")
-        subprocess.run(command, cwd=ROOT, check=True, shell=False)
+        subprocess.run(command, cwd=ROOT, check=True, shell=False)  # nosec B603
     return 0
 
 

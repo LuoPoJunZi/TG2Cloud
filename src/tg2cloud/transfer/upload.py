@@ -119,6 +119,13 @@ async def _hold_transfer_failure(self, task_id: int, exc: Exception, *, stream: 
     return True
 
 
+def _log_cleanup_failure(service, task_id: int, exc: OSError) -> None:
+    # OSError text can include the full local path.
+    service.log.warning(
+        "任务 #%s 的本地副本清理失败：%s (errno=%s)", task_id, type(exc).__name__, exc.errno
+    )
+
+
 async def _complete_cloud_receive(
     self,
     task_id: int,
@@ -153,11 +160,11 @@ async def _complete_cloud_receive(
         except OSError as exc:
             self.db.update(
                 task_id,
-                error=f"远端已接收，但 VPS 本地文件暂时无法清理：{exc}"[:1000],
+                error="远端已接收，但 VPS 本地文件暂时无法清理",
                 wait_reason="远端已接收；等待自动重试清理 VPS 本地副本",
                 next_retry_at=time.time() + 60,
             )
-            self.log.warning("任务 #%s 的本地副本清理失败：%s", task_id, exc)
+            _log_cleanup_failure(self, task_id, exc)
             return
     self.db.transition(
         task_id,
@@ -295,8 +302,9 @@ async def _execute_upload_one(self, task_id: int) -> None:
             self.db.transition(
                 task_id,
                 "verification_failed_retained",
-                error=f"{error}；且无法清理：{exc}"[:1000],
+                error=f"{error}；且无法清理本地文件",
             )
+            _log_cleanup_failure(self, task_id, exc)
             return
         self.db.transition(
             task_id,

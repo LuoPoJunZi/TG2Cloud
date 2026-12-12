@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import sqlite3
 import tempfile
 import time
@@ -222,6 +223,51 @@ class RecoveryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.db.get(task["id"])["cancel_requested"], 0)
         self.assertEqual(self.db.get(task["id"])["state"], "cleanup_pending")
         self.assertFalse(self.service.rclone.removed)
+
+    async def _check_cleanup_failure(self, task, expected_error):
+        local = Path(task["local_path"])
+        self.service.log = logging.getLogger("tg2cloud.test.cleanup")
+        failure = PermissionError(13, "synthetic-private-detail", str(local))
+        with self.assertLogs(self.service.log, level="WARNING") as logs, patch.object(
+            Path, "unlink", side_effect=failure
+        ):
+            await self.service._upload_one(task["id"])
+
+        saved = self.db.get(task["id"])
+        self.assertEqual(saved["error"], expected_error)
+        self.assertEqual(saved["local_path"], str(local))
+        self.assertTrue(local.is_file())
+        detail = self.service._format_task(saved)
+        self.assertIn(f"失败原因：{expected_error}", detail)
+        warning = "\n".join(logs.output)
+        self.assertIn(f"#{task['id']}", warning)
+        self.assertIn("PermissionError", warning)
+        self.assertIn("errno=13", warning)
+        for output in (warning, detail):
+            self.assertNotIn(local.name, output)
+            self.assertNotIn("synthetic-private-detail", output)
+        return saved
+
+    async def test_cleanup_failure_keeps_retry_without_raw_path(self):
+        local = self.local()
+        task = self.task(state="cleanup_pending", local_path=str(local), remote_path="example.bin")
+        self.service.rclone.files["example.bin"] = b"test"
+        before = time.time()
+        saved = await self._check_cleanup_failure(task, "远端已接收，但 VPS 本地文件暂时无法清理")
+        self.assertEqual(saved["state"], "cleanup_pending")
+        self.assertGreaterEqual(saved["next_retry_at"], before + 60)
+        await self.service._upload_one(task["id"])
+        self.assertEqual(self.db.get(task["id"])["state"], "completed")
+        self.assertFalse(local.exists())
+        self.assertEqual(self.service.rclone.files, {"example.bin": b"test"})
+
+    async def test_size_mismatch_cleanup_failure_keeps_sizes_without_raw_path(self):
+        local = self.local()
+        local.write_bytes(b"xx")
+        task = self.task(state="waiting_upload", local_path=str(local))
+        saved = await self._check_cleanup_failure(task, "本地文件大小错误：2 != 4；且无法清理本地文件")
+        self.assertEqual(saved["state"], "verification_failed_retained")
+        self.assertEqual(self.service.rclone.files, {})
 
     async def test_cleanup_verification_change_is_held_and_not_false_verified(self):
         task = self.task(state="cleanup_pending", local_path=str(self.local()), remote_path="example.bin",
@@ -471,6 +517,56 @@ class RecoveryTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("secret-tok", masked)
         self.assertNotIn("sid=abc", masked)
         self.assertIn("[REDACTED]", masked)
+
+    def test_format_task_preserves_safe_internal_reasons_and_blocks_raw_details(self):
+        from tg2cloud.domain.errors import DownloadStalledError, safe_failure
+        from tg2cloud.listening.service import ListenerAttachmentUnavailable
+
+        safe_cases = [
+            str(DownloadStalledError()),
+            str(ListenerAttachmentUnavailable()),
+            "Telegram 限流，需等待至少 45 秒；已记录账号冷却",
+            f"下载重试次数已经用完；{DownloadStalledError()}",
+            "流式传输重试次数已经用完；Telegram 连接失败或请求超时；已保留任务信息供有限重试；使用 /retry 可重新开始",
+            "上传重试次数已经用完；本地完整文件已保留",
+            "任务接收后 WebDAV 基础目录变化；保留文件并停止自动恢复，请核对配置",
+            "远端正式文件和 VPS 本地副本都无法确认，已停止自动操作",
+            "检查已接收的远端文件失败：WebDAV 认证失败（401）；请核对凭据后手动重试",
+        ]
+        for idx, message in enumerate(safe_cases, start=10):
+            with self.subTest(case=idx):
+                task, _ = self.db.create_task(
+                    chat_id=self.settings.allowed_user_id,
+                    message_id=idx,
+                    sender_id=self.settings.allowed_user_id,
+                    media_key=f"safe-err:{idx}",
+                    file_name="example.bin",
+                    file_size=4,
+                )
+                self.db.update(task["id"], state="download_failed", error=message)
+                formatted = self.service._format_task(self.db.get(task["id"]))
+                self.assertIn(f"失败原因：{message}", formatted)
+
+        raw_cleanup = safe_failure(
+            "远端已接收，但 VPS 本地文件暂时无法清理：[Errno 13] Permission denied: '/private/path/secret.mp4'"
+        )
+        self.assertEqual(raw_cleanup, "远端已接收，但 VPS 本地文件暂时无法清理")
+        self.assertNotIn("/private/path/secret.mp4", raw_cleanup)
+
+        raw_size_cleanup = safe_failure(
+            "本地文件大小错误：12 != 100；且无法清理：[Errno 13] '/private/path/a.bin'"
+        )
+        self.assertEqual(raw_size_cleanup, "本地文件大小错误：12 != 100；且无法清理本地文件")
+        self.assertNotIn("/private/path/a.bin", raw_size_cleanup)
+
+        raw_wrapped = safe_failure("下载重试次数已经用完；https://user:SECRET_PASS@dav.example/secret 401")
+        self.assertEqual(raw_wrapped, "下载重试次数已经用完；WebDAV 认证失败（401）；请核对凭据后手动重试")
+        self.assertNotIn("SECRET_PASS", raw_wrapped)
+        self.assertNotIn("dav.example", raw_wrapped)
+
+        forged_prefix = safe_failure("Telegram 限流，需等待至少 45 秒 SECRET_TOKEN")
+        self.assertNotIn("SECRET_TOKEN", forged_prefix)
+        self.assertEqual(forged_prefix, "传输连接或验证失败；已保留任务信息供重试")
 
     async def test_clouddrive2_partial_staging_rotates_and_preserves_old_remote_objects(self):
         local = self.local()

@@ -28,8 +28,14 @@ OWNER = "tg2cloud.compose.upgrade"
 
 def scheduler_state(root):
     path = database_path(root / "data", require_existing=True)
-    with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=3)) as connection:
-        row = connection.execute("SELECT value FROM service_meta WHERE key='paused'").fetchone()
+    if path.is_symlink() or path.resolve() != path or not path.is_file():
+        raise ValueError("业务数据库缺失或经过链接，无法确认调度状态")
+    db_stat = path.stat()
+    try:
+        with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=3)) as connection:
+            row = connection.execute("SELECT value FROM service_meta WHERE key='paused'").fetchone()
+    finally:
+        backup._restore_sidecar_ownership(path, db_stat.st_uid, db_stat.st_gid)
     return bool(row and row[0] == "1"), backup.active_tasks(root)
 
 

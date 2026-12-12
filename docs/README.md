@@ -13,7 +13,7 @@
 
 一键脚本与 Compose 是不同部署方式，已有实例按原方式升级，不能相互覆盖或接管。
 
-教程按当前功能组织；历史版本改动集中在[完整版本记录](../CHANGELOG.md)。当前发布、验证与兼容范围见[本版记录](development/V164-ACCEPTANCE.md)，两种部署按原方式升级。
+教程按当前功能组织；历史版本改动集中在[完整版本记录](../CHANGELOG.md)。当前发布、验证与兼容范围见[本版记录](development/V165-ACCEPTANCE.md)，两种部署按原方式升级。
 
 ## 使用与可选功能
 
@@ -37,9 +37,9 @@
 
 ## 开发与发布
 
+- [v1.6.6 发布与兼容记录](development/V166-ACCEPTANCE.md) · 任务失败提示、日志脱敏与 Compose 维护（待发布）。
 - [v1.6.5 发布与兼容记录](development/V165-ACCEPTANCE.md) · 转存失败恢复与暂存调度。
 - [v1.6.4 发布与兼容记录](development/V164-ACCEPTANCE.md) · 升级故障处理和独立 Compose 极小盘。
-- [v1.6.3 发布与兼容记录](development/V163-ACCEPTANCE.md) · 小盘首次安装和低配验收。
 
 - [贡献指南](../.github/CONTRIBUTING.md)
 - [仓库结构与维护规范](development/REPOSITORY.md)

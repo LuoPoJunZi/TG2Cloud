@@ -254,6 +254,23 @@ class RepositoryContractTests(unittest.TestCase):
         docs = (ROOT / ".github/workflows/docs.yml").read_text(encoding="utf-8")
         self.assertIn("-p test_repository.py", docs)
 
+    def test_vps_installer_triggers_match_standalone_cli_tests_and_python_digest_docs_sync(self):
+        workflow = (ROOT / ".github/workflows/vps-installer.yml").read_text(encoding="utf-8")
+        covered_by_globs = {"test_feature.py", "test_http.py", "test_scope.py", "test_users.py", "test_naming_preview.py"}
+        for name in checks.CLI_TESTS:
+            if name in covered_by_globs or name.startswith(("test_lan", "test_compose")):
+                continue
+            with self.subTest(test_file=name):
+                self.assertEqual(workflow.count(f'      - "tests/{name}"'), 2)
+
+        dockerfile = (ROOT / "packaging/Dockerfile").read_text(encoding="utf-8")
+        match = re.search(r"(?m)^FROM (python:3\.12-slim-trixie@sha256:[0-9a-f]{64})\s*$", dockerfile)
+        self.assertIsNotNone(match)
+        python_ref = match[1]
+        for rel in ("docs/ARCHITECTURES.md", "docs/第三方组件说明.md"):
+            with self.subTest(doc=rel):
+                self.assertIn(python_ref, (ROOT / rel).read_text(encoding="utf-8"))
+
     def test_repository_ci_checks_every_change_without_build_or_write_permissions(self):
         workflow = (ROOT / ".github/workflows/repository.yml").read_text(encoding="utf-8")
         for text in ("  workflow_dispatch:", "  push:", "  pull_request:",

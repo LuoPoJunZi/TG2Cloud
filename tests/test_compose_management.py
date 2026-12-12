@@ -425,6 +425,22 @@ class ResourceAndControlTests(unittest.TestCase):
             self.assertFalse(destination.exists())
             self.assertEqual(source.read_bytes(), b"synthetic-archive")
 
+    def test_scheduler_state_restores_sidecars_on_query_error_and_rejects_symlink(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            data_dir = root / "data"
+            data_dir.mkdir()
+            db_path = data_dir / "tg2cloud.db"
+            with closing(sqlite3.connect(db_path)):
+                pass
+            db_stat = db_path.stat()
+            with patch.object(lifecycle.backup, "_restore_sidecar_ownership") as restore, self.assertRaises(sqlite3.OperationalError):
+                lifecycle.scheduler_state(root)
+            restore.assert_called_once_with(db_path, db_stat.st_uid, db_stat.st_gid)
+
+            with patch.object(Path, "is_symlink", autospec=True, side_effect=lambda p: p == db_path), self.assertRaisesRegex(ValueError, "安全"):
+                lifecycle.scheduler_state(root)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -64,20 +64,88 @@ FAILURE_MESSAGES = {
     "network": "传输连接或验证失败；已保留任务信息供重试",
 }
 
-_SAFE_MESSAGES = frozenset((*FAILURE_MESSAGES.values(), *SourceTemporaryError.MESSAGES.values(), "本地文件不可访问；请检查磁盘"))
+_SAFE_MESSAGES = frozenset((
+    *FAILURE_MESSAGES.values(),
+    *SourceTemporaryError.MESSAGES.values(),
+    "REMOTE_REVIEW: " + FAILURE_MESSAGES["remote_conflict"],
+    "REMOTE_REVIEW: 远端文件归属待核对；保留本地与远端文件",
+    str(DownloadStalledError()),
+    "本地文件不可访问；请检查磁盘",
+    "未记录具体错误",
+    "重启后无法清理不完整文件",
+    "下载重试次数已经用完",
+    "流式传输重试次数已经用完；使用 /retry 可重新开始",
+    "上传重试次数已经用完；本地完整文件已保留",
+    "任务接收后 WebDAV 基础目录变化；保留文件并停止自动恢复，请核对配置",
+    "远端正式文件和 VPS 本地副本都无法确认，已停止自动操作",
+    "远端正式文件不存在，保留本地副本并重新上传",
+    "数据库记录的本地完整文件不存在",
+    "远端已接收，但 VPS 本地文件暂时无法清理",
+    "来源消息或附件暂不可读；可能已删除或不再包含附件，请核对原消息",
+    "个人监听账号授权失效；请在 tg2cloud 的监听管理中重新登录",
+    "来源用户名、聊天 ID 或邀请链接无效或已失效；请核对后重新填写",
+    "Telegram 拒绝读取此附件；请核对来源权限，本程序不会绕过服务端拒绝",
+    "监听账号尚未加入来源，或没有读取权限；请先在该个人账号中加入并核对权限",
+    "连接 Telegram 失败或超时；请检查 VPS 网络后重试，来源尚未添加",
+    "无法解析来源；请填写当前个人账号已加入的 @用户名、聊天 ID 或有效链接",
+    "来源核验未完成；请检查监听账号与来源后重试，未显示内部错误或凭据",
+    "来源不是已加入且可访问的频道或群组",
+    "无法确认账号仍在来源中；停止接收",
+    "账号已退出或不能读取此来源",
+    "无法确认来源成员权限",
+    "监听账号未连接或任务归属不匹配",
+    "监听授权已停用或读取身份变化，请重新授权后手动重试",
+    "来源身份不一致",
+    "监听连接已变化；请重新核验附件",
+    "监听来源不可访问，请检查来源或账号状态",
+    "来源附件已变化；停止原任务，避免下载错误文件",
+    "未核验的监听附件不能下载",
+    "监听连接已变化；停止下载，不切换读取身份",
+    "任务已取消；停止监听下载",
+    "监听连接已变化；忽略旧请求错误，请重新核验任务",
+    "监听任务无法取得匹配的管理员读取身份",
+    "未登录；请先在 Linux 终端授权",
+    "授权失效或个人账号不匹配",
+    "来源保存根目录已变化；来源已暂停，请核对并恢复原 Bot 保存配置",
+    "来源已登记并暂停；目录创建未完成，请检查网关连接、权限和保存目录后重试",
+    "尚未加入该来源；请先在个人 Telegram 中申请加入",
+))
+_SAFE_PATTERNS = (
+    re.compile(r"Telegram 限流，需等待至少 \d+ 秒；已记录账号冷却"),
+    re.compile(r"Telegram 限流，请等待 \d+ 秒后重试；账号冷却期间不会接收新任务"),
+    re.compile(r"本地文件大小错误：\d+ != \d+(?:；且无法清理本地文件)?"),
+)
 
 
-def safe_failure(error: BaseException | str) -> str:
-    """Never persist/forward external stderr, URLs, tokens or passwords."""
+def _atomic_safe_failure(error: BaseException | str) -> str:
     if isinstance(error, DownloadStalledError):
         return str(error)
     if isinstance(error, SourceTemporaryError):
         return SourceTemporaryError.MESSAGES[error.kind]
-    if isinstance(error, str) and error in _SAFE_MESSAGES:
-        return error
+    if isinstance(error, str):
+        if error in _SAFE_MESSAGES or any(pattern.fullmatch(error) for pattern in _SAFE_PATTERNS):
+            return error
+        if error.startswith("远端已接收，但 VPS 本地文件暂时无法清理："):
+            return "远端已接收，但 VPS 本地文件暂时无法清理"
+        size_cleanup = re.fullmatch(r"(本地文件大小错误：\d+ != \d+)；且无法清理：[\s\S]+", error)
+        if size_cleanup:
+            return f"{size_cleanup[1]}；且无法清理本地文件"
     kind = failure_kind(error)
     prefix = "REMOTE_REVIEW: " if kind == "remote_conflict" else ""
     return prefix + FAILURE_MESSAGES[kind]
+
+
+def safe_failure(error: BaseException | str) -> str:
+    """Never persist/forward external stderr, URLs, tokens or passwords."""
+    if isinstance(error, str):
+        if error.startswith("下载重试次数已经用完；"):
+            return "下载重试次数已经用完；" + _atomic_safe_failure(error.removeprefix("下载重试次数已经用完；"))
+        if error.startswith("流式传输重试次数已经用完；") and error.endswith("；使用 /retry 可重新开始"):
+            inner = error.removeprefix("流式传输重试次数已经用完；").removesuffix("；使用 /retry 可重新开始")
+            return f"流式传输重试次数已经用完；{_atomic_safe_failure(inner)}；使用 /retry 可重新开始"
+        if error.startswith("检查已接收的远端文件失败："):
+            return "检查已接收的远端文件失败：" + _atomic_safe_failure(error.removeprefix("检查已接收的远端文件失败："))
+    return _atomic_safe_failure(error)
 
 def needs_review(task: dict) -> bool:
     return task.get("failure_kind") == "remote_conflict" or str(task.get("error") or "").startswith(
