@@ -2,7 +2,7 @@
 
 ## TG2Cloud v1.6.6
 
-v1.6.6 待发布。任务详情保留下载停滞、监听限流和重试耗尽的具体原因。清理失败时，日志和新增错误记录隐藏本地路径。独立 Compose 查询调度状态出错后也会恢复 SQLite 旁文件属主。加入 v1.6.5 双网关可信升级基线，数据库沿用 schema 3。见[本版记录](docs/development/V166-ACCEPTANCE.md)。
+2026-12-12，[v1.6.6 正式版](https://github.com/LuoPoJunZi/TG2Cloud/releases/tag/v1.6.6)发布源码。2026-12-13 核验双架构镜像和两套 Compose 部署包。任务详情保留下载停滞、监听限流和重试耗尽的具体原因。清理失败时，日志和新增错误记录隐藏本地路径。独立 Compose 查询调度状态出错后也会恢复 SQLite 旁文件属主。加入 v1.6.5 双网关可信升级基线，数据库沿用 schema 3。见[本版记录](docs/development/V166-ACCEPTANCE.md)。
 
 ## TG2Cloud v1.6.5
 
