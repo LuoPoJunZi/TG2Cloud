@@ -2,7 +2,7 @@
 
 ## TG2Cloud v1.6.7
 
-v1.6.7 待发布。失败保留新增定时与智能清理，默认手动，支持预览、固定副本和查看记录。优化暂存预算、状态查询、监听消息入库与恢复。加入 v1.6.6 双网关可信升级基线，沿用 schema 3。见[本版记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/docs/development/V167-ACCEPTANCE.md)与[仓库完整更新记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/CHANGELOG.md)。
+2026-12-14，[v1.6.7 正式版](https://github.com/LuoPoJunZi/TG2Cloud/releases/tag/v1.6.7)已发布，源码、双架构镜像与两套 Compose 包已核验。失败保留新增定时与智能清理，默认手动，支持预览、固定副本和查看记录。优化暂存预算、状态查询、监听消息入库与恢复。加入 v1.6.6 双网关可信升级基线，沿用 schema 3。见[本版记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/docs/development/V167-ACCEPTANCE.md)与[仓库完整更新记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/CHANGELOG.md)。
 
 ## TG2Cloud v1.6.6
 
