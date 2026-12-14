@@ -19,19 +19,20 @@ STATE_LABELS = {
     "cancelled": "已取消",
 }
 
-LOCAL_STATES = (
-    "reserved", "downloading", "downloaded", "waiting_upload", "uploading",
-    "verifying", "finalizing", "cleanup_pending", "upload_failed_retained",
-    "verification_failed_retained",
-)
 GROWING_STATES = ("reserved", "downloading")
+ACTIVE_LOCAL_STATES = (
+    *GROWING_STATES, "downloaded", "waiting_upload", "uploading",
+    "verifying", "finalizing", "cleanup_pending",
+)
+RETAINED_FAILED_STATES = ("upload_failed_retained", "verification_failed_retained")
+LOCAL_STATES = (*ACTIVE_LOCAL_STATES, *RETAINED_FAILED_STATES)
 # Resource-window demand excludes terminal history, but local budget accounting
 # still uses LOCAL_STATES above, including retained upload/verification failures.
 SCHEDULING_STATES = (
     "queued", "reserved", "downloading", "streaming", "downloaded",
     "waiting_upload", "cleanup_pending", "uploading", "verifying", "finalizing",
 )
-FAILED_STATES = ("download_failed", "upload_failed_retained", "verification_failed_retained")
+FAILED_STATES = ("download_failed", *RETAINED_FAILED_STATES)
 
 # Persisted state changes must follow one of these edges. Self-transitions are
 # accepted by ``can_transition`` so a retry may refresh fields without first

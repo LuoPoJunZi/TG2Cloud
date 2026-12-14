@@ -74,6 +74,8 @@ async def ask(owner, event, action, prompt):
     actor = current_user(owner.settings.allowed_user_id)
     interactions(owner)[actor] = (time.monotonic() + 300, action)
     back = ("source", action[1]) if action[0] == "tools-name" else ("listen",) if action[0] == "add" else ("view", action[1]) if action[0] == "rename" else ("settings",)
+    if action[0] == "retention-hours":
+        back = ("retention", "home")
     await output(event, prompt + "\n5 分钟内回复文本。发送附件仍正常转存。",
                  [[token_button(owner, actor, "取消填写", ("cancelinput", back))]])
 
@@ -136,7 +138,7 @@ async def submit(owner, actor, plan_id, revision):
 
 async def pending(owner, event, after=0):
     actor = current_user(owner.settings.allowed_user_id)
-    plans = store(owner).pending(actor, after)
+    plans, has_more = store(owner).pending_page(actor, after)
     buttons = [
         [
             token_button(
@@ -148,7 +150,7 @@ async def pending(owner, event, after=0):
         ]
         for p in plans
     ]
-    if len(plans) == 10:
+    if has_more:
         buttons.append(
             [token_button(owner, actor, "下一页", ("pending", plans[-1]["id"]))]
         )
@@ -185,11 +187,12 @@ async def settings(owner, event):
             token_button(owner, actor, "修正记录", ("feedback",)),
         ],
     ]
-    navigation = []
     if actor == owner.settings.allowed_user_id:
-        navigation.append(token_button(owner, actor, "目录别名管理", ("aliases",)))
-    navigation.append(Button.inline("返回系统状态", data=b"menu:home"))
-    rows.append(navigation)
+        rows.append([
+            token_button(owner, actor, "目录别名管理", ("aliases",)),
+            token_button(owner, actor, "失败保留管理", ("retention", "home")),
+        ])
+    rows.append([Button.inline("返回系统状态", data=b"menu:home")])
     await output(
         event,
         "转存设置\n确认模式："
@@ -241,7 +244,7 @@ async def source_card(owner, event, source_id):
     actor = current_user(owner.settings.allowed_user_id)
     owner.listener.require_admin(actor)
     repo = store(owner)
-    s = repo.source(actor, source_id)
+    s, stats = repo.source_overview(actor, source_id)
     sid, rev = s["id"], s["revision"]
     buttons = [
         [
@@ -272,37 +275,25 @@ async def source_card(owner, event, source_id):
     if "目录创建未完成" in s["status"]:
         buttons.append([token_button(owner, actor, "重试创建目录", ("source-directory-retry", sid, rev))])
     buttons.append([token_button(owner, actor, "命名规则历史与撤销", ("history", sid))])
+    from tg2cloud.listening.management import destination
     from tg2cloud.telegram.editor import MODES, rule_summary
 
-    stats = {
-        r[0]: r[1]
-        for r in owner.db._conn.execute(
-            "SELECT result,count(*) FROM listener_events WHERE source=? GROUP BY result",
-            (sid,),
-        )
-    }
-    counts = owner.db._conn.execute(
-        "SELECT count(*),COALESCE(sum(is_attachment),0),COALESCE(sum(matched),0) FROM listener_events WHERE source=?",
-        (sid,),
-    ).fetchone()
-    waiting = owner.db._conn.execute(
-        "SELECT count(*) FROM transfer_plans WHERE source=? AND status='pending' AND expires>?",
-        (sid, time.time()),
-    ).fetchone()[0]
-    from tg2cloud.listening.management import destination
     try:
         directory_preview = destination(owner, actor, s)
     except ValueError:
         directory_preview = "目录绑定待核对，请检查保存目录"
     wait_summary = owner.listener.wait_summary(source_id=sid)
-    summary = f"收到 {counts[0]} · 附件 {counts[1]} · 匹配 {counts[2]} · 跳过 {counts[0] - counts[2]} · 待确认 {waiting} · 入队 {stats.get('已入队', 0)}"
+    summary = (
+        f"收到 {stats.received} · 附件 {stats.attachments} · 匹配 {stats.matched} "
+        f"· 跳过 {stats.received - stats.matched} · 待确认 {stats.waiting} · 入队 {stats.results.get('已入队', 0)}"
+    )
     await output(
         event,
         f"来源 #{sid}：{s['title']}\n启用从当前时点开始，暂停期间不补抓；重启补拉最多 6 小时。\n状态：{s['status']}\n规则版本：{rev}\n模式：{'确认后转存' if s['config']['confirmation'] else '自动转存'}"
         f"\n目录：{description(s['config'])}\n视频保存预览：{directory_preview}\n"
         + rule_summary(s['config']['rules'], compact=True) + "\n命名：" + MODES[s['config']['profile']['mode']]
         + ("\n" + wait_summary if wait_summary else "")
-        + f"\n{summary}\n最近接收：" + ("；".join(f"{key} {value}" for key, value in stats.items()) or "暂无记录"),
+        + f"\n{summary}\n最近接收：" + ("；".join(f"{key} {value}" for key, value in stats.results.items()) or "暂无记录"),
         buttons,
     )
 
@@ -343,6 +334,14 @@ async def callback(owner, event):
         interactions(owner).pop(current_user(owner.settings.allowed_user_id), None)
         await settings(owner, event)
         return True
+    if raw == b"menu:retention-history":
+        from tg2cloud.telegram import retention
+        if current_user(owner.settings.allowed_user_id) != owner.settings.allowed_user_id:
+            await event.answer("此功能仅限管理员。", alert=True)
+            return True
+        await event.answer()
+        await retention.callback(owner, event, ("history",))
+        return True
     if not raw.startswith(b"planui:"):
         return False
     actor = current_user(owner.settings.allowed_user_id)
@@ -379,7 +378,10 @@ async def callback(owner, event):
             owner.listener.require_admin(actor)
         if action in {"listen", "settings", "source", "pending", "view"}:
             interactions(owner).pop(actor, None)
-        if action == "listen-tool":
+        if action == "retention":
+            from tg2cloud.telegram import retention
+            await retention.callback(owner, event, args)
+        elif action == "listen-tool":
             from tg2cloud.telegram import listening_tools
             await listening_tools.callback(owner, event, args)
         elif action == "editor":
@@ -536,18 +538,7 @@ async def callback(owner, event):
                 repo.edit(actor, args[0], args[1], directory_alias=args[2]),
             )
         elif action in {"batch-approve", "batch-directory", "batch-name"}:
-            p = repo.get(actor, args[0])
-            if not p["batch"] or p["revision"] != args[1] or p["status"] != "pending":
-                raise ValueError("批次已变化或不可用")
-            ids = [
-                (r["id"], r["revision"])
-                for r in owner.db._conn.execute(
-                    "SELECT id,revision FROM transfer_plans WHERE owner=? AND batch=? AND status='pending' AND expires>? ORDER BY id LIMIT 21",
-                    (actor, p["batch"], time.time()),
-                )
-            ]
-            if len(ids) > 20:
-                raise ValueError("批次超过 20 项，请逐项处理")
+            ids = repo.pending_batch(actor, args[0], args[1])
             if action == "batch-approve":
                 good = 0
                 for pid, rev in ids:
@@ -563,7 +554,7 @@ async def callback(owner, event):
                 )
             else:
                 if action == "batch-directory":
-                    await output(event, "选择本批次已授权目录：", [[token_button(owner, actor, alias, ("batch-set-directory", ids, alias))] for alias in repo.directories(actor)] + [[token_button(owner, actor, "返回计划详情", ("view", p["id"]))]])
+                    await output(event, "选择本批次已授权目录：", [[token_button(owner, actor, alias, ("batch-set-directory", ids, alias))] for alias in repo.directories(actor)] + [[token_button(owner, actor, "返回计划详情", ("view", args[0]))]])
                 else:
                     await ask(owner, event, (action, ids), "发送新的共同主题（各成员集数、章节和扩展名保留）。")
         elif action == "batch-set-directory":
@@ -707,6 +698,10 @@ async def text(owner, event, value):
         )
         if len(value) > 8192:
             raise ValueError("文本过长")
+        if action == "retention-hours":
+            from tg2cloud.telegram import retention
+            await retention.hours_input(owner, event, args[0], value)
+            return True
         if action == "tools-name":
             from tg2cloud.telegram import listening_tools
             await listening_tools.name_input(owner, event, args, value)

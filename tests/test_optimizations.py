@@ -490,6 +490,16 @@ class OptimizationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.db.get(task["id"])["state"], "queued")
         self.assertIn("共享上传窗口", self.db.get(task["id"])["wait_reason"])
 
+    async def test_stream_window_rechecked_after_admission(self) -> None:
+        self.service.download_window.value = 2
+        self.service.upload_window.value = 1
+        self.service._download_one = AsyncMock()
+        first, second = (self.task(message_id=i, size=self.settings.local_budget_bytes + 1) for i in (1, 2))
+        await self.service._start_downloads()
+        self.assertEqual(self.db.get(first["id"])["transfer_mode"], "stream")
+        self.assertEqual(self.db.get(second["id"])["state"], "queued")
+        self.assertIn("共享上传窗口", self.db.get(second["id"])["wait_reason"])
+
     async def test_active_stream_prevents_extra_local_upload(self) -> None:
         stream = self.task(message_id=1)
         self.db.update(stream["id"], transfer_mode="stream", state="streaming")

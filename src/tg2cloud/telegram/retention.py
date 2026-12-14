@@ -1,0 +1,217 @@
+"""Administrator-only retention controls using the existing one-use Bot buttons."""
+from __future__ import annotations
+
+import itertools
+import shutil
+import time
+from dataclasses import replace
+from datetime import datetime, timezone
+
+from telethon import Button
+
+from tg2cloud.domain.actors import current_user
+from tg2cloud.persistence.retention import MODES, REASONS
+from tg2cloud.telegram import planning
+from tg2cloud.telegram.views import format_bytes
+from tg2cloud.transfer import retention
+
+PAGE_SIZE = 6
+
+
+def _admin(owner):
+    actor = current_user(owner.settings.allowed_user_id)
+    planning.store(owner).authorize(actor, admin=True)
+    return actor
+
+
+def button(owner, label, *args):
+    return planning.token_button(owner, _admin(owner), label, ("retention", *args))
+
+
+def _back(owner):
+    return [button(owner, "返回失败保留管理", "home")]
+
+
+def _summary(policy):
+    return (f"清理模式：{MODES[policy.mode]}\n保留时间：{policy.hours} 小时\n"
+            f"自动清理通知：{'开启' if policy.notify else '关闭'}")
+
+
+async def home(owner, event, notice=""):
+    policy = owner.db.retention.policy(_admin(owner))
+    now = time.time()
+    level = retention.pressure(owner.settings) if policy.mode == "smart" else ""
+    count = size = eligible = expired = 0
+    for copy in retention.copies(owner, now):
+        count += 1
+        size += copy.size
+        if not copy.blocked:
+            eligible += copy.size
+        if retention.due(copy, policy, level, now):
+            expired += copy.size
+    text = ("失败保留管理\n\n" + _summary(policy)
+            + f"\n失败保留：{count} 项 · {format_bytes(size)}\n可手动清理：{format_bytes(eligible)}"
+            + f"\n预计可自动清理：{format_bytes(expired)}\n\n仅管理你的手动转存和监听任务。"
+            "\n永久保留、远端待核对和重试中的任务会跳过。")
+    if notice:
+        text = notice + "\n\n" + text
+    await planning.output(event, text, [
+        [button(owner, "清理模式", "modes"), button(owner, "保留时间", "hours")],
+        [button(owner, "查看文件", "files", 0), button(owner, "立即清理", "preview")],
+        [button(owner, "清理记录", "history"), button(owner, "关闭通知" if policy.notify else "开启通知",
+                                                   "notify", policy.revision)],
+        [planning.token_button(owner, _admin(owner), "返回转存设置", ("settings",))],
+    ])
+
+
+async def _offer(owner, event, policy):
+    text = "确认启用自动清理\n\n" + _summary(policy) + "\n每 30 分钟检查一次，优先清理最早失败的副本。"
+    if policy.mode == "smart":
+        text += (f"\n可用空间低于 20% 时保留 {min(policy.hours, 6)} 小时，低于 10% 或触及磁盘安全线时保留 1 小时。"
+                 "空间恢复后停止提前清理。")
+    text += ("\n\n范围包括你已有的失败副本。仅删除 VPS 本地文件，保留任务记录和远端文件。"
+             "原消息消失后可能无法找回，请先将重要文件设为永久保留。")
+    await planning.output(event, text, [
+        [button(owner, "确认启用", "save", policy)], _back(owner),
+    ])
+
+
+async def _save(owner, event, policy):
+    saved = owner.db.retention.save(
+        _admin(owner), policy.revision, mode=policy.mode, hours=policy.hours, notify=policy.notify,
+    )
+    await home(owner, event, "设置已保存。" if saved else "设置已变化，请重新选择。")
+
+
+async def _files(owner, event, page):
+    now = time.time()
+    offset = page * PAGE_SIZE
+    items = list(itertools.islice(retention.copies(owner, now), offset, offset + PAGE_SIZE + 1))
+    lines = ["失败保留文件", "点击任务查看详情，可设置永久保留。"]
+    rows = []
+    for item in items[:PAGE_SIZE]:
+        age = max(0, int((now - item.failed_at) / 3600))
+        lines.append(f"#{item.task_id} · {format_bytes(item.size)} · 已保留 {age} 小时 · {item.blocked or '可清理'}")
+        rows.append([Button.inline(f"#{item.task_id} {item.name[:30]}", data=f"task:view:{item.task_id}".encode())])
+    if not items:
+        lines.append("本页暂无保留文件。")
+    nav = []
+    if page:
+        nav.append(button(owner, "上一页", "files", page - 1))
+    if len(items) > PAGE_SIZE:
+        nav.append(button(owner, "下一页", "files", page + 1))
+    if nav:
+        rows.append(nav)
+    await planning.output(event, "\n".join(lines), rows + [_back(owner)])
+
+
+async def _history(owner, event):
+    lines = ["最近清理记录"]
+    for task_id, stamp, info in owner.db.retention.history(_admin(owner)):
+        size = format_bytes(info["bytes"]) if info["bytes"] is not None else "大小未记录"
+        lines.append(f"{datetime.fromtimestamp(stamp, timezone.utc).astimezone():%m-%d %H:%M} · #{task_id} · {size} · {REASONS[info['reason']]}")
+    if len(lines) == 1:
+        lines.append("暂无清理记录。")
+    await planning.output(event, "\n".join(lines), [_back(owner)])
+
+
+def _result(owner, result):
+    reasons = "、".join(REASONS[key] for key in result.reasons)
+    remaining = sum(1 for _ in retention.copies(owner, time.time()))
+    free = shutil.disk_usage(owner.settings.download_dir).free
+    return ("失败保留清理结果\n\n"
+            + (f"清理原因：{reasons}\n" if reasons else "")
+            + f"已清理：{result.count} 项 · {format_bytes(result.size)}\n未完成：{result.skipped} 项"
+            + f"\n剩余保留：{remaining} 项\n磁盘可用：{format_bytes(free)}")
+
+
+async def notify(owner, result):
+    await owner.client.send_message(
+        owner.settings.allowed_user_id, _result(owner, result),
+        buttons=[[Button.inline("查看清理记录", data=b"menu:retention-history")]], parse_mode=None,
+    )
+
+
+async def callback(owner, event, args):
+    actor = _admin(owner)
+    planning.interactions(owner).pop(actor, None)
+    action, *values = args
+    store = owner.db.retention
+    policy = store.policy(actor)
+    if action == "home":
+        await home(owner, event)
+    elif action == "modes":
+        await planning.output(event, "清理模式\n\n" + _summary(policy)
+                              + "\n手动模式关闭自动清理。定时模式按保留时间清理，智能模式额外考虑磁盘余量。",
+                              [[button(owner, label, "mode", mode, policy.revision)] for mode, label in MODES.items()]
+                              + [_back(owner)])
+    elif action == "hours":
+        rows = [[button(owner, f"{h} 小时", "duration", h, policy.revision) for h in pair]
+                for pair in ((1, 6), (12, 24), (48, 72))]
+        await planning.output(event, f"当前保留时间：{policy.hours} 小时", rows + [
+            [button(owner, "自定义", "custom", policy.revision)], _back(owner),
+        ])
+    elif action == "custom":
+        await planning.ask(owner, event, ("retention-hours", values[0]), "请输入保留小时数（1 至 720 的整数）。")
+    elif action in {"mode", "duration", "notify"}:
+        if values[-1] != policy.revision:
+            await home(owner, event, "设置已变化，请重新选择。")
+            return
+        if action == "mode":
+            policy = replace(policy, mode=values[0])
+        elif action == "duration":
+            policy = replace(policy, hours=values[0])
+        else:
+            policy = replace(policy, notify=not policy.notify)
+        if policy.mode == "manual" or action == "notify":
+            await _save(owner, event, policy)
+        else:
+            await _offer(owner, event, policy)
+    elif action == "save":
+        await _save(owner, event, values[0])
+    elif action == "files":
+        await _files(owner, event, values[0])
+    elif action == "history":
+        await _history(owner, event)
+    elif action == "pin":
+        task_id, revision, enabled = values
+        if not store.protect(actor, task_id, revision, enabled):
+            await home(owner, event, "任务已变化，请刷新后重试。")
+            return
+        task = owner.db.get(task_id)
+        notice = "已设为永久保留，自动和批量清理都会跳过此任务。" if enabled else "已取消永久保留，后续清理将按当前策略执行。"
+        await planning.output(event, notice + "\n\n" + owner._format_task(task, verbose=True), owner._task_buttons(task))
+    elif action == "preview":
+        items = tuple(itertools.islice((item for item in retention.copies(owner, time.time()) if not item.blocked),
+                                      retention.BATCH))
+        if not items:
+            await home(owner, event, "没有可清理的失败副本。")
+            return
+        lines = [f"确认立即清理 {len(items)} 项 · {format_bytes(sum(item.size for item in items))}",
+                 f"本次忽略保留时间，最多清理 {retention.BATCH} 项，仅删除以下 VPS 本地副本。原消息消失后可能无法找回。请在 5 分钟内确认。"]
+        lines.extend(f"#{item.task_id} {item.name[:24]}" for item in items)
+        await planning.output(event, "\n".join(lines), [
+            [button(owner, "确认清理", "clean", policy.revision, items)], _back(owner),
+        ])
+    elif action == "clean":
+        revision, items = values
+        if policy.revision != revision:
+            await home(owner, event, "设置已变化，请重新预览。")
+            return
+        result = await retention.clean(owner, policy, confirmed=items)
+        await planning.output(event, _result(owner, result), [[button(owner, "查看清理记录", "history")], _back(owner)])
+
+
+async def hours_input(owner, event, revision, value):
+    actor = _admin(owner)
+    if not value.isascii() or not value.isdigit() or len(value) > 3 or not 1 <= int(value) <= 720:
+        await planning.output(event, "请填写 1 至 720 之间的整数小时。", [_back(owner)])
+        return
+    planning.interactions(owner).pop(actor, None)
+    policy = owner.db.retention.policy(actor)
+    if revision != policy.revision:
+        await home(owner, event, "设置已变化，请重新选择。")
+    elif policy.mode == "manual":
+        await _save(owner, event, replace(policy, hours=int(value)))
+    else:
+        await _offer(owner, event, replace(policy, hours=int(value)))

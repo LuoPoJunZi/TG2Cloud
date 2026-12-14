@@ -853,6 +853,17 @@ class RecoveryTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(ok)
         self.assertEqual(reason, "等待本地临时空间额度")
 
+    def test_resource_page_scans_retained_files_once_per_refresh(self):
+        path = self.local()
+        self.task(state="upload_failed_retained", local_path=str(path))
+        self.service.snapshot = None
+        with patch.object(sqlite_mod, "_confirmed_local_size", wraps=sqlite_mod._confirmed_local_size) as checked:
+            self.assertIn("失败保留", self.service._format_vps_resources())
+            self.assertEqual(checked.call_count, 1)
+            path.unlink()
+            self.assertNotIn("失败保留", self.service._format_vps_resources())
+            self.assertEqual(checked.call_count, 2)
+
     async def test_scheduling_short_circuits_explicit_stream_and_scans_retained_once(self):
         budget = 4096
         settings = replace(
@@ -927,6 +938,7 @@ class RecoveryTests(unittest.IsolatedAsyncioTestCase):
         self.db.update(oversized_req["id"], state="completed")
         self.db.update(direct_stream["id"], state="completed")
         service.download_tasks.clear()
+        service._stream_count = Mock(return_value=0)
         queued_normal: list[int] = []
         for idx in range(200, 225):
             qtask, _ = self.db.create_task(
@@ -948,6 +960,7 @@ class RecoveryTests(unittest.IsolatedAsyncioTestCase):
             await service._start_downloads()
 
         self.assertEqual(size_spy.call_count, retained_count)
+        self.assertLessEqual(service._stream_count.call_count, 1)
         for qid in queued_normal:
             row = self.db.get(qid)
             self.assertEqual(row["state"], "queued")

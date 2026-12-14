@@ -255,6 +255,82 @@ class ManagementTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(next_preview["found"], 2)
         self.listener.client.download_media.assert_not_awaited()
 
+    async def test_preview_queries_are_batched_and_preserve_duplicate_priority(self):
+        self.messages = [message(i) for i in range(1, 101)]
+        self.listener.client.get_messages.return_value = self.messages[:10]
+        for mid, actor in ((1, self.admin), (2, self.admin), (3, 99)):
+            self.db.create_task(chat_id=actor, message_id=mid, sender_id=actor,
+                                media_key=f"document:{1000 + mid}", file_name="test.mp4", file_size=100)
+        self.listener.journal(self.source, 1, "旧消息")
+        self.listener.journal(self.source, 4, "旧消息")
+        other = self.add_source(-1002)
+        self.listener.journal(other, 3, "其他来源")
+        before = self.db._conn.total_changes
+        for history in (True, False):
+            queries = []
+            self.db._conn.set_trace_callback(queries.append)
+            try:
+                if history:
+                    preview = await management.history_preview(self.owner, self.admin, self.source["id"], 1)
+                    self.assertEqual(preview["found"], 97)
+                    self.assertEqual(preview["skips"], {
+                        "重复文件（沿用原有去重规则）": 2, "已处理的消息（不自动重处理）": 1,
+                    })
+                else:
+                    with patch("tg2cloud.listening.service.verified_chat", new=AsyncMock()):
+                        rows = await self.listener.test(self.admin, self.source["id"])
+                    self.assertIn("重复事件", rows[0][2])
+                    self.assertIn("重复文件", rows[1][2])
+                    self.assertTrue(rows[2][1])
+                    self.assertTrue(rows[0][3]["filter_matched"])
+            finally:
+                self.db._conn.set_trace_callback(None)
+            self.assertEqual(self.db._conn.total_changes, before)
+            reads = [q for q in queries if "FROM tasks " in q or "FROM listener_events " in q]
+            self.assertEqual(len(reads), 2)
+
+    async def test_history_rechecks_new_duplicates_before_registration(self):
+        preview = await management.history_preview(self.owner, self.admin, self.source["id"], 1)
+        self.db.create_task(chat_id=self.admin, message_id=1, sender_id=self.admin,
+                            media_key="document:1001", file_name="test.mp4", file_size=100)
+        self.listener.journal(self.source, 2, "已处理")
+        self.assertEqual(await management.register_history(self.owner, self.admin, preview), 3)
+        self.assertEqual([p["message"] for p in self.repo.pending(self.admin)], [3, 4, 5])
+
+    async def test_source_card_counts_in_one_event_query(self):
+        preview = await management.history_preview(self.owner, self.admin, self.source["id"], 1)
+        await management.register_history(self.owner, self.admin, preview)
+        first = self.repo.pending(self.admin)[0]
+        self.repo.submit(self.admin, first["id"], first["revision"])
+        self.listener.journal(self.source, 10, "无附件")
+        self.listener.journal(self.source, 11, "大小不符", attachment=True)
+        queries = []
+        self.db._conn.set_trace_callback(queries.append)
+        try:
+            e = self.e()
+            await planning.source_card(self.owner, e, self.source["id"])
+            self.capture(e)
+        finally:
+            self.db._conn.set_trace_callback(None)
+        self.assertIn("收到 7 · 附件 6 · 匹配 5 · 跳过 2 · 待确认 4 · 入队 1", self.text)
+        self.assertEqual(len([q for q in queries if "FROM listener_events" in q]), 1)
+
+    async def test_ten_pending_plans_only_show_next_page_when_needed(self):
+        self.messages = [message(i) for i in range(1, 12)]
+        for _ in range(2):
+            preview = await management.history_preview(self.owner, self.admin, self.source["id"], 1)
+            await management.register_history(self.owner, self.admin, preview)
+        for more in (False, True):
+            if more:
+                preview = await management.history_preview(self.owner, self.admin, self.source["id"], 1)
+                await management.register_history(self.owner, self.admin, preview)
+            e = self.e()
+            await planning.pending(self.owner, e)
+            self.capture(e)
+            labels = [b.text for row in self.rows for b in row]
+            self.assertEqual("下一页" in labels, more)
+            self.assertEqual(sum(label.startswith("#") for label in labels), 10)
+
     async def test_history_timeout_and_scan_limit_are_explicit(self):
         self.messages = [message(i) for i in range(1, 103)]
         preview = await management.history_preview(self.owner, self.admin, self.source["id"], 24)

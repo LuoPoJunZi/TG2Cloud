@@ -11,7 +11,9 @@ from tg2cloud.domain.errors import (
     safe_failure,
 )
 from tg2cloud.domain.states import FAILED_STATES, STATE_LABELS
-from tg2cloud.monitoring.progress import dashboard_rates, sample_rate
+from tg2cloud.monitoring.observations import local_usage
+from tg2cloud.monitoring.progress import dashboard_rates, dashboard_tasks, sample_rate
+from tg2cloud.persistence.retention import CLEANED, drop_in_progress
 
 ORPHAN_CLEANUP_LIMIT = 100
 ORPHAN_CLEANUP_TTL_SECONDS = 5 * 60
@@ -173,6 +175,8 @@ class TaskViews:
                 Button.inline("最近任务", data=b"queue:1"),
             ]
         ]
+        if task.get("cancel_requested") and drop_in_progress(task):
+            return rows + [[Button.inline("返回菜单", data=b"menu:home")]]
         actions: list[Any] = []
         if task["state"] == "cancelled":
             actions.append(Button.inline("重新转存", data=f"task:restart:{task_id}".encode()))
@@ -199,6 +203,17 @@ class TaskViews:
             )
         if actions:
             rows.append(actions)
+        if (
+            task["state"] in {"upload_failed_retained", "verification_failed_retained"}
+            and task.get("local_path") and task.get("transfer_mode") != "stream"
+            and not task.get("cancel_requested") and task.get("sender_id") == self.settings.allowed_user_id
+        ):
+            from tg2cloud.telegram.retention import button
+            pinned = self.db.retention.pinned(task_id)
+            rows.append([
+                button(self, "取消永久保留" if pinned else "永久保留", "pin", task_id, task["updated_at"], not pinned),
+                button(self, "失败保留管理", "home"),
+            ])
         if not needs_review(task) and task["state"] not in {
             "completed",
             "confirmed",
@@ -266,7 +281,7 @@ class TaskViews:
                 f"发现 {scan.found} 项临时文件；{'完整' if scan.complete else '未完成'}\n")
 
     def _format_queue_task(self, task: dict[str, Any]) -> str:
-        label = self._state_label(task["state"])
+        label = self._task_label(task)
         if task.get("transfer_mode") == "stream" and task["state"] in FAILED_STATES:
             label = "流式传输失败"
         text = (
@@ -278,12 +293,17 @@ class TaskViews:
             speed = sample_rate(progress)
             percent = min(100, 100 * progress["bytes"] / max(1, task["file_size"]))
             text += f"\n传输进度：{percent:.1f}%｜{format_rate(speed)}"
-        elif task.get("wait_reason"):
+        elif task.get("wait_reason") and task["wait_reason"] != CLEANED:
             text += f"\n等待原因：{truncate_display(str(task['wait_reason']))}"
         return text
 
+    def _task_label(self, task):
+        if task["state"] == "cancelled" and task.get("wait_reason") == CLEANED:
+            return CLEANED
+        return self._state_label(task["state"])
+
     def _format_task(self, task: dict[str, Any], verbose: bool = False) -> str:
-        label = self._state_label(task["state"])
+        label = self._task_label(task)
         if task.get("transfer_mode") == "stream" and task["state"] in FAILED_STATES:
             label = "流式传输失败；无完整本地副本，远端路径记录已保留"
         text = (
@@ -300,7 +320,7 @@ class TaskViews:
                 text += "\n" + wait_summary
         reason = task.get("wait_reason")
         error = task.get("error")
-        if reason:
+        if reason and reason != CLEANED:
             text += f"\n等待原因：{reason}"
         if error:
             text += f"\n失败原因：{safe_failure(str(error))}"
@@ -373,9 +393,10 @@ class TaskViews:
         else:
             counts = self.db.counts()
             downloading = len(self.download_tasks)
-            uploading = len(self.upload_tasks) + self._stream_count()
+            tasks = dashboard_tasks(self)
+            uploading = len(self.upload_tasks) + self._stream_count(tasks)
             failed = self.db.weekly_failed_count()
-            download_rate, upload_rate = dashboard_rates(self, counts)
+            download_rate, upload_rate = dashboard_rates(self, counts, tasks=tasks)
             network_rate = self.snapshot.network_bytes_per_second if self._sample_fresh() else None
         queued = counts.get("queued", 0)
         return (
@@ -405,22 +426,12 @@ class TaskViews:
         )
         retained_line = ""
         try:
-            effective_local = getattr(self.db, "effective_local_bytes", None)
-            used_bytes = (
-                effective_local(download_dir=self.settings.download_dir)
-                if callable(effective_local)
-                else self.db.used_local_bytes()
-            )
-            used = used_bytes / 1024**3
+            usage = local_usage(self)
+            used = usage.used_bytes / 1024**3
             budget = self.settings.local_budget_bytes / 1024**3
             local = f"{used:.2f} / {budget:.2f} GB"
-            retained_usage = getattr(self.db, "retained_failure_usage", None)
-            if callable(retained_usage):
-                retained_bytes, retained_count = retained_usage(
-                    download_dir=self.settings.download_dir
-                )
-                if retained_bytes > 0 and retained_count > 0:
-                    retained_line = f"失败保留　{retained_bytes / 1024**3:.2f} GB（{retained_count} 项）\n"
+            if usage.retained_bytes > 0:
+                retained_line = f"失败保留　{usage.retained_bytes / 1024**3:.2f} GB（{usage.retained_count} 项）\n"
         except Exception:
             local = "--"
             self.log.exception("读取 TG2Cloud 本地额度失败")

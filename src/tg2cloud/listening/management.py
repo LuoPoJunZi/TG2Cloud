@@ -8,21 +8,21 @@ import secrets
 import time
 from datetime import datetime, timedelta, timezone
 
-from tg2cloud.domain.classification import directory as classified_directory
 from tg2cloud.domain.errors import needs_review
 from tg2cloud.domain.planning import PlanningError
-from tg2cloud.domain.source_directories import media_directory
 from tg2cloud.listening import account, rules
 from tg2cloud.listening.service import (
     AUTH_ERRORS,
     FLOOD_WAITS,
     CheckedSource,
     album_captions,
+    destination_preview,
     message_caption,
     source_error,
     verified_chat,
 )
-from tg2cloud.persistence.plans import Plans, trim_events
+from tg2cloud.persistence.inbox import event_room
+from tg2cloud.persistence.plans import Plans
 
 MAX_TEMPLATES = 8
 RECOVERY_BATCH = 5
@@ -53,16 +53,8 @@ def live(owner, actor, source_id, revision=None, client=None):
 
 
 def destination(owner, actor, source, *, kind="视频", mime="video/mp4", extension=".mp4"):
-    repo = repository(owner, actor)
-    cfg = source["config"]
-    relative = media_directory(cfg, kind=kind, mime=mime, extension=extension,
-                               base=owner.settings.cd2_target)
-    if relative is None:
-        relative = (repo.directory(actor, cfg["directory"])
-                    or cfg["profile"]["directory"]
-                    or classified_directory(owner.db.feature_settings(), time.time(),
-                                            kind=kind, mime=mime, extension=extension))
-    return "Bot 保存目录" + ("/" + relative if relative else "（无附加子目录）")
+    resolve = destination_preview(repository(owner, actor), actor, source, owner.settings.cd2_target)
+    return resolve(kind=kind, mime=mime, extension=extension)[1]
 
 
 def template_store(repo, actor):
@@ -184,13 +176,10 @@ async def retry_confirmed(owner, actor, source_id, revision, snapshots):
     return count
 
 
-def duplicate(owner, source, item):
-    c = owner.db._conn
-    if item["media_key"] and c.execute("SELECT 1 FROM tasks WHERE sender_id=? AND media_key=?",
-                                      (owner.settings.allowed_user_id, item["media_key"])).fetchone():
+def _duplicate_reason(item, known_media, seen_messages):
+    if item["media_key"] in known_media:
         return "重复文件（沿用原有去重规则）"
-    if c.execute("SELECT 1 FROM listener_events WHERE account=? AND chat=? AND message=?",
-                 (source["account"], source["chat"], item["message_id"])).fetchone():
+    if item["message_id"] in seen_messages:
         return "已处理的消息（不自动重处理）"
     return ""
 
@@ -225,7 +214,7 @@ async def history_preview(owner, actor, source_id, hours):
         raise PlanningError(source_error(exc)) from None
     live(owner, actor, source_id, source["revision"], client)
     captions = album_captions(messages)
-    candidates, counts = [], {}
+    previews, counts = [], {}
     now = time.time()
     for message in messages:
         if not cutoff.timestamp() <= message.date.timestamp() <= now - 2:
@@ -234,8 +223,12 @@ async def history_preview(owner, actor, source_id, hours):
         if message.chat_id != source["chat"]:
             counts["消息不属于此来源"] = counts.get("消息不属于此来源", 0) + 1
             continue
-        item, matched, reason, naming = owner.listener.preview(source, message, message_caption(message, captions))
-        skip = duplicate(owner, source, item) or ("" if matched else reason)
+        previews.append(owner.listener.preview(source, message, message_caption(message, captions)))
+
+    known_media, seen_messages = repository(owner, actor).known_items(actor, source, (p[0] for p in previews))
+    candidates = []
+    for item, matched, reason, naming in previews:
+        skip = _duplicate_reason(item, known_media, seen_messages) or ("" if matched else reason)
         if skip:
             counts[skip] = counts.get(skip, 0) + 1
         else:
@@ -256,16 +249,17 @@ async def register_history(owner, actor, preview):
     created = 0
     with repo.transaction(actor, admin=True):
         source = live(owner, actor, preview["source"], preview["revision"], preview["client"])
+        remaining = 0
         for candidate in preview["candidates"]:
             item = candidate["item"]
             if item["chat_id"] != source["chat"]:
                 raise PlanningError("预览附件不属于此来源；本批未登记。")
-            if duplicate(owner, source, item):
+            # A file can arrive after the preview. Recheck inside the registration transaction.
+            if _duplicate_reason(item, *repo.known_items(actor, source, [item])):
                 continue
-            if repo.c.execute("SELECT count(*) FROM listener_events").fetchone()[0] >= 20000:
-                trim_events(repo.c, limit=20000, batch=1000)
-            if (owner.db.count_states(("queued", "reserved", "downloading", "streaming")) >= 100
-                    or repo.c.execute("SELECT count(*) FROM listener_events").fetchone()[0] >= 20000):
+            if not remaining:
+                remaining = event_room(repo.c)
+            if not remaining or owner.db.count_states(("queued", "reserved", "downloading", "streaming")) >= 100:
                 raise PlanningError("接收队列或记录达到上限；本批未登记，请先处理现有任务。")
             _plan, fresh = repo.create(actor, item, candidate["naming"],
                                       identity=f"listener:{source['account']}", source=source["id"],
@@ -273,6 +267,7 @@ async def register_history(owner, actor, preview):
                                       target_base=owner.settings.cd2_target,
                                       batch=f"history:{source['id']}:{item['group'] or item['message_id']}")
             created += int(fresh)
+            remaining -= int(fresh)
     # Always enter the existing approval flow, even for an automatic source.
     # Its final action revalidates each actual attachment via CheckedSource.
     return created

@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import time
 from contextlib import contextmanager
+from dataclasses import dataclass
 
 from tg2cloud.domain.classification import safe_directory
 from tg2cloud.domain.planning import PlanningError, corrected_name, profile
@@ -17,9 +18,22 @@ from tg2cloud.domain.source_directories import (
     media_directory,
 )
 from tg2cloud.listening.rules import validate
+from tg2cloud.persistence.inbox import trim_events
+
+__all__ = ["MAINTENANCE_BATCH", "PENDING_PAGE_SIZE", "TTL", "Plans", "SourceStats", "create_schema", "trim_events"]
 
 TTL = 7 * 86400
 MAINTENANCE_BATCH = 500
+PENDING_PAGE_SIZE = 10
+
+
+@dataclass(frozen=True)
+class SourceStats:
+    received: int
+    attachments: int
+    matched: int
+    waiting: int
+    results: dict[str, int]
 
 
 def create_schema(c):
@@ -145,6 +159,13 @@ class Plans:
                 (alias, safe_directory(path), json.dumps(owners)),
             )
 
+    def source_ids(self, actor):
+        self.authorize(actor, admin=True)
+        with self.db._lock:
+            return [row[0] for row in self.c.execute(
+                "SELECT id FROM listener_sources WHERE deleted=0 ORDER BY id LIMIT 32"
+            )]
+
     def sources(self, actor):
         self.authorize(actor, admin=True)
         return [
@@ -162,6 +183,51 @@ class Plans:
         if not row:
             raise PlanningError("来源不存在")
         return dict(row) | {"config": json.loads(row["config"])}
+
+    def source_overview(self, actor, source_id):
+        with self.db._lock:
+            source = self.source(actor, source_id)
+            rows = self.c.execute(
+                "SELECT result, count(*), sum(is_attachment), sum(matched) "
+                "FROM listener_events WHERE source=? GROUP BY result ORDER BY result",
+                (source_id,),
+            ).fetchall()
+            waiting = self.c.execute(
+                "SELECT count(*) FROM transfer_plans WHERE source=? AND status='pending' AND expires>?",
+                (source_id, time.time()),
+            ).fetchone()[0]
+        results = {result: count for result, count, _, _ in rows}
+        return source, SourceStats(
+            received=sum(results.values()), attachments=sum(row[2] for row in rows),
+            matched=sum(row[3] for row in rows), waiting=waiting, results=results,
+        )
+
+    def known_items(self, actor, source, items):
+        """Read a bounded preview batch, scoped like the existing task and event keys."""
+        self.authorize(actor, admin=True)
+        media_keys = set()
+        message_ids = set()
+        for item in items:
+            if item["media_key"]:
+                media_keys.add(item["media_key"])
+            message_ids.add(item["message_id"])
+        if not message_ids:
+            return set(), set()
+        with self.db._lock:
+            media = set()
+            if media_keys:
+                placeholders = ",".join("?" for _ in media_keys)
+                media = {row[0] for row in self.c.execute(
+                    f"SELECT media_key FROM tasks WHERE sender_id=? AND media_key IN ({placeholders})",  # nosec B608
+                    (actor, *media_keys),
+                )}
+            placeholders = ",".join("?" for _ in message_ids)
+            events = {row[0] for row in self.c.execute(
+                "SELECT message FROM listener_events WHERE account=? AND chat=? "  # nosec B608
+                f"AND message IN ({placeholders})",
+                (source["account"], source["chat"], *message_ids),
+            )}
+        return media, events
 
     def save_source(self, actor, *, account, chat, title, cursor, config, target_base=None):
         config = self.source_config(actor, config)
@@ -484,28 +550,50 @@ class Plans:
                 )
             return self.get(actor, result.lastrowid), True
 
+    def _decode_plan(self, actor, row, now):
+        if not row or row["source"] is not None and actor != self.admin:
+            raise PermissionError("没有找到这个计划")
+        result = dict(row)
+        result["payload"] = json.loads(result["payload"])
+        if result["status"] == "pending" and result["expires"] < now:
+            result["status"] = "expired"
+        return result
+
     def get(self, actor, plan_id):
         self.authorize(actor)
         row = self.c.execute(
             "SELECT * FROM transfer_plans WHERE id=? AND owner=?", (plan_id, actor)
         ).fetchone()
-        if not row or row["source"] is not None and actor != self.admin:
-            raise PermissionError("没有找到这个计划")
-        result = dict(row)
-        result["payload"] = json.loads(result["payload"])
-        if result["status"] == "pending" and result["expires"] < time.time():
-            result["status"] = "expired"
-        return result
+        return self._decode_plan(actor, row, time.time())
+
+    def pending_page(self, actor, after=0):
+        with self.db._lock:
+            self.authorize(actor)
+            now = time.time()
+            rows = self.c.execute(
+                "SELECT * FROM transfer_plans WHERE owner=? AND status='pending' "
+                "AND expires>? AND id>? ORDER BY id LIMIT ?",
+                (actor, now, after, PENDING_PAGE_SIZE + 1),
+            ).fetchall()
+        plans = [self._decode_plan(actor, row, now) for row in rows[:PENDING_PAGE_SIZE]]
+        return plans, len(rows) > PENDING_PAGE_SIZE
 
     def pending(self, actor, after=0):
-        self.authorize(actor)
-        return [
-            self.get(actor, r[0])
-            for r in self.c.execute(
-                "SELECT id FROM transfer_plans WHERE owner=? AND status='pending' AND expires>? AND id>? ORDER BY id LIMIT 10",
-                (actor, time.time(), after),
-            )
-        ]
+        return self.pending_page(actor, after)[0]
+
+    def pending_batch(self, actor, plan_id, revision):
+        with self.db._lock:
+            plan = self.get(actor, plan_id)
+            if not plan["batch"] or plan["revision"] != revision or plan["status"] != "pending":
+                raise PlanningError("批次已变化或不可用")
+            rows = self.c.execute(
+                "SELECT id,revision FROM transfer_plans WHERE owner=? AND batch=? "
+                "AND status='pending' AND expires>? ORDER BY id LIMIT 21",
+                (actor, plan["batch"], time.time()),
+            ).fetchall()
+        if len(rows) > 20:
+            raise PlanningError("批次超过 20 项，请逐项处理")
+        return [(row["id"], row["revision"]) for row in rows]
 
     def edit(
         self, actor, plan_id, revision, *, name=None, directory_alias=None, ignore=False
@@ -550,13 +638,13 @@ class Plans:
                 raise PlanningError("计划已变化或过期")
             if p["source"] is not None:
                 self.authorize(actor, admin=True)
-                if self.source(actor, p["source"])["deleted"]:
+                source = self.source(actor, p["source"])
+                if source["deleted"]:
                     raise PlanningError("来源已删除，不再提交待确认计划")
             data = p["payload"].copy()
             if data["directory_origin"] == "source":
                 if p["source"] is None:
                     raise PermissionError("来源目录缺少监听身份")
-                source = self.source(actor, p["source"])
                 expected = media_directory(source["config"] | {"directory_mode": "source_type"},
                                            kind=data["media_kind"], mime=data["mime_type"],
                                            extension=data["media_extension"], base=data["target_base"])
@@ -642,19 +730,3 @@ class Plans:
                 "UPDATE naming_feedback SET operation='明确保存为来源前缀规则' WHERE id=?",
                 (feedback_id,),
             )
-
-
-def trim_events(conn, limit: int = 20000, batch: int = 1000) -> int:
-    """Reclaim non-pending listener events before enforcing the 20,000 cap."""
-    total = conn.execute("SELECT count(*) FROM listener_events").fetchone()[0]
-    if total < limit:
-        return 0
-    return conn.execute(
-        """DELETE FROM listener_events WHERE rowid IN (
-            SELECT e.rowid FROM listener_events e
-            LEFT JOIN transfer_plans p ON p.id = e.plan
-            WHERE e.plan IS NULL OR p.id IS NULL OR p.status != 'pending'
-            ORDER BY e.created ASC LIMIT ?
-        )""",
-        (batch,),
-    ).rowcount

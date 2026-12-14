@@ -6,6 +6,7 @@ from typing import Any
 from tg2cloud.domain.actors import current_user
 from tg2cloud.domain.errors import STAGING_PATTERN, RemoteReviewRequired, needs_review
 from tg2cloud.domain.states import FAILED_STATES
+from tg2cloud.persistence.retention import drop_in_progress
 from tg2cloud.storage.policies import policy_for
 
 
@@ -81,6 +82,8 @@ def _retry_task(self, task: dict[str, Any]) -> bool:
         return False
     state = task["state"]
     if task.get("cancel_requested"):
+        if drop_in_progress(task):
+            return False
         # A manual retry withdraws the cancellation intent, not its paths.
         self.db.update(task_id, cancel_requested=0)
         if state not in FAILED_STATES:

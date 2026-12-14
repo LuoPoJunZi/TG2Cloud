@@ -1,6 +1,8 @@
 # 安装、下载与校验
 
-当前稳定版为 **TG2Cloud v1.6.6**，核对日期为 2026-12-13。下载见[正式版 Release](https://github.com/LuoPoJunZi/TG2Cloud/releases/tag/v1.6.6)。真实 VPS 验收范围见[本版记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/docs/development/V166-ACCEPTANCE.md)。
+**TG2Cloud v1.6.7** 待发布，进度见[本版发布准备](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/docs/development/V167-ACCEPTANCE.md)。
+
+当前稳定版为 **TG2Cloud v1.6.6**，核对日期为 2026-12-14。下载见[正式版 Release](https://github.com/LuoPoJunZi/TG2Cloud/releases/tag/v1.6.6)。真实 VPS 验收范围见[本版记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/docs/development/V166-ACCEPTANCE.md)。
 
 业务部署只使用正式稳定源码，部署平台为 Linux。已有外部 WebDAV 工具须在主菜单 15 的子菜单选择 8 升级，才会使用新向导。
 

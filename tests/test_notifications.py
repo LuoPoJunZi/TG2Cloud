@@ -1,4 +1,5 @@
 """Durable, administrator-only alerts with no extra WebDAV requests."""
+import asyncio
 import json
 import os
 import tempfile
@@ -52,6 +53,49 @@ class NotificationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.service.client.send_message.await_count, 2)
         self.assertIn("恢复通知", self.service.client.send_message.await_args.args[1])
         self.service.rclone.probe.assert_not_called()
+
+    async def test_stable_observations_do_not_rewrite_incidents(self):
+        self.configure(notifications=True)
+        self.service.snapshot.disk_free = 200
+        await notifications.tick(self.service, now=10000)
+        changes = self.db._conn.total_changes
+        self.service.snapshot.sampled_at = 10015
+        with patch.object(self.db, "feature_settings", wraps=self.db.feature_settings) as settings:
+            await notifications.tick(self.service, now=10015)
+        self.assertEqual(self.db._conn.total_changes, changes)
+        settings.assert_called_once_with()
+        self.service.client.send_message.assert_not_awaited()
+
+    async def test_late_delivery_cannot_mark_a_new_incident_delivered(self):
+        self.configure(notifications=True)
+
+        async def recover_and_relapse(*_):
+            self.assertFalse(self.db._conn.in_transaction)
+            self.service.snapshot.disk_free = 200
+            await notifications.tick(self.service, now=10001)
+            self.service.snapshot.disk_free = 50
+            await notifications.tick(self.service, now=10002)
+
+        self.service.client.send_message.side_effect = recover_and_relapse
+        await notifications.tick(self.service, now=10000)
+        self.service.client.send_message.side_effect = None
+        self.service.snapshot.disk_free = 200
+        await notifications.tick(self.service, now=10003)
+        self.service.client.send_message.assert_awaited_once()
+
+    async def test_interrupted_send_only_reserves_the_current_alert(self):
+        self.configure(notifications=True)
+        self.service.destination_failure_kind = "unauthorized"
+        self.service.client.send_message.side_effect = asyncio.CancelledError()
+        with self.assertRaises(asyncio.CancelledError):
+            await notifications.tick(self.service, now=10000)
+        self.assertFalse(self.db._conn.in_transaction)
+        self.service.client.send_message.side_effect = None
+        await notifications.tick(self.service, now=10001)
+        messages = [call.args[1] for call in self.service.client.send_message.await_args_list]
+        self.assertEqual(len(messages), 2)
+        self.assertIn("磁盘空间不足", messages[0])
+        self.assertIn("WebDAV 认证或权限失败", messages[1])
 
     async def test_unknown_samples_do_not_recover_and_destination_requires_duration(self):
         self.configure(notifications=True, sustained_seconds=30)

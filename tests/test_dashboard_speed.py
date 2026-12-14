@@ -65,6 +65,28 @@ class DashboardSpeedTests(unittest.IsolatedAsyncioTestCase):
                 self.db.update(task["id"], state=state)
                 self.assertIn("⬆️ 0 B/s\n", self.service._format_status())
 
+    def test_status_reads_active_transfer_fields_once(self):
+        for i in range(1, 9):
+            task = self.task("streaming", message=i)
+            self.db.update(task["id"], transfer_mode="stream")
+            self.service.download_tasks[task["id"]] = None
+            self.service._progress[task["id"]] = {
+                "stage": "stream", "speed": 1024**2, "at": time.monotonic(),
+            }
+
+        queries = []
+        self.db._conn.set_trace_callback(queries.append)
+        try:
+            text = self.service._format_status()
+        finally:
+            self.db._conn.set_trace_callback(None)
+        self.assertIn("⬇️ 8　⬆️ 8", text)
+        self.assertIn("⬇️ 8.00 MB/s", text)
+        self.assertIn("⬆️ 8.00 MB/s", text)
+        task_reads = [q for q in queries if "FROM tasks WHERE id" in q]
+        self.assertEqual(len(task_reads), 1)
+        self.assertNotIn("SELECT *", task_reads[0])
+
     def test_member_only_sees_own_rate_and_unknown_sum(self):
         owner = self.task()
         member = self.task(sender=123456789, message=2)

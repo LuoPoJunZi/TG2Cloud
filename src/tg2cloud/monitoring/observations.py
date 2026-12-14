@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import math
 import sqlite3
 import time
@@ -16,11 +15,13 @@ from tg2cloud.deployment.readiness import (
     validate_events,
     validate_listener,
 )
+from tg2cloud.domain.budget import LocalUsage
 
 __all__ = [
     "EVENT_LABELS",
     "listener_line",
     "listener_observation",
+    "local_usage",
     "recent_events",
     "record_event",
     "unknown_listener",
@@ -31,24 +32,31 @@ __all__ = [
 WINDOW = 86400
 
 
+def local_usage(service) -> LocalUsage:
+    """One sample per refresh, including compatibility with total-only repositories."""
+    db = service.db
+    directory = getattr(service.settings, "download_dir", None)
+    sample = getattr(db, "local_usage", None)
+    if callable(sample):
+        return sample(download_dir=directory)
+    effective = getattr(db, "effective_local_bytes", None)
+    total = effective(download_dir=directory) if callable(effective) else db.used_local_bytes()
+    retained_usage = getattr(db, "retained_failure_usage", None)
+    if callable(retained_usage):
+        retained, count = retained_usage(download_dir=directory)
+        return LocalUsage(total - retained, retained, count)
+    return LocalUsage(active_bytes=total)
+
+
 def listener_observation(service, *, now=None):
     now = time.time() if now is None else now
     value = unknown_listener()
     try:
         listener = service.listener
-        with service.db._lock:
-            row = service.db._conn.execute(
-                "SELECT value FROM service_meta WHERE key='listener_account'"
-            ).fetchone()
-            account = json.loads(row[0]) if row else {"enabled": False}
-            if type(account.get("enabled")) is not bool:
-                return value
-            value["enabled"] = account["enabled"]
-            if not value["enabled"]:
-                return value | {"state": "disabled"}
-            sources = service.db._conn.execute(
-                "SELECT polled_at,next_retry,gap FROM listener_sources WHERE enabled=1 AND deleted=0 LIMIT 33"
-            ).fetchall()
+        enabled, cooldown, sources = service.db.monitoring.listener_sample()
+        value["enabled"] = enabled
+        if not enabled:
+            return value | {"state": "disabled"}
         if len(sources) > 32:
             return unknown_listener()
         value["sources"] = len(sources)
@@ -64,7 +72,6 @@ def listener_observation(service, *, now=None):
         if not math.isfinite(loop_age) or tick is not None and loop_age < 0:
             return unknown_listener()
         value["loop_age_seconds"] = max(-1, int(loop_age))
-        cooldown = account.get("cooldown_until", 0)
         if type(cooldown) not in {int, float} or not math.isfinite(cooldown):
             return unknown_listener()
         value["cooldown_seconds"] = max(0, int(cooldown - now))

@@ -6,15 +6,18 @@ import asyncio
 import time
 from collections import OrderedDict
 from contextlib import ExitStack
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
+from tg2cloud.domain.classification import directory as classified_directory
 from tg2cloud.domain.errors import SourceTemporaryError
 from tg2cloud.domain.planning import PlanningError, fields, name_plan
 from tg2cloud.domain.source_directories import media_directory
 from tg2cloud.listening import account, rules
 from tg2cloud.listening.transport import FLOOD_WAITS, DownloadBackoff, download_scope
 from tg2cloud.monitoring.observations import record_event
-from tg2cloud.persistence.plans import Plans, trim_events
+from tg2cloud.persistence.inbox import ListenerInbox, event_room
+from tg2cloud.persistence.plans import Plans
 
 BATCH = 100
 LOOKBACK = 6 * 3600
@@ -23,6 +26,14 @@ POLL_ROUND_BUDGET = 30
 MAINTENANCE_INTERVAL = 60
 MAINTENANCE_BACKLOG_INTERVAL = 5
 CONNECT_TIMEOUT = 30
+
+
+@dataclass
+class PollPage:
+    client: object
+    rules: dict
+    status: str
+    remaining: int = 0
 
 
 class ReceiveLimited(ValueError):
@@ -304,6 +315,27 @@ def message_caption(message, captions):
     return captions.get((message.chat_id, getattr(message, "grouped_id", None)))
 
 
+def destination_preview(repo, actor, source, base):
+    """Resolve aliases and classification settings once for this preview."""
+    repo.authorize(actor, admin=True)
+    config = source["config"]
+    fixed = options = None
+    if config.get("directory_mode", "legacy") == "legacy":
+        fixed = repo.directory(actor, config["directory"]) or config["profile"]["directory"]
+        if not fixed:
+            options = repo.db.feature_settings()
+    now = time.time()
+
+    def resolve(*, kind, mime, extension):
+        relative = media_directory(config, kind=kind, mime=mime, extension=extension, base=base)
+        destination = relative or fixed
+        if options is not None:
+            destination = classified_directory(options, now, kind=kind, mime=mime, extension=extension)
+        return relative, "Bot 保存目录" + ("/" + destination if destination else "（无附加子目录）")
+
+    return resolve
+
+
 class Listener:
     def __init__(self, owner):
         self.owner, self.db, self.admin = (
@@ -312,6 +344,7 @@ class Listener:
             owner.settings.allowed_user_id,
         )
         self.plans = Plans(self.db, self.admin)
+        self.inbox = ListenerInbox(self.plans.c)
         self.client = None
         self._session = None
         self._last_notice = None
@@ -371,6 +404,7 @@ class Listener:
     async def close(self):
         client, session = self.client, self._session
         self.client = self._session = None
+        self._verified_until.clear()
         try:
             if client:
                 await client.disconnect()
@@ -525,7 +559,11 @@ class Listener:
         matched, reason = rules.evaluate(
             source["config"]["rules"], item, source_allowed=True
         )
-        naming = name_plan(
+        return item, matched, reason, self._name_attachment(source, message, caption, item)
+
+    @staticmethod
+    def _name_attachment(source, message, caption, item):
+        return name_plan(
             item["original"],
             item["caption"],
             f"telegram-{item['message_id']}{item['extension'] or '.bin'}",
@@ -538,7 +576,6 @@ class Listener:
             else (),
             options=source["config"]["profile"],
         )
-        return item, matched, reason, naming
 
     async def test(self, actor, source_id, *, config=None):
         self.require_admin(actor)
@@ -551,79 +588,53 @@ class Listener:
         messages = await self.client.get_messages(source["chat"], limit=10)
         result = []
         captions = album_captions(messages)
-        for m in messages:
-            item, matched, reason, naming = self.preview(source, m, message_caption(m, captions))
-            naming["directory_preview"] = media_directory(source["config"], kind=item["kind"],
-                                                         mime=item["mime"], extension=item["extension"],
-                                                         base=self.owner.settings.cd2_target)
-            from tg2cloud.listening.management import destination
-            naming["effective_destination"] = destination(self.owner, actor, source, kind=item["kind"], mime=item["mime"], extension=item["extension"])
-            naming["filter_matched"], naming["filter_reason"] = rules.explain(
-                source["config"]["rules"], item, source_allowed=True)
+        previews = [
+            self.preview(source, m, message_caption(m, captions)) for m in messages
+        ]
+        if not previews:
+            return result
+        known_media, seen_messages = self.plans.known_items(actor, source, (p[0] for p in previews))
+        resolve = destination_preview(self.plans, actor, source, self.owner.settings.cd2_target)
+        for item, matched, reason, naming in previews:
+            naming["directory_preview"], naming["effective_destination"] = resolve(
+                kind=item["kind"], mime=item["mime"], extension=item["extension"]
+            )
+            naming["filter_matched"], naming["filter_reason"] = rules.explain_result(
+                source["config"]["rules"], item, matched, reason
+            )
             naming["admission_reason"] = "未发现重复，实际入队仍须通过权限、额度与资源检查"
-            if self.db._conn.execute(
-                "SELECT 1 FROM tasks WHERE sender_id=? AND media_key=?",
-                (actor, rules.facts(m)["media_key"]),
-            ).fetchone():
-                matched, reason = False, "重复文件（沿用原有去重规则）"
-            if self.db._conn.execute(
-                "SELECT 1 FROM listener_events WHERE account=? AND chat=? AND message=?",
-                (source["account"], source["chat"], m.id),
-            ).fetchone():
+            if item["message_id"] in seen_messages:
                 matched, reason = False, "重复事件（编辑不自动重处理）"
+            elif item["media_key"] in known_media:
+                matched, reason = False, "重复文件（沿用原有去重规则）"
             if reason.startswith("重复"):
                 naming["admission_reason"] = reason
-            result.append((m.id, matched, reason, naming))
+            result.append((item["message_id"], matched, reason, naming))
         return result
 
     def journal(self, source, message_id, result, *, attachment=False):
         with self.plans.transaction(self.admin, admin=True):
-            self.db._conn.execute(
-                "INSERT OR IGNORE INTO listener_events(account,chat,message,source,result,plan,created,is_attachment) VALUES(?,?,?,?,?,NULL,?,?)",
-                (
-                    source["account"],
-                    source["chat"],
-                    message_id,
-                    source["id"],
-                    result,
-                    time.time(),
-                    int(attachment),
-                ),
-            )
+            self.inbox.journal(source, message_id, result, attachment)
 
-    async def receive(self, source, message, caption=None):
-        # Every event decision is persisted before the poll cursor moves; duplicate edits are ignored.
-        self.require_admin(self.admin)
-        source = self.plans.source(self.admin, source["id"])
-        previous_revision = source["revision"]
-        if self._verified_until.get(source["chat"], 0) < time.monotonic():
-            await verified_chat(self.client, source["chat"])
-            self._verified_until[source["chat"]] = time.monotonic() + 10
-        source = self.plans.source(self.admin, source["id"])
-        if source["revision"] != previous_revision:
-            return  # Discard a decision whose rules changed during the permission check.
+    def _active_cursor(self, source, client, *, direct=False):
+        if self.client is not client:
+            return None
         current = account.state(self.db)
         if not current["enabled"]:
-            return  # A stop during the awaited permission check must not admit a new plan.
-        if source["account"] != current["account"]:
-            raise PermissionError("监听账号身份发生变化")
-        if not source["enabled"] or source["deleted"] or message.id <= source["cursor"]:
-            return
-        c = self.db._conn
-        if c.execute(
-            "SELECT 1 FROM listener_events WHERE account=? AND chat=? AND message=?",
-            (source["account"], source["chat"], message.id),
-        ).fetchone():
-            return
-        if c.execute("SELECT count(*) FROM listener_events").fetchone()[0] >= 20000:
-            with self.plans.transaction(self.admin, admin=True):
-                trim_events(c, limit=20000, batch=1000)
-            if c.execute("SELECT count(*) FROM listener_events").fetchone()[0] >= 20000:
-                raise ReceiveLimited("接收记录达到上限，暂停推进；请处理待确认记录")
-        item, matched, reason, naming = self.preview(source, message, caption)
+            return None
+        if current["account"] != source["account"]:
+            if direct:
+                raise PermissionError("监听账号身份发生变化")
+            return None
+        return self.inbox.cursor(source)
+
+    def _register_message(self, source, message, caption, config):
+        """Persist a single decision. Only newly registered plans can trigger a notice."""
+        item = rules.facts(message, caption)
+        matched, reason = rules.evaluate_validated(config, item, source_allowed=True)
         if not matched:
-            self.journal(source, message.id, reason, attachment=item["attachment"])
-            return
+            self.inbox.journal(source, message.id, reason, item["attachment"])
+            return False
         if self.db.count_states(("queued", "reserved", "downloading", "streaming")) >= 100:
             raise ReceiveLimited(
                 "资源受限：队列达到监听接收上限；保留进度，优先处理手动任务"
@@ -631,7 +642,7 @@ class Listener:
         plan, created = self.plans.create(
             self.admin,
             item,
-            naming,
+            self._name_attachment(source, message, caption, item),
             identity="listener:" + str(source["account"]),
             source=source["id"],
             batch=f"{source['id']}:{item['group'] or message.id}",
@@ -642,41 +653,73 @@ class Listener:
             try:
                 self.plans.submit(self.admin, plan["id"], plan["revision"])
             except (ValueError, RuntimeError):
-                # Persist the exact admission boundary: registered is not the same as queued.
-                self.db._conn.execute(
-                    "UPDATE listener_events SET result='等待额度或配置核对（待确认保留）' WHERE plan=?",
-                    (plan["id"],),
-                )
-        if created and (self._last_notice is None or time.monotonic() - self._last_notice > 60):
+                self.inbox.hold_plan(plan["id"])
+        return created
+
+    async def receive(self, source, message, caption=None, *, page=None):
+        self.require_admin(self.admin)
+        if page is None:
+            # A standalone reception uses the latest settings, without moving the poll cursor.
+            source = self.plans.source(self.admin, source["id"])
+        client = self.client if page is None else page.client
+        if client is not self.client:
+            return False
+        chat = source["chat"]
+        if self._verified_until.get(chat, 0) < time.monotonic():
+            await verified_chat(client, chat)
+            if self.client is not client:
+                return False
+            self._verified_until[chat] = time.monotonic() + 10
+            if page is not None:
+                page.remaining = 0
+
+        with self.plans.transaction(self.admin, admin=True):
+            cursor = self._active_cursor(source, client, direct=page is None)
+            if cursor is None:
+                return False
+            if message.id <= cursor:
+                return True
+            created = False
+            if not self.inbox.seen(source, message.id):
+                room = page.remaining if page is not None else 0
+                if not room:
+                    room = event_room(self.plans.c)
+                if not room:
+                    raise ReceiveLimited("接收记录达到上限，暂停推进；请处理待确认记录")
+                if page is not None:
+                    page.remaining = room - 1
+                config = page.rules if page is not None else rules.validate(source["config"]["rules"])
+                created = self._register_message(source, message, caption, config)
+            notify = created and (self._last_notice is None or time.monotonic() - self._last_notice > 60)
+            if page is not None and not notify:
+                self.inbox.advance(source, message.id, page.status)
+
+        if notify:
             self._last_notice = time.monotonic()
             await self.owner._notify(
                 "监听已登记新附件；使用 /pending 查看待确认，/queue 查看已入队任务。"
             )
-
-    def _poll_current(self, source, client):
-        current = self.plans.source(self.admin, source["id"])
-        authorization = account.state(self.db)
-        return (
-            self.client is client
-            and current["revision"] == source["revision"]
-            and current["enabled"] and not current["deleted"]
-            and authorization["enabled"] and authorization["account"] == source["account"]
-        )
+            if page is not None:
+                # The notice can overlap a pause, account change or history registration.
+                page.remaining = 0
+                with self.plans.transaction(self.admin, admin=True):
+                    if self._active_cursor(source, client) is None:
+                        return False
+                    self.inbox.advance(source, message.id, page.status)
+        return True
 
     async def poll(self, source):
         client = self.client
         await verified_chat(client, source["chat"])
-        if not self._poll_current(source, client):
-            return
-        self._verified_until[source["chat"]] = time.monotonic() + 10
         gap = bool(source.get("gap")) or bool(
             source.get("polled_at") and time.time() - source["polled_at"] > LOOKBACK
         )
-        if gap:
-            self.db._conn.execute(
-                "UPDATE listener_sources SET gap=1,status='超出补拉窗口，可能存在缺口；请核对历史' WHERE id=?",
-                (source["id"],),
-            )
+        if self._active_cursor(source, client) is None:
+            return
+        self._verified_until[source["chat"]] = time.monotonic() + 10
+        if gap and not source.get("gap"):
+            with self.plans.transaction(self.admin, admin=True):
+                self.inbox.mark_gap(source, source["cursor"])
         # Ascending pages, never a live-event maximum watermark. A batch is bounded.
         iter_kwargs = {
             "min_id": source["cursor"],
@@ -699,12 +742,9 @@ class Listener:
         ]
         if iter_kwargs["min_id"] > source["cursor"]:
             with self.plans.transaction(self.admin, admin=True):
-                if not self._poll_current(source, client):
+                if self._active_cursor(source, client) is None:
                     return
-                self.db._conn.execute(
-                    "UPDATE listener_sources SET cursor=MAX(cursor,?),gap=1 WHERE id=?",
-                    (iter_kwargs["min_id"], source["id"]),
-                )
+                self.inbox.mark_gap(source, iter_kwargs["min_id"])
         if len(messages) > BATCH:
             tail = getattr(messages[BATCH - 1], "grouped_id", None)
             messages = messages[:BATCH] + (
@@ -712,39 +752,28 @@ class Listener:
                 if tail
                 else []
             )
-        # Preview and ingestion share the same bounded, per-chat album policy.
+        # Reuse only this revision's rules. Recheck enabled state and cursor on every write.
         captions = album_captions(messages)
+        page = PollPage(
+            client, rules.validate(source["config"]["rules"]),
+            "补拉窗口外可能存在缺口，请核对历史" if gap else "正常监听",
+        )
         for m in messages:
-            if time.time() - m.date.timestamp() < 2:
+            age = time.time() - m.date.timestamp()
+            if age < 2:
                 break  # Allow a short bounded wait for Album members on the next poll.
-            if not self._poll_current(source, client):
-                return
-            latest = self.plans.source(self.admin, source["id"])
-            if time.time() - m.date.timestamp() <= LOOKBACK:
-                await self.receive(latest, m, message_caption(m, captions))
-            with self.plans.transaction(self.admin, admin=True):
-                if not self._poll_current(source, client):
-                    return  # A notification await may overlap pause/delete/configuration.
-                self.db._conn.execute(
-                    "UPDATE listener_sources SET cursor=?,status=? WHERE id=? AND cursor<?",
-                    (
-                        m.id,
-                        "补拉窗口外可能存在缺口，请核对历史"
-                        if gap
-                        else "正常监听"
-                        if time.time() - m.date.timestamp() <= LOOKBACK
-                        else "补拉窗口外存在缺口",
-                        source["id"],
-                        m.id,
-                    ),
-                )
+            if age <= LOOKBACK:
+                if not await self.receive(source, m, message_caption(m, captions), page=page):
+                    return
+            else:
+                with self.plans.transaction(self.admin, admin=True):
+                    if self._active_cursor(source, client) is None:
+                        return
+                    self.inbox.advance(source, m.id, page.status if gap else "补拉窗口外存在缺口")
 
         with self.plans.transaction(self.admin, admin=True):
-            if self._poll_current(source, client):
-                self.db._conn.execute(
-                    "UPDATE listener_sources SET polled_at=?,status=CASE WHEN gap=1 THEN '超出补拉窗口，可能存在缺口；请核对历史' ELSE '正常监听' END WHERE id=?",
-                    (time.time(), source["id"]),
-                )
+            if self._active_cursor(source, client) is not None:
+                self.inbox.finish(source)
 
     async def source_failure(self, source, exc):
         """Return false when the account needs to cool down or be reauthorized."""
@@ -791,10 +820,7 @@ class Listener:
         else:
             status = "网络或接收持久化失败，60 秒后重查；未推进失败消息"
         with self.db._lock:
-            self.db._conn.execute(
-                "UPDATE listener_sources SET status=?,enabled=CASE WHEN ? THEN 0 ELSE enabled END,next_retry=? WHERE id=? AND revision=? AND deleted=0",
-                (status, int(paused), time.time() + 60, source["id"], source["revision"]),
-            )
+            self.inbox.fail(source, status, paused)
         return True
 
     def _maintain_if_due(self):
@@ -824,17 +850,16 @@ class Listener:
         """
         started = time.monotonic()
         client = self.client
-        sources = self.plans.sources(self.admin)
-        sources = ([s for s in sources if s["id"] > self._poll_after]
-                   + [s for s in sources if s["id"] <= self._poll_after])
-        for saved in sources:
+        source_ids = self.plans.source_ids(self.admin)
+        source_ids.sort(key=lambda sid: (sid <= self._poll_after, sid))
+        for source_id in source_ids:
             value = account.state(self.db)
             if (self.owner._stop.is_set() or not value["enabled"]
                     or value.get("cooldown_until", 0) > time.time()
                     or client is None or self.client is not client):
                 return
             # An earlier request may have awaited while this source was edited.
-            source = self.plans.source(self.admin, saved["id"])
+            source = self.plans.source(self.admin, source_id)
             if (not source["enabled"] or source["deleted"]
                     or source.get("next_retry", 0) > time.time()
                     or source["account"] != value["account"]):

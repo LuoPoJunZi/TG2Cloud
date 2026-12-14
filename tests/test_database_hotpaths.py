@@ -27,6 +27,25 @@ class DatabaseHotpathTests(unittest.TestCase):
         return self.db.reserve(task["id"], budget_bytes=budget,
                                current_free_bytes=free, minimum_free_bytes=100)
 
+    def test_transfer_facts_batch_only_requested_tasks_and_fields(self):
+        self.db._conn.execute("BEGIN")
+        self.db._conn.executemany(
+            "INSERT INTO tasks(chat_id,message_id,sender_id,file_name,file_size,state,created_at,updated_at) "
+            "VALUES(1,?,9,'synthetic.bin',1,'downloading',0,0)",
+            ((i,) for i in range(1, 503)),
+        )
+        self.db._conn.execute("COMMIT")
+        queries = []
+        self.db._conn.set_trace_callback(queries.append)
+        try:
+            self.assertEqual(self.db.monitoring.transfer_facts([]), {})
+            facts = self.db.monitoring.transfer_facts(range(1, 502))
+        finally:
+            self.db._conn.set_trace_callback(None)
+        self.assertEqual(len(queries), 2)
+        self.assertEqual(set(facts), set(range(1, 502)))
+        self.assertEqual(facts[501], {"id": 501, "sender_id": 9, "state": "downloading", "transfer_mode": "local"})
+
     def test_personal_global_and_selected_state_counts(self):
         self.task(owner=9)
         other = self.task(owner=10)
@@ -168,6 +187,37 @@ class DatabaseHotpathTests(unittest.TestCase):
         self.db.update(first["id"], state="completed")
         self.assertTrue(self.reserve(second)[0])
         self.assertIsNone(self.db.get(second["id"])["wait_reason"])
+
+    def test_local_snapshot_separates_pending_growth_and_retained_size(self):
+        downloading, complete, stream, retained = [self.task(i) for i in range(1, 5)]
+        self.db.update(downloading["id"], state="downloading", downloaded_bytes=60)
+        self.db.update(complete["id"], state="waiting_upload")
+        self.db.update(stream["id"], state="reserved", transfer_mode="stream")
+        local = self.path.parent / "retained.bin"
+        local.write_bytes(b"x" * 12)
+        self.db.update(retained["id"], state="verification_failed_retained", local_path=str(local))
+
+        usage = self.db.local_usage(download_dir=self.path.parent)
+        self.assertEqual((usage.active_bytes, usage.pending_growth), (200, 40))
+        self.assertEqual((usage.retained_bytes, usage.retained_count), (12, 1))
+        self.assertEqual(usage.used_bytes, 212)
+        candidate = self.task(5)
+        self.assertFalse(self.reserve(candidate, budget=312, free=239)[0])
+        self.assertTrue(self.reserve(candidate, budget=312, free=240)[0])
+        self.assertEqual(self.db.get(candidate["id"])["transfer_mode"], "local")
+
+    def test_stream_reservation_respects_busy_window_without_rewriting_task_mode(self):
+        oversized = self.task(size=101)
+        ok, reason = self.db.reserve(
+            oversized["id"], budget_bytes=100, current_free_bytes=1000,
+            minimum_free_bytes=100, stream_slot_available=False,
+        )
+        self.assertFalse(ok)
+        self.assertIn("共享上传窗口", reason)
+        saved = self.db.get(oversized["id"])
+        self.assertEqual((saved["state"], saved["transfer_mode"]), ("queued", "local"))
+        self.assertTrue(self.reserve(oversized)[0])
+        self.assertEqual(self.db.get(oversized["id"])["transfer_mode"], "stream")
 
     def test_concurrent_reservations_still_share_atomic_budget(self):
         tasks = [self.task(i) for i in range(1, 9)]

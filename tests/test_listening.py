@@ -376,6 +376,22 @@ class StoreTests(unittest.TestCase):
             self.repo.edit(2, other["id"], other["revision"], name="expired")
         self.assertEqual(self.db.counts(), {})
 
+    def test_pending_page_reads_once_and_keeps_owner_and_expiry_filters(self):
+        self.plan(mid=1)
+        expired = self.plan(actor=2, mid=1)
+        self.db._conn.execute("UPDATE transfer_plans SET expires=0 WHERE id=?", (expired["id"],))
+        plans = [self.plan(actor=2, mid=mid) for mid in range(2, 14)]
+        queries = []
+        self.db._conn.set_trace_callback(queries.append)
+        try:
+            first = self.repo.pending(2)
+        finally:
+            self.db._conn.set_trace_callback(None)
+        self.assertEqual(first, plans[:10])
+        self.assertEqual(self.repo.pending(2, first[-1]["id"]), plans[10:])
+        self.assertEqual(len([q for q in queries if "FROM transfer_plans" in q]), 1)
+        self.assertEqual(len([q for q in queries if "FROM service_meta" in q]), 1)
+
     def test_expired_pending_records_do_not_consume_admission_limit(self):
         first = self.plan()
         c = self.db._conn
@@ -907,6 +923,81 @@ class ListenerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.repo.source(self.admin, self.source["id"])["cursor"], 3)
         await self.listener.poll(self.source)
         self.assertEqual(len(self.repo.pending(self.admin)), 3)
+
+    async def test_skipped_page_reuses_rules_and_event_capacity(self):
+        async def history(*_, **__):
+            for mid in range(1, 101):
+                yield message(mid, kind="photo", original="sample.jpg")
+
+        self.listener.client.iter_messages = history
+        queries = []
+        self.db._conn.set_trace_callback(queries.append)
+        try:
+            with (
+                patch("tg2cloud.listening.service.name_plan") as naming,
+                patch.object(rules, "validate", wraps=rules.validate) as validate,
+            ):
+                await self.listener.poll(self.source)
+        finally:
+            self.db._conn.set_trace_callback(None)
+        self.assertEqual(self.repo.source(self.admin, self.source["id"])["cursor"], 100)
+        self.assertEqual(self.db._conn.execute("SELECT count(*) FROM listener_events").fetchone()[0], 100)
+        self.assertEqual(self.repo.pending(self.admin), [])
+        self.assertEqual(naming.call_count, 0)
+        self.assertEqual(validate.call_count, 1)
+        self.assertLessEqual(sum("SELECT * FROM listener_sources" in q for q in queries), 2)
+        self.assertEqual(sum("SELECT count(*) FROM listener_events" in q for q in queries), 1)
+        self.assertLessEqual(sum(q == "BEGIN IMMEDIATE" for q in queries), 102)
+
+    async def test_event_and_cursor_rollback_together_on_failed_write(self):
+        async def history(*_, **__):
+            yield message(1, kind="photo")
+            yield message(2, kind="photo")
+
+        self.listener.client.iter_messages = history
+        self.db._conn.execute(
+            "CREATE TEMP TRIGGER fail_cursor BEFORE UPDATE OF cursor ON listener_sources "
+            "WHEN NEW.cursor=2 BEGIN SELECT RAISE(ABORT,'synthetic failure'); END"
+        )
+        with self.assertRaises(sqlite3.IntegrityError):
+            await self.listener.poll(self.source)
+        self.assertFalse(self.db._conn.in_transaction)
+        self.assertEqual(self.repo.source(self.admin, self.source["id"])["cursor"], 1)
+        self.assertEqual([r[0] for r in self.db._conn.execute("SELECT message FROM listener_events")], [1])
+        self.db._conn.execute("DROP TRIGGER fail_cursor")
+        await self.listener.poll(self.repo.source(self.admin, self.source["id"]))
+        self.assertEqual(self.repo.source(self.admin, self.source["id"])["cursor"], 2)
+        self.assertEqual(self.db._conn.execute("SELECT count(*) FROM listener_events").fetchone()[0], 2)
+
+    async def test_permission_result_cannot_follow_replaced_client(self):
+        async def switch_client(*_):
+            self.listener.client = NS()
+
+        with patch("tg2cloud.listening.service.verified_chat", side_effect=switch_client):
+            await self.listener.receive(self.source, message())
+        self.assertEqual(self.repo.pending(self.admin), [])
+        self.assertNotIn(self.source["chat"], self.listener._verified_until)
+
+    async def test_event_capacity_refreshed_after_notice(self):
+        async def history(*_, **__):
+            yield message(1)
+            yield message(2, kind="photo")
+
+        async def fill_inbox(_):
+            self.assertFalse(self.db._conn.in_transaction)
+            with self.repo.transaction(self.admin, admin=True):
+                self.db._conn.executemany(
+                    "INSERT INTO listener_events(account,chat,message,source,result,created) "
+                    "VALUES(42,-1001,?,?,'无附件',1)",
+                    ((mid, self.source["id"]) for mid in range(3, 20002)),
+                )
+
+        self.listener.client.iter_messages = history
+        self.owner._notify.side_effect = fill_inbox
+        await self.listener.poll(self.source)
+        self.assertEqual(self.repo.source(self.admin, self.source["id"])["cursor"], 2)
+        self.assertEqual(self.db._conn.execute("SELECT count(*) FROM listener_events").fetchone()[0], 19001)
+        self.assertEqual(self.repo.pending(self.admin)[0]["message"], 1)
 
     async def test_receiving_failure_never_advances_cursor(self):
         async def history(*_, **__):

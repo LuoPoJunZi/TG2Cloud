@@ -5,8 +5,11 @@ import shutil
 import time
 from collections import deque
 
+from tg2cloud.domain.budget import STREAM_WINDOW_WAIT, requires_stream
 from tg2cloud.domain.errors import needs_review
 from tg2cloud.domain.states import SCHEDULING_STATES
+from tg2cloud.monitoring.observations import local_usage
+from tg2cloud.monitoring.progress import transfer_facts
 
 
 def _sample_fresh(self) -> bool:
@@ -31,9 +34,11 @@ def _destination_ready(self) -> bool:
     )
 
 
-def _stream_count(self) -> int:
+def _stream_count(self, tasks=None) -> int:
+    if tasks is None:
+        tasks = transfer_facts(self.db, self.download_tasks)
     return sum(1 for task_id in self.download_tasks
-               if (self.db.get(task_id) or {}).get("transfer_mode") == "stream")
+               if (tasks.get(task_id) or {}).get("transfer_mode") == "stream")
 
 
 def _errors_in_last_minute(self, errors: deque[float]) -> int:
@@ -50,10 +55,11 @@ async def _enforce_disk_emergency(self) -> None:
         or not self.download_tasks
     ):
         return
+    tasks = transfer_facts(self.db, self.download_tasks)
     active = [
         (tid, t)
         for tid, t in self.download_tasks.items()
-        if (self.db.get(tid) or {}).get("transfer_mode") != "stream"
+        if (tasks.get(tid) or {}).get("transfer_mode") != "stream"
     ]
     if not active:
         return
@@ -90,12 +96,7 @@ async def _resource_loop(self) -> None:
             self.snapshot = self.monitor.sample()
             await self._enforce_disk_emergency()
             counts = self.db.counts(states=SCHEDULING_STATES)
-            effective_local = getattr(self.db, "effective_local_bytes", None)
-            used_local_bytes = (
-                effective_local(download_dir=getattr(self.settings, "download_dir", None))
-                if callable(effective_local)
-                else self.db.used_local_bytes()
-            )
+            used_local_bytes = local_usage(self).used_bytes
             streams = self._stream_count()
             download_demand = bool(
                 self.download_tasks
@@ -206,6 +207,8 @@ async def _start_downloads(self) -> None:
         await asyncio.sleep(0)
         if not self._sample_fresh() or not self._destination_ready() or self.db.is_paused():
             return
+        # A page has no awaits. Refresh after yielding or admitting a new download.
+        stream_slot_open = None
         retained_used_bytes: int | None = None
         for task in batch:
             if available_slots <= 0:
@@ -233,18 +236,15 @@ async def _start_downloads(self) -> None:
                         if listener_active >= allowed:
                             self.db.set_wait_reason(task_id, "监听下载限速，等待并发名额恢复；手动任务继续调度", states=("queued",))
                             continue
-            upload_window = getattr(self, "upload_window", None)
-            explicit_stream = (
-                task.get("transfer_mode") == "stream"
-                or task["file_size"] > self.settings.local_budget_bytes
-            )
-            stream_slot_open = (
-                len(self.upload_tasks) + self._stream_count() < self.upload_window.value
-                if explicit_stream or upload_window is not None
-                else True
-            )
+            explicit_stream = requires_stream(task, self.settings.local_budget_bytes)
+            if stream_slot_open is None:
+                upload_window = getattr(self, "upload_window", None)
+                stream_slot_open = (
+                    upload_window is None
+                    or len(self.upload_tasks) + self._stream_count() < upload_window.value
+                )
             if explicit_stream and not stream_slot_open:
-                self.db.set_wait_reason(task_id, "流式任务等待共享上传窗口", states=("queued",))
+                self.db.set_wait_reason(task_id, STREAM_WINDOW_WAIT, states=("queued",))
                 continue
             reserve_kwargs: dict[str, object] = {}
             if not stream_slot_open:
@@ -270,6 +270,7 @@ async def _start_downloads(self) -> None:
                 self._download_one(task_id), name=f"download-{task_id}"
             )
             self.download_tasks[task_id] = async_task
+            stream_slot_open = None
             if listener_active is not None and task.get("read_identity", "bot") != "bot":
                 listener_active += 1
             async_task.add_done_callback(

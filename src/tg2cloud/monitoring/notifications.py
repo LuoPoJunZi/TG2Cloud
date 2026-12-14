@@ -2,12 +2,14 @@
 from __future__ import annotations
 
 import asyncio
-import json
 import time
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
-KEY = "system-incidents.v1"
+from tg2cloud.persistence.monitoring import INCIDENTS_KEY as KEY
+
+__all__ = ["EVENTS", "KEY", "observations", "run", "tick"]
+
 EVENTS = {
     "disk": ("磁盘空间不足", "新任务可能暂停", "释放受管暂存空间并检查磁盘容量"),
     "authentication": ("WebDAV 认证或权限失败", "新的上传任务无法完成", "检查 WebDAV 用户名、密码和目录权限"),
@@ -17,26 +19,17 @@ EVENTS = {
 }
 
 
-def observations(service, now: float) -> dict[str, bool | None]:
+def observations(service, now: float, *, prefs=None) -> dict[str, bool | None]:
     snapshot = getattr(service, "snapshot", None)
-    prefs = service.db.feature_settings()
+    if prefs is None:
+        prefs = service.db.feature_settings()
     threshold = max(service.settings.min_free_disk_bytes, prefs["disk_threshold_bytes"])
     fresh = snapshot and 0 <= now - snapshot.sampled_at <= max(10, service.settings.control_interval * 3)
     free = min([snapshot.disk_free, *(free for _, free in snapshot.filesystems)]) if fresh else None
     destination_fresh = 0 < service.destination_last_checked <= now and now - service.destination_last_checked <= max(
         1000, service.settings.remote_health_interval + 45)
     kind = getattr(service, "destination_failure_kind", "")
-    with service.db._lock:
-        review = service.db._conn.execute(
-            "SELECT 1 FROM tasks WHERE state IN ('download_failed','upload_failed_retained',"
-            "'verification_failed_retained') LIMIT 1").fetchone() is not None
-        task_auth = service.db._conn.execute(
-            "SELECT 1 FROM tasks WHERE state IN ('download_failed','upload_failed_retained',"
-            "'verification_failed_retained') AND failure_kind IN ('authentication','permission') LIMIT 1").fetchone() is not None
-        blocked = service.db._conn.execute(
-            "SELECT 1 FROM tasks WHERE state='queued' AND (wait_reason LIKE '等待本地临时空间%' "
-            "OR wait_reason LIKE '等待真实磁盘空间%' OR wait_reason LIKE '等待个人并发额度%' "
-            "OR wait_reason LIKE '流式任务等待共享上传窗口%') LIMIT 1").fetchone() is not None
+    review, task_auth, blocked = service.db.monitoring.task_alerts()
     return {"disk": None if free is None else free <= threshold,
             "authentication": True if task_auth else None if not destination_fresh else kind in {"unauthorized", "authentication", "permission"},
             "destination": None if not destination_fresh or kind in {"unauthorized", "authentication", "permission"}
@@ -44,40 +37,48 @@ def observations(service, now: float) -> dict[str, bool | None]:
             "review": review, "blocked": blocked}
 
 
+def _next_notice(records, pending, prefs, now):
+    """Advance unchanged or delayed observations together, reserving one send at a time."""
+    if not isinstance(records, dict) or set(records) - set(EVENTS):
+        raise ValueError("故障记录无法确认")
+    for key, active in pending:
+        if active is None:
+            continue
+        old = records.get(key, {})
+        if not active and old and not old.get("active"):
+            continue
+        first = old.get("since", now) if old.get("active") else now
+        delay = 0
+        if key == "destination":
+            delay = prefs["sustained_seconds"]
+        elif key == "blocked":
+            delay = prefs["blocked_seconds"]
+        attempt = old.get("attempt", 0)
+        emit = active and now - first >= delay and now - attempt >= prefs["cooldown_seconds"]
+        recovery = not active and old.get("active") and old.get("delivered") and prefs["recovery_notifications"]
+        records[key] = {
+            "active": active, "since": first, "attempt": now if emit or recovery else attempt,
+            "delivered": bool(active and old.get("delivered")),
+        }
+        if emit or recovery:
+            return key, recovery, first
+    return None
+
+
 async def tick(service, *, now: float | None = None) -> None:
     now = time.time() if now is None else now
     prefs = service.db.feature_settings()
     if not prefs["notifications"]:
         return
-    values = observations(service, now)
-    # Reserve the delivery attempt before awaiting Telegram. After a crash an
-    # uncertain send is not replayed immediately. No raw exception is persisted.
-    for key, active in values.items():
-        if active is None:
-            continue  # stale/unknown observations cannot produce a recovery
-        with service.db._lock:
-            connection = service.db._conn
-            connection.execute("BEGIN IMMEDIATE")
-            try:
-                row = connection.execute("SELECT value FROM service_meta WHERE key=?", (KEY,)).fetchone()
-                records = json.loads(row[0]) if row else {}
-                if not isinstance(records, dict) or set(records) - set(EVENTS):
-                    raise ValueError("故障记录无法确认")
-                old = records.get(key, {})
-                first = old.get("since", now) if old.get("active") else now
-                delay = prefs["sustained_seconds"] if key == "destination" else prefs["blocked_seconds"] if key == "blocked" else 0
-                emit = (active and now - first >= delay and now - old.get("attempt", 0) >= prefs["cooldown_seconds"])
-                recovery = not active and old.get("active") and old.get("delivered") and prefs["recovery_notifications"]
-                records[key] = {"active": active, "since": first, "attempt": now if emit or recovery else old.get("attempt", 0),
-                                "delivered": bool(active and old.get("delivered"))}
-                connection.execute("INSERT INTO service_meta(key,value) VALUES(?,?) "
-                                   "ON CONFLICT(key) DO UPDATE SET value=excluded.value", (KEY, json.dumps(records)))
-                connection.execute("COMMIT")
-            except BaseException:
-                connection.execute("ROLLBACK")
-                raise
-        if not emit and not recovery:
-            continue
+    pending = iter(observations(service, now, prefs=prefs).items())
+    store = service.db.monitoring
+    while True:
+        # Reserve only the next attempt. Cancellation cannot consume another alert.
+        with store.incidents() as records:
+            notice = _next_notice(records, pending, prefs, now)
+        if notice is None:
+            return
+        key, recovery, first = notice
         reason, impact, advice = EVENTS[key]
         label = "恢复通知" if recovery else "异常通知"
         text = (f"{'✅' if recovery else '⚠️'} TG2Cloud · {label}\n\n"
@@ -91,12 +92,11 @@ async def tick(service, *, now: float | None = None) -> None:
         except Exception:  # noqa: BLE001 - Telegram is best-effort; never expose raw errors
             service.log.warning("管理员通知发送未确认；已保留冷却，不输出原始错误")
             continue
-        if active:
-            with service.db._lock:
-                row = service.db._conn.execute("SELECT value FROM service_meta WHERE key=?", (KEY,)).fetchone()
-                records = json.loads(row[0])
-                records[key]["delivered"] = True
-                service.db._conn.execute("UPDATE service_meta SET value=? WHERE key=?", (json.dumps(records), KEY))
+        if not recovery:
+            with store.incidents() as records:
+                current = records.get(key)
+                if current and current["active"] and current["since"] == first and current["attempt"] == now:
+                    current["delivered"] = True
 
 
 async def run(service) -> None:

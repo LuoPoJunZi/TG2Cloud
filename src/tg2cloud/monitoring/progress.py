@@ -42,7 +42,24 @@ def sample_rate(progress: dict | None, *, now: float | None = None) -> float | N
     return float(speed)
 
 
-def dashboard_rates(service, counts: dict, *, sender_id: int | None = None) -> tuple[float | None, float | None]:
+def transfer_facts(db, task_ids):
+    store = getattr(db, "monitoring", None)
+    if store is not None:
+        return store.transfer_facts(task_ids)
+    # Older repository adapters only expose individual task lookups.
+    return {task_id: db.get(task_id) for task_id in task_ids}
+
+
+def dashboard_tasks(service):
+    ids = set(getattr(service, "_progress", {}))
+    ids.update(getattr(service, "download_tasks", {}))
+    ids.update(getattr(service, "upload_tasks", {}))
+    return transfer_facts(service.db, ids)
+
+
+def dashboard_rates(
+    service, counts: dict, *, sender_id: int | None = None, tasks=None,
+) -> tuple[float | None, float | None]:
     """Task rates, not NIC rates. Incomplete active totals stay unknown, not zero."""
     progress = getattr(service, "_progress", {})
     downloads = getattr(service, "download_tasks", {})
@@ -50,8 +67,10 @@ def dashboard_rates(service, counts: dict, *, sender_id: int | None = None) -> t
     active_ids = set(downloads) | set(uploads)
     values: dict[str, list[float | None]] = {"download": [], "upload": [], "stream": []}
     now = time.monotonic()
+    if tasks is None:
+        tasks = dashboard_tasks(service)
     for task_id in set(progress) | active_ids:
-        task = service.db.get(task_id)
+        task = tasks.get(task_id)
         if sender_id is not None and (not task or task["sender_id"] != sender_id):
             continue
         state = task.get("state") if task else None

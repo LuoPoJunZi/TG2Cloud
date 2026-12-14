@@ -15,6 +15,7 @@ from tg2cloud.domain.errors import (
     needs_review,
     safe_failure,
 )
+from tg2cloud.persistence.retention import drop_in_progress
 
 ORPHAN_CLEANUP_LIMIT = 100
 FAILED_CLEANUP_LIMIT = 100
@@ -556,6 +557,9 @@ async def _cancel_task_command(
             "仅清保留本地：/cancel <任务编号> local\n"
             "批量归档失败：/cancel failed"
         )
+        return
+    if drop_in_progress(task):
+        await event.reply("本地副本正在归档。若清理中断，请重启 Bot 完成归档后重新查看任务。")
         return
     if needs_review(task):
         extra = (

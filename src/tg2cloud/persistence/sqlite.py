@@ -9,29 +9,37 @@ from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
 
+from tg2cloud.domain.budget import LocalUsage, decide_download, requires_stream
 from tg2cloud.domain.errors import needs_review
 from tg2cloud.domain.naming import safe_file_name
 from tg2cloud.domain.states import (
+    ACTIVE_LOCAL_STATES,
     FAILED_STATES,
     GROWING_STATES,
     LOCAL_STATES,
+    RETAINED_FAILED_STATES,
     STATE_LABELS,
     can_transition,
 )
 from tg2cloud.persistence.migrations import SCHEMA_VERSION, migrate
+from tg2cloud.persistence.monitoring import MonitoringStore
 from tg2cloud.persistence.private import private_sqlite
-
-ACTIVE_LOCAL_STATES = (
-    "reserved",
-    "downloading",
-    "downloaded",
-    "waiting_upload",
-    "uploading",
-    "verifying",
-    "finalizing",
-    "cleanup_pending",
+from tg2cloud.persistence.retention import (
+    CLEANED,
+    INTENTS,
+    MANUAL_DROP,
+    RetentionStore,
+    drop_in_progress,
 )
-RETAINED_FAILED_STATES = ("upload_failed_retained", "verification_failed_retained")
+
+# Only the number of placeholders is dynamic. All state values are bound.
+_ACTIVE_BUDGET_QUERY = (
+    "SELECT COALESCE(SUM(file_size), 0) AS active, "  # nosec B608
+    f"COALESCE(SUM(CASE WHEN state IN ({','.join('?' for _ in GROWING_STATES)}) "
+    "AND file_size > downloaded_bytes THEN file_size - downloaded_bytes ELSE 0 END), 0) AS growth "
+    f"FROM tasks WHERE state IN ({','.join('?' for _ in ACTIVE_LOCAL_STATES)}) "
+    "AND transfer_mode != 'stream'"
+)
 
 
 def _confirmed_local_size(
@@ -59,12 +67,11 @@ def _confirmed_local_size(
 
 
 def _sum_retained_local_bytes(
-    rows: Iterable[sqlite3.Row],
+    rows: list[sqlite3.Row],
     *,
     download_dir: Path | None = None,
 ) -> tuple[int, int]:
-    row_list = list(rows)
-    if not row_list:
+    if not rows:
         return 0, 0
     resolved_dir: Path | None = None
     if download_dir is not None:
@@ -74,7 +81,7 @@ def _sum_retained_local_bytes(
             return 0, 0
     total = 0
     count = 0
-    for row in row_list:
+    for row in rows:
         size = _confirmed_local_size(
             row["local_path"],
             resolved_download_dir=resolved_dir,
@@ -94,6 +101,8 @@ class TaskDB:
             path, timeout=30, check_same_thread=False, isolation_level=None
         )
         self._conn.row_factory = sqlite3.Row
+        self.monitoring = MonitoringStore(self._conn, self._lock)
+        self.retention = RetentionStore(self._conn, self._lock)
         try:
             self._initialize()
         except BaseException:
@@ -587,7 +596,8 @@ class TaskDB:
             ]
 
     def claim_drop_retained_local(
-        self, task_id: int, *, sender_id: int, expected_updated_at: float
+        self, task_id: int, *, sender_id: int, expected_updated_at: float,
+        cleanup_reason: str | None = None, policy_revision: str | None = None,
     ) -> dict[str, Any] | None:
         with self._lock:
             self._conn.execute("BEGIN IMMEDIATE")
@@ -603,16 +613,25 @@ class TaskDB:
                 ):
                     self._conn.execute("ROLLBACK")
                     return None
+                intent = MANUAL_DROP
+                if cleanup_reason is not None:
+                    policy = self.retention.policy(sender_id)
+                    if (policy.revision != policy_revision or self.retention.pinned(task_id)
+                            or (cleanup_reason != "now" and policy.mode == "manual")
+                            or needs_review(task) or task["transfer_mode"] != "local"):
+                        self._conn.execute("ROLLBACK")
+                        return None
+                    intent = INTENTS[cleanup_reason]
                 self._conn.execute(
                     """
                     UPDATE tasks
                     SET cancel_requested=1,
-                        wait_reason='正在按用户确认清理本地保留副本',
+                        wait_reason=?,
                         updated_at=?
                     WHERE id=? AND sender_id=? AND cancel_requested=0
                       AND state IN ('upload_failed_retained', 'verification_failed_retained')
                     """,
-                    (time.time(), task_id, sender_id),
+                    (intent, time.time(), task_id, sender_id),
                 )
                 self._conn.execute("COMMIT")
                 return task
@@ -652,7 +671,7 @@ class TaskDB:
                 is not None
             )
 
-    def _finalize_drop_retained_local_locked(self, row: Any) -> None:
+    def _finalize_drop_retained_local_locked(self, row: Any, removed_bytes: int | None = None) -> None:
         task = dict(row)
         task_id = int(task["id"])
         previous = {
@@ -668,10 +687,13 @@ class TaskDB:
                     "INSERT OR IGNORE INTO retained_objects(path,task_id) VALUES(?,?)",
                     (task[key], task_id),
                 )
+        reason = next((key for key, intent in INTENTS.items() if intent == task["wait_reason"]), None)
+        if reason:
+            previous["cleanup"] = {"reason": reason, "bytes": removed_bytes}
         now = time.time()
         self._conn.execute(
             "INSERT INTO task_recoveries(task_id,happened_at,operation,previous) VALUES(?,?,?,?)",
-            (task_id, now, "drop_local", json.dumps(previous, ensure_ascii=False)),
+            (task_id, now, "retention" if reason else "drop_local", json.dumps(previous, ensure_ascii=False)),
         )
         self._conn.execute(
             """
@@ -688,15 +710,15 @@ class TaskDB:
                 downloaded_bytes=0,
                 uploaded_bytes=0,
                 error=NULL,
-                wait_reason=NULL,
+                wait_reason=?,
                 next_retry_at=0,
                 updated_at=?
             WHERE id=?
             """,
-            (now, task_id),
+            (CLEANED if reason else None, now, task_id),
         )
 
-    def finish_drop_retained_local(self, task_id: int, *, sender_id: int) -> bool:
+    def finish_drop_retained_local(self, task_id: int, *, sender_id: int, removed_bytes: int | None = None) -> bool:
         with self._lock:
             self._conn.execute("BEGIN IMMEDIATE")
             try:
@@ -710,7 +732,7 @@ class TaskDB:
                 ):
                     self._conn.execute("ROLLBACK")
                     return False
-                self._finalize_drop_retained_local_locked(row)
+                self._finalize_drop_retained_local_locked(row, removed_bytes)
                 self._conn.execute("COMMIT")
                 return True
             except Exception:
@@ -872,11 +894,18 @@ class TaskDB:
             ).fetchone()
             return int(row["total"])
 
+    def _active_budget_locked(self) -> tuple[int, int]:
+        """Read reserved bytes and remaining growth in the same indexed query."""
+        row = self._conn.execute(
+            _ACTIVE_BUDGET_QUERY, (*GROWING_STATES, *ACTIVE_LOCAL_STATES)
+        ).fetchone()
+        return int(row["active"]), int(row["growth"])
+
     def _retained_local_paths_locked(self) -> list[sqlite3.Row]:
         return self._conn.execute(
-            "SELECT local_path FROM tasks "
-            "WHERE state IN ('upload_failed_retained', 'verification_failed_retained') "
-            "AND transfer_mode != 'stream' AND COALESCE(local_path, '') != ''"
+            "SELECT local_path FROM tasks WHERE state IN (?, ?) "
+            "AND transfer_mode != 'stream' AND COALESCE(local_path, '') != ''",
+            RETAINED_FAILED_STATES,
         ).fetchall()
 
     def retained_failure_usage(self, *, download_dir: Path | None = None) -> tuple[int, int]:
@@ -884,20 +913,15 @@ class TaskDB:
             rows = self._retained_local_paths_locked()
         return _sum_retained_local_bytes(rows, download_dir=download_dir)
 
-    def effective_local_bytes(self, *, download_dir: Path | None = None) -> int:
-        placeholders = ",".join("?" for _ in ACTIVE_LOCAL_STATES)
-        active_sum_query = (
-            "SELECT COALESCE(SUM(file_size), 0) AS total "  # nosec B608
-            f"FROM tasks WHERE state IN ({placeholders}) "
-            "AND transfer_mode != 'stream'"
-        )
+    def local_usage(self, *, download_dir: Path | None = None) -> LocalUsage:
         with self._lock:
-            active_used = int(
-                self._conn.execute(active_sum_query, ACTIVE_LOCAL_STATES).fetchone()["total"]
-            )
-            retained_rows = self._retained_local_paths_locked()
-        retained_used, _ = _sum_retained_local_bytes(retained_rows, download_dir=download_dir)
-        return active_used + retained_used
+            active, growth = self._active_budget_locked()
+            rows = self._retained_local_paths_locked()
+        retained, count = _sum_retained_local_bytes(rows, download_dir=download_dir)
+        return LocalUsage(active, retained, count, growth)
+
+    def effective_local_bytes(self, *, download_dir: Path | None = None) -> int:
+        return self.local_usage(download_dir=download_dir).used_bytes
 
     def reserve(
         self,
@@ -910,129 +934,55 @@ class TaskDB:
         download_dir: Path | None = None,
         retained_used_bytes: int | None = None,
     ) -> tuple[bool, str]:
-        placeholders = ",".join("?" for _ in ACTIVE_LOCAL_STATES)
-        active_sum_query = (
-            "SELECT COALESCE(SUM(file_size), 0) AS total "  # nosec B608
-            f"FROM tasks WHERE state IN ({placeholders}) "
-            "AND transfer_mode != 'stream'"
-        )
-        growth_placeholders = ",".join("?" for _ in GROWING_STATES)
-        growth_query = (
-            "SELECT COALESCE(SUM(CASE "  # nosec B608
-            "WHEN file_size > downloaded_bytes "
-            "THEN file_size - downloaded_bytes ELSE 0 END), 0) AS total "
-            f"FROM tasks WHERE state IN ({growth_placeholders}) "
-            "AND transfer_mode != 'stream'"
-        )
+        from tg2cloud.persistence.quotas import slot_available
+
         with self._lock:
             self._conn.execute("BEGIN IMMEDIATE")
             try:
-                task = self._conn.execute(
-                    "SELECT * FROM tasks WHERE id = ?", (task_id,)
+                row = self._conn.execute(
+                    "SELECT id, sender_id, file_size, transfer_mode, local_path, failure_kind, error "
+                    "FROM tasks WHERE id=? AND state='queued' AND cancel_requested=0 AND next_retry_at<=?",
+                    (task_id, time.time()),
                 ).fetchone()
-                if (task is None or task["state"] != "queued" or task["cancel_requested"]
-                        or task["next_retry_at"] > time.time()):
+                if row is None:
                     self._conn.execute("ROLLBACK")
                     return False, "任务状态已经改变"
-                from tg2cloud.persistence.quotas import slot_available
-                if not slot_available(self._conn, task["sender_id"], task_id):
+                if not slot_available(self._conn, row["sender_id"], task_id):
                     self.set_wait_reason(task_id, "等待个人并发额度", states=("queued",))
                     self._conn.execute("COMMIT")
                     return False, "等待个人并发额度"
-                size = int(task["file_size"])
-                requested_stream = task["transfer_mode"] == "stream"
-                if requested_stream or size > budget_bytes:
-                    if current_free_bytes <= minimum_free_bytes:
-                        reason = "等待真实磁盘空间恢复后使用流式模式"
-                        self.set_wait_reason(task_id, reason, states=("queued",))
-                        self._conn.execute("COMMIT")
-                        return False, reason
+
+                task = dict(row)
+                # Explicit streams need no local reservation or retained-file scan.
+                usage = LocalUsage()
+                if not requires_stream(task, budget_bytes):
+                    if retained_used_bytes is None:
+                        usage = self.local_usage(download_dir=download_dir)
+                    else:
+                        active, growth = self._active_budget_locked()
+                        usage = LocalUsage(
+                            active_bytes=active,
+                            retained_bytes=max(0, int(retained_used_bytes)),
+                            pending_growth=growth,
+                        )
+                decision = decide_download(
+                    task, usage, budget_bytes=budget_bytes, current_free_bytes=current_free_bytes,
+                    minimum_free_bytes=minimum_free_bytes, stream_slot_available=stream_slot_available,
+                )
+                if decision.mode is None:
+                    self.set_wait_reason(task_id, decision.reason, states=("queued",))
+                else:
                     self._conn.execute(
                         """
                         UPDATE tasks
-                        SET state = 'reserved', transfer_mode = 'stream',
-                            wait_reason = NULL, error = NULL, failure_kind=NULL, next_retry_at=0, updated_at = ?
+                        SET state = 'reserved', transfer_mode = ?,
+                            wait_reason = NULL, error = NULL, failure_kind = NULL, next_retry_at = 0, updated_at = ?
                         WHERE id = ?
                         """,
-                        (time.time(), task_id),
+                        (decision.mode, time.time(), task_id),
                     )
-                    self._conn.execute("COMMIT")
-                    return True, (
-                        "已按用户选择使用流式模式"
-                        if requested_stream
-                        else "单文件超过本地预算，已切换流式模式"
-                    )
-                active_used = int(
-                    self._conn.execute(active_sum_query, ACTIVE_LOCAL_STATES).fetchone()["total"]
-                )
-                if retained_used_bytes is None:
-                    confirmed_retained_used, _ = _sum_retained_local_bytes(
-                        self._retained_local_paths_locked(),
-                        download_dir=download_dir,
-                    )
-                else:
-                    confirmed_retained_used = max(0, int(retained_used_bytes))
-                used = active_used + confirmed_retained_used
-                growth_row = self._conn.execute(
-                    growth_query,
-                    GROWING_STATES,
-                ).fetchone()
-                pending_growth = int(growth_row["total"])
-                if used + size > budget_bytes:
-                    if (
-                        confirmed_retained_used > 0
-                        and confirmed_retained_used + size > budget_bytes
-                        and not task["local_path"]
-                        and not needs_review(dict(task))
-                    ):
-                        if current_free_bytes - pending_growth <= minimum_free_bytes:
-                            reason = "等待真实磁盘空间恢复后使用流式模式"
-                            self.set_wait_reason(task_id, reason, states=("queued",))
-                            self._conn.execute("COMMIT")
-                            return False, reason
-                        if not stream_slot_available:
-                            reason = "流式任务等待共享上传窗口"
-                            self.set_wait_reason(task_id, reason, states=("queued",))
-                            self._conn.execute("COMMIT")
-                            return False, reason
-                        self._conn.execute(
-                            """
-                            UPDATE tasks
-                            SET state = 'reserved', transfer_mode = 'stream',
-                                wait_reason = NULL, error = NULL, failure_kind=NULL, next_retry_at=0, updated_at = ?
-                            WHERE id = ?
-                            """,
-                            (time.time(), task_id),
-                        )
-                        self._conn.execute("COMMIT")
-                        return True, "本地预算被失败保留文件占用，已切换流式模式"
-                    reason = "等待本地临时空间额度"
-                    self.set_wait_reason(task_id, reason, states=("queued",))
-                    self._conn.execute("COMMIT")
-                    return False, reason
-                if (
-                    current_free_bytes - pending_growth - size
-                    < minimum_free_bytes
-                ):
-                    shortfall = minimum_free_bytes + pending_growth + size - current_free_bytes
-                    reason = (
-                        "等待真实磁盘空间（至少还需释放 "
-                        f"{shortfall / 1024**3:.2f}GB；可用 /stream #{task_id} 改为流式）"
-                    )
-                    self.set_wait_reason(task_id, reason, states=("queued",))
-                    self._conn.execute("COMMIT")
-                    return False, reason
-                self._conn.execute(
-                    """
-                    UPDATE tasks
-                    SET state = 'reserved', transfer_mode = 'local',
-                        wait_reason = NULL, error = NULL, failure_kind=NULL, next_retry_at=0, updated_at = ?
-                    WHERE id = ?
-                    """,
-                    (time.time(), task_id),
-                )
                 self._conn.execute("COMMIT")
-                return True, ""
+                return decision.mode is not None, decision.reason
             except Exception:
                 self._conn.execute("ROLLBACK")
                 raise
@@ -1274,7 +1224,7 @@ class TaskDB:
                 if row["cancel_requested"]:
                     if (
                         row["state"] in RETAINED_FAILED_STATES
-                        and row["wait_reason"] == "正在按用户确认清理本地保留副本"
+                        and drop_in_progress(row)
                     ):
                         raw_local = row["local_path"]
                         local_gone = not raw_local or (
@@ -1284,7 +1234,8 @@ class TaskDB:
                             part_path = download_dir / f"{int(row['id'])}.part"
                             try:
                                 if (
-                                    not part_path.is_symlink()
+                                    row["wait_reason"] == MANUAL_DROP
+                                    and not part_path.is_symlink()
                                     and part_path.is_file()
                                     and part_path.resolve().is_relative_to(download_dir.resolve())
                                 ):
@@ -1300,7 +1251,7 @@ class TaskDB:
                                     fresh
                                     and fresh["cancel_requested"]
                                     and fresh["state"] in RETAINED_FAILED_STATES
-                                    and fresh["wait_reason"] == "正在按用户确认清理本地保留副本"
+                                    and fresh["wait_reason"] == row["wait_reason"]
                                 ):
                                     self._finalize_drop_retained_local_locked(fresh)
                                 self._conn.execute("COMMIT")

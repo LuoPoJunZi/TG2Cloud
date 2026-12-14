@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from pathlib import PurePosixPath
 from zoneinfo import ZoneInfo
 
-from tg2cloud.persistence.features import MODES
+MODES = {"off": "不分类", "type": "按类型", "year": "按年份", "month": "按年月", "type_month": "按类型/年月"}
 
 EXTENSIONS = {
     "视频": {".mp4", ".mkv", ".mov", ".avi", ".webm", ".m4v", ".ts", ".flv"},

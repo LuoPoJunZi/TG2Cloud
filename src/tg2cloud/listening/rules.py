@@ -169,7 +169,11 @@ def facts(message, caption: str | None = None) -> dict:
 
 
 def evaluate(config: dict, item: dict, *, source_allowed: bool) -> tuple[bool, str]:
-    config = validate(config)
+    return evaluate_validated(validate(config), item, source_allowed=source_allowed)
+
+
+def evaluate_validated(config: dict, item: dict, *, source_allowed: bool) -> tuple[bool, str]:
+    """Use the checked rules for one source revision throughout a poll page."""
     if not source_allowed:
         return False, "来源读取权限未通过"
     if not item.get("attachment"):
@@ -223,16 +227,20 @@ def evaluate(config: dict, item: dict, *, source_allowed: bool) -> tuple[bool, s
 def explain(config: dict, item: dict, *, source_allowed: bool) -> tuple[bool, str]:
     """Explain the same decision without changing stable journal reason codes."""
     matched, reason = evaluate(config, item, source_allowed=source_allowed)
-    config = validate(config)
+    return explain_result(config, item, matched, reason)
+
+
+def explain_result(config: dict, item: dict, matched: bool, reason: str) -> tuple[bool, str]:
+    """Render a previously evaluated result, before applying duplicate checks."""
     if reason == "大小不符":
         size = item["size"]
         actual = f"{size / 1024**2:.2f} MB（{size} 字节）"
-        minimum, maximum = config["min_bytes"], config["max_bytes"]
+        minimum, maximum = config.get("min_bytes", 0), config.get("max_bytes", 0)
         required = f"至少 {minimum / 1024**2:.2f} MB" if size < minimum else f"最多 {maximum / 1024**2:.2f} MB"
         return False, f"大小不符：实际 {actual}，要求{required}"
     if reason == "排除关键词命中":
         scope = config.get("exclude_scope", "same")
-        scope = config["scope"] if scope == "same" else scope
+        scope = config.get("scope", "both") if scope == "same" else scope
         for field, label in (("original", "文件名"), ("caption", "说明")):
             if scope == "name" and field != "original" or scope == "caption" and field != "caption":
                 continue

@@ -6,8 +6,9 @@ import os
 import secrets
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from tg2cloud.domain.classification import MODES
+
 KEY = "optional-features.v1"
-MODES = {"off": "不分类", "type": "按类型", "year": "按年份", "month": "按年月", "type_month": "按类型/年月"}
 
 
 def defaults() -> dict:
