@@ -22,7 +22,7 @@ fi
 
 # A remote entry must not import moving main or a revision not yet validated.
 # Set this reviewed immutable pin only after the LAN module passes CI/review.
-installer_commit="8bc24fdd5d7cd1fe9100c3c8107fe03f3b26765e"
+installer_commit="2290d99c003f33cbdd9cc9c2284c3fee94da7f73"
 if [[ ! "$installer_commit" =~ ^[0-9a-f]{40}$ ]]; then
   printf '内网向导固定版本配置无效；已停止，未修改系统。\n' >&2
   exit 2
@@ -89,8 +89,10 @@ files = (
     'src/tg2cloud/cli/commands.py',
     'src/tg2cloud/cli/management.py',
     'src/tg2cloud/cli/naming.py',
+    'src/tg2cloud/cli/pages.py',
     'src/tg2cloud/cli/presentation.py',
     'src/tg2cloud/cli/proxy.py',
+    'src/tg2cloud/cli/retention.py',
     'src/tg2cloud/cli/terminal.py',
     'src/tg2cloud/cli/vps.py',
     'src/tg2cloud/compose/__init__.py',

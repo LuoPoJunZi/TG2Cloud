@@ -58,7 +58,7 @@ root = Path(sys.argv[1])
 api = "https://api.github.com/repos/LuoPoJunZi/TG2Cloud"
 # Update this pin only after the helper revision passes its CI and review.
 # It is independent of the target Release, which need not contain the CLI.
-installer_commit = "8bc24fdd5d7cd1fe9100c3c8107fe03f3b26765e"
+installer_commit = "2290d99c003f33cbdd9cc9c2284c3fee94da7f73"
 installer_version = "1.6.8"
 
 def validate_url(url):
@@ -124,8 +124,10 @@ try:
         'src/tg2cloud/cli/commands.py',
         'src/tg2cloud/cli/management.py',
         'src/tg2cloud/cli/naming.py',
+        'src/tg2cloud/cli/pages.py',
         'src/tg2cloud/cli/presentation.py',
         'src/tg2cloud/cli/proxy.py',
+        'src/tg2cloud/cli/retention.py',
         'src/tg2cloud/cli/terminal.py',
         'src/tg2cloud/cli/vps.py',
         'src/tg2cloud/compose/__init__.py',
