@@ -136,7 +136,7 @@ class ManagementPagesTests(unittest.TestCase):
             self.assertEqual(self.session.run.call_count, 2)
 
     def test_page_return_is_one_action_and_no_extra_pause_on_submenu_cancel(self):
-        for number in ("4", "7", "13"):
+        for number in ("4", "12", "16"):
             with self.subTest(number=number):
                 self.ui.ask.reset_mock()
                 self.ui.ask.side_effect = [number, "0", "0"]
@@ -145,11 +145,11 @@ class ManagementPagesTests(unittest.TestCase):
         self.ui.confirm.assert_not_called()
 
     def test_upgrade_result_waits_for_explicit_return_before_showing_main_again(self):
-        self.ui.ask.side_effect = ["1", "0", "0"]
-        with patch.object(self.manager, "upgrade") as upgrade:
+        self.ui.ask.side_effect = ["1", "1", "0", "0"]
+        with patch("tg2cloud.deployment.releases.ReleaseClient.resolve", return_value=management.pages.releases.Release("v1.6.7", "a" * 40)), patch.object(self.manager, "upgrade") as upgrade:
             self.assertEqual(self.manager.run(), 0)
-        upgrade.assert_called_once_with(self.instance)
-        self.assertEqual(self.ui.ask.call_count, 3)
+        upgrade.assert_called_once_with(self.instance, tag="v1.6.7")
+        self.assertEqual(self.ui.ask.call_count, 4)
         first = self.text().index("── TG2Cloud 本地管理 ──")
         second = self.text().index("── TG2Cloud 本地管理 ──", first + 1)
         self.assertLess(self.text().index("0. 返回主菜单"), second)
@@ -157,7 +157,7 @@ class ManagementPagesTests(unittest.TestCase):
     def test_external_webdav_returns_directly_and_uses_rechecked_custom_instance(self):
         custom = replace(self.instance, directory=Path("/srv/family-clouddrive2"))
         self.manager.recheck.side_effect = lambda _: custom
-        self.ui.ask.side_effect = ["15", "0"]
+        self.ui.ask.side_effect = ["11", "0"]
         with patch("tg2cloud.addons.external_webdav.entry.open_menu",
                    side_effect=lambda *_: self.log("\n── 外部 WebDAV 管理 ──\n")) as webdav:
             self.assertEqual(self.manager.run(), 0)
@@ -171,7 +171,7 @@ class ManagementPagesTests(unittest.TestCase):
 
     def test_external_webdav_changed_instance_does_not_start_child(self):
         self.manager.recheck.side_effect = ValueError("确认之后实例发生变化")
-        self.ui.ask.side_effect = ["15", "0", "0"]
+        self.ui.ask.side_effect = ["11", "0", "0"]
         with patch("tg2cloud.addons.external_webdav.entry.open_menu") as webdav:
             self.assertEqual(self.manager.run(), 0)
         webdav.assert_not_called()
@@ -180,7 +180,7 @@ class ManagementPagesTests(unittest.TestCase):
     def test_diagnostic_terminal_is_plain_but_export_keeps_original_markdown(self):
         from tg2cloud.deployment import diagnostics
         original = "# TG2Cloud 故障诊断报告\n\n## 建议处理顺序\n1. synthetic advice\n"
-        self.ui.ask.side_effect = ["12", "/private/reports", "0", "0"]
+        self.ui.ask.side_effect = ["15", "2", "/private/reports", "0", "0"]
         self.ui.confirm.return_value = True
         with patch.object(diagnostics, "collect", return_value=original), patch.object(diagnostics, "save", return_value=Path("report.md")) as save:
             self.assertEqual(self.manager.run(), 0)

@@ -126,7 +126,7 @@ class LocalSession:
 
     def run(
         self, command: str, *, sudo: bool = False,
-        stream: Callable[[str], None] | None = None, timeout: float | None = None,
+        stream: Callable[[str], None] | None = None, timeout: float | None = None, capture: bool = True,
     ) -> tuple[int, str]:
         if sudo:
             raise RuntimeError("请先以 root 运行入口；不在内部传递 sudo 密码")
@@ -140,14 +140,23 @@ class LocalSession:
             start_new_session=os.name == "posix",
             **({"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}),
         )
-        lines: queue.Queue[str | None] = queue.Queue()
+        lines: queue.Queue[str | None] = queue.Queue(maxsize=0 if capture else 256)
+        stopping = threading.Event()
+
+        def enqueue(line: str | None) -> None:
+            while not stopping.is_set():
+                try:
+                    lines.put(line, timeout=0.2)
+                    return
+                except queue.Full:
+                    continue
 
         def read_output() -> None:
             try:
                 for line in process.stdout:
-                    lines.put(line)
+                    enqueue(line)
             finally:
-                lines.put(None)
+                enqueue(None)
 
         reader = threading.Thread(target=read_output, daemon=True)
         reader.start()
@@ -164,17 +173,19 @@ class LocalSession:
                     continue
                 if line is None:
                     break
-                size += len(line)
-                if size > 8 * 1024 * 1024:
-                    raise RuntimeError("命令输出异常过大；停止并核对状态")
-                # Raw data (e.g. Compose JSON) is only returned to its parser.
-                captured.append(line)
+                if capture:
+                    size += len(line)
+                    if size > 8 * 1024 * 1024:
+                        raise RuntimeError("命令输出异常过大；停止并核对状态")
+                    # Raw data (e.g. Compose JSON) is only returned to its parser.
+                    captured.append(line)
                 if stream:
                     stream(self.log.clean(line.rstrip("\n")))
             code = process.wait(timeout=max(0.1, deadline - time.monotonic()))
             return code, "".join(captured)
         finally:
-            stop_process(process)
+            stopping.set()
+            stop_process(process, grace=150 if capture else 2)
             process.stdout.close()
             reader.join(timeout=1)
 

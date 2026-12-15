@@ -10,13 +10,14 @@ import sys
 import tempfile
 from pathlib import Path
 
-from tg2cloud.cli.presentation import numbered_menu
+from tg2cloud.cli.presentation import SEPARATOR, numbered_menu
 from tg2cloud.cli.terminal import Terminal
 from tg2cloud.deployment.configuration import plain
 
 ACTIONS = ("install", "status", "check", "enable", "disable", "configure", "uninstall", "upgrade", "print-config", "users")
-ACTION_LABELS = ("安装外部 WebDAV", "查看运行状态", "检查连接与配置", "启用访问", "停用访问",
-                 "修改域名或账号配置", "卸载外部 WebDAV", "升级附加功能", "查看手机连接配置", "用户管理")
+ACTION_LABELS = ("安装外部 WebDAV", "查看运行状态", "检查连接配置", "启用外部访问", "停用外部访问",
+                 "修改访问配置", "卸载外部访问", "升级维护组件", "查看连接信息", "访问用户管理")
+MENU_ORDER = ("install", "status", "check", "enable", "disable", "configure", "print-config", "users", "upgrade", "uninstall")
 
 
 class WebDAVTerminal(Terminal):
@@ -60,7 +61,14 @@ def choose(ui, log, title: str, choices: tuple[tuple[str, str], ...], *, default
     numbers = {}
     for index, (key, label) in enumerate(choices, 1):
         numbers[str(index)] = key
-    log(numbered_menu((*((index, label) for index, (_, label) in enumerate(choices, 1)), (0, exit_label))))
+    if choices and choices[-1][0] == "uninstall":
+        numbers["99"] = numbers.pop(str(len(choices)))
+        labels = [(n, label) for n, (_, label) in enumerate(choices[:-1], 1)]
+        log("── 访问管理 ──\n" + numbered_menu(labels[:5], width=3)
+            + "\n\n── 配置管理 ──\n" + numbered_menu(labels[5:], width=3)
+            + "\n\n" + SEPARATOR + "\n" + numbered_menu(((99, "卸载外部访问"), (0, exit_label))))
+    else:
+        log(numbered_menu((*((index, label) for index, (_, label) in enumerate(choices, 1)), (0, exit_label))))
 
     def selected(value: str) -> str:
         value = value.strip()
@@ -174,8 +182,20 @@ def interactive(service, args, *, operation=None) -> None:
         service.log(page_heading("外部 WebDAV 管理", service.product, VERSION))
         record = service.record()
         repair = bool(record and record["phase"] in {"pending", "needs_repair"})
-        labels = tuple("继续完成配置" if repair and key == "configure" else label for key, label in zip(ACTIONS, ACTION_LABELS))
-        action = choose(service.ui, service.log, "请选择操作：", tuple(zip(ACTIONS, labels)),
+        if record:
+            service.log("安装状态：" + ("待完成配置" if repair else "已安装") + "\n访问权限：只读")
+            labels = dict(zip(ACTIONS, ACTION_LABELS))
+            if repair:
+                labels["configure"] = "继续完成配置"
+            options = tuple((key, labels[key]) for key in MENU_ORDER)
+            if record.get("domain"):
+                service.log("访问地址：https://" + record["domain"])
+            if not repair:
+                service.log("访问状态：" + ("已启用" if record["phase"] == "enabled" else "已停用"))
+        else:
+            service.log("安装状态：未安装\n通过独立 HTTPS 域名，只读访问已转存的文件。")
+            options = (("install", "安装外部 WebDAV"),)
+        action = choose(service.ui, service.log, "", options,
                         default="6" if repair else "2" if record else "1",
                         exit_label="返回主菜单" if os.environ.get("TG2CLOUD_MANAGER_MENU") == "1" else "退出")
         if not action:

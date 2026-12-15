@@ -124,6 +124,20 @@ def confirm_nat_public_ipv4(ui: Terminal, domain: str, environment: ProxyEnviron
 def show_credentials(ui: Terminal, product: ProductProfile, config: dict[str, str], log: SafeLog) -> None:
     """Read saved setup values only; never query/reset a gateway password."""
     log(product.display_name + "：逐项确认后仅向当前私有终端显示已保存凭据；默认不显示。")
+    if getattr(ui, "friendly", False) is True:
+        from urllib.parse import urlsplit
+        for key, legacy, label in (("WEBDAV_URL_B64", "CD2_WEBDAV_URL_B64", "服务地址"),
+                                   ("WEBDAV_TARGET_PATH_B64", "CD2_TARGET_PATH_B64", "保存目录")):
+            try:
+                raw = base64.b64decode(config.get(key, config.get(legacy, "")), validate=True).decode()
+                if label == "服务地址":
+                    url = urlsplit(raw)
+                    if url.scheme not in ("http", "https") or not url.hostname or url.username is not None or url.query or url.fragment:
+                        raise ValueError
+                ui.private(label, configuration.plain(raw or "账号根目录"))
+            except (ValueError, UnicodeError):
+                log(label + "：未核实")
+        ui.private("连接密码", "********")
     for key, label in (("USERNAME", "WebDAV 用户名"), ("PASSWORD", "WebDAV 密码")):
         # Older CloudDrive2 installations may only have the compatibility keys.
         encoded_value = config.get("WEBDAV_" + key + "_B64")

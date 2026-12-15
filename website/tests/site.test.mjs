@@ -24,7 +24,7 @@ test('Linux walkthroughs do not direct users through retired desktop controls',a
   }
   const install=await read('docs/guide/quick-start.md');
   for(const entry of ['install.sh','install-lan.sh'])assert.ok(install.includes('/main/'+entry));
-  assert.ok(install.includes('11. WebDAV 验收'));
+  assert.ok(install.includes('14. WebDAV 验收'));
   const editions=await read('docs/guide/editions.md');
   assert.ok(editions.includes('实例快照与隔离预检'));
   assert.doesNotMatch(editions,/\| 部署器文件 \||\| 手动业务安全备份界面 \| 无/);
@@ -32,7 +32,7 @@ test('Linux walkthroughs do not direct users through retired desktop controls',a
 
 test('task settings and backup instructions use the current management menu',async()=>{
   const cases=[['deploy/telegram','5. Bot 用户管理'],['usage/commands','5. Bot 用户管理'],
-    ['usage/first-transfer','8. 文件分类设置'],['operations/backup','13. 数据备份管理']];
+    ['usage/first-transfer','7. 文件分类设置'],['operations/backup','16. 数据备份管理']];
   for(const [path,label] of cases){
     const article=await read('docs/'+path+'.md');
     assert.ok(article.includes(label),path);

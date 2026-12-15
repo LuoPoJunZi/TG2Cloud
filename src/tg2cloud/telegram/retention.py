@@ -92,7 +92,8 @@ async def _files(owner, event, page):
     for item in items[:PAGE_SIZE]:
         age = max(0, int((now - item.failed_at) / 3600))
         lines.append(f"#{item.task_id} · {format_bytes(item.size)} · 已保留 {age} 小时 · {item.blocked or '可清理'}")
-        rows.append([Button.inline(f"#{item.task_id} {item.name[:30]}", data=f"task:view:{item.task_id}".encode())])
+        rows.append([planning.task_link(owner, f"#{item.task_id} {item.name[:30]}", item.task_id,
+                                         ("返回保留文件", ("retention", "files", page)))])
     if not items:
         lines.append("本页暂无保留文件。")
     nav = []
@@ -180,7 +181,7 @@ async def callback(owner, event, args):
             return
         task = owner.db.get(task_id)
         notice = "已设为永久保留，自动和批量清理都会跳过此任务。" if enabled else "已取消永久保留，后续清理将按当前策略执行。"
-        await planning.output(event, notice + "\n\n" + owner._format_task(task, verbose=True), owner._task_buttons(task))
+        await planning.output(event, notice + "\n\n" + owner._format_task(task, verbose=True), planning.task_navigation(owner, owner._task_buttons(task)))
     elif action == "preview":
         items = tuple(itertools.islice((item for item in retention.copies(owner, time.time()) if not item.blocked),
                                       retention.BATCH))

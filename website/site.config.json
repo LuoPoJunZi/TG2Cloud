@@ -1,9 +1,9 @@
 {
   "name": "TG2Cloud",
-  "version": "1.6.7",
+  "version": "1.6.8",
   "publishedVersion": "1.6.7",
-  "releaseStatus": "released",
-  "verifiedAt": "2026-12-14",
+  "releaseStatus": "unreleased",
+  "verifiedAt": "2026-12-15",
   "repo": "https://github.com/LuoPoJunZi/TG2Cloud",
   "upstreamRepo": "https://github.com/whyhhh20/TG115",
   "siteUrl": "https://tg2cloud.pages.dev",

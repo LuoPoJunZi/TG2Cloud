@@ -73,14 +73,14 @@ def replace_private(path: Path, content: bytes, *, expected: bytes):
 
 
 def resources(manager, instance):
-    manager.heading("资源与安全", instance)
+    manager.heading("资源安全管理", instance)
     from tg2cloud.deployment.diagnostics import (
         inspect_container_logs,
         log_rotation_lines,
     )
     manager.log("\n".join(log_rotation_lines(inspect_container_logs(instance, manager.session))))
     manager.log("内存保护会参考容器 cgroup；暂存预算不限制网关全部缓存。")
-    manager.log(numbered_menu(((1, "查看业务放行条件"), (2, "设置 Bot 资源限额"), (3, "检查 Docker 与端口"), (0, "返回主菜单"))))
+    manager.log(numbered_menu(((1, "查看转存放行条件"), (2, "设置 Bot 资源限额"), (3, "检查 Docker 与端口"), (0, "返回主菜单"))))
     action = choose(manager.ui, "选择操作", ("0", "1", "2", "3"), "0")
     if action == "0":
         return False

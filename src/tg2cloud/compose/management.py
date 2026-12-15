@@ -9,7 +9,7 @@ import subprocess  # nosec B404
 from pathlib import Path
 
 from tg2cloud.cli.management import MENU_ITEMS, Management, choose
-from tg2cloud.cli.presentation import InstallerLog, numbered_menu
+from tg2cloud.cli.presentation import InstallerLog, numbered_menu, terminal_output
 from tg2cloud.compose import access, runtime
 from tg2cloud.compose.https import (
     ComposeInstance,
@@ -24,7 +24,8 @@ from tg2cloud.deployment.releases import source_version
 
 
 class ComposeManagement(Management):
-    menu_items = (*MENU_ITEMS[:-1], (17, "资源与安全"), MENU_ITEMS[-1])
+    compose = True
+    menu_items = (*MENU_ITEMS[:-3], (17, "资源安全管理"), *MENU_ITEMS[-2:])
 
     def __init__(self, root, session, log, ui, *, source=None):
         self.root = root
@@ -67,7 +68,9 @@ class ComposeManagement(Management):
     def status(self, instance, *, title="查看运行状态"):
         self.heading(title, instance)
         self.log("部署方式：独立 Docker Compose")
+        from tg2cloud.cli.pages import overview, proxy_services
         self.show_containers()
+        overview(self, instance)
         plan = access.read_access(self.root, self.product.key)
         if plan is None or plan["mode"] == "local":
             address = instance.config.get("TG2CLOUD_BIND_IP", "127.0.0.1")
@@ -75,10 +78,13 @@ class ComposeManagement(Management):
         elif plan["mode"] == "external":
             self.log("管理入口由已有反向代理负责；请在 HTTPS 菜单导出配置并独立验收。")
         else:
+            proxy_services(self, instance)
             self.show_proxy_report(self.proxy().inspect_status())
 
     def entry(self, instance):
-        self.heading("HTTPS 与管理", instance)
+        self.heading("域名证书管理", instance)
+        from tg2cloud.cli.pages import proxy_summary
+        proxy_summary(self)
         actions = {"1": "configure", "2": "status", "3": "renewal-dry-run", "4": "remove",
                    "5": "export-existing", "6": "proxy-backup"}
         self.log(numbered_menu(((1, "配置 HTTPS"), (2, "检查 HTTPS"), (3, "证书续期演练"),
@@ -101,33 +107,9 @@ class ComposeManagement(Management):
         from tg2cloud.compose.webdav import open_menu
         return open_menu(self, self.recheck(instance))
 
-    def control(self, instance):
-        from tg2cloud.deployment.feature_settings import request
-        self.heading("服务启停管理", instance)
-        self.log(numbered_menu(((1, "启动 Bot"), (2, "停止 Bot"), (3, "重启 Bot"),
-            (4, "启动存储网关"), (5, "停止存储网关"), (6, "重启存储网关"),
-            (7, "暂停新任务调度"), (8, "恢复任务调度"), (0, "返回主菜单"))))
-        action = choose(self.ui, "选择操作", tuple(str(n) for n in range(9)), "0")
-        if action == "0":
-            return False
-        if not self.ui.confirm("确认此操作仅作用于当前实例？服务启停可能中断传输或外部读取"):
-            return False
-        with edition_lock(Path("/opt/tg2cloud-cli-locks") / (self.product.key + ".lock")):
-            current = self.recheck(instance)
-            if action in {"7", "8"}:
-                if not current.running:
-                    raise ValueError("请先启动 Bot；不直接修改离线数据库")
-                result = request(self, current, "queue-pause" if action == "7" else "queue-resume")
-                value = result.get("queue", {})
-                if type(value.get("paused")) is not bool or type(value.get("active")) is not int:
-                    raise ValueError("调度控制协议无法核实；旧版可在 Bot 使用 /pause 或 /resume")
-                self.log("已暂停新任务，活动任务将继续完成。" if value["paused"] else "已恢复调度；仍须满足资源与目的端检查。")
-            else:
-                index = int(action) - 1
-                service = self.product.bot_service if index < 3 else self.product.key
-                verb = ("start", "stop", "restart")[index % 3]
-                self.checked_run(self.compose_command(verb, service), timeout=90)
-        return True
+    def service_command(self, index):
+        service = self.product.bot_service if index < 3 else self.product.key
+        return self.compose_command(("start", "stop", "restart")[index % 3], service)
 
     def backups(self, instance):
         from tg2cloud.compose.maintenance import backups
@@ -175,7 +157,7 @@ def main(argv=None, *, session=None, ui=None, log=None):
     parser.add_argument("action", nargs="?", default="manage", choices=("manage", "status", "check", "upgrade", "uninstall"))
     parser.add_argument("--root", type=Path, default=Path.cwd())
     args = parser.parse_args(argv)
-    log = log or InstallerLog(SafeLog())
+    log = log or InstallerLog(SafeLog(terminal_output))
     own_ui = ui is None
     try:
         preflight.validate_host()

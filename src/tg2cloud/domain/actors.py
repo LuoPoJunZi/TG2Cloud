@@ -5,6 +5,11 @@ from functools import wraps
 
 _UNSET = object()
 _actor = ContextVar("tg2cloud_actor", default=_UNSET)
+_transfer_id = ContextVar("tg2cloud_transfer_id", default=None)
+
+
+def current_transfer():
+    return _transfer_id.get()
 
 
 def current_user(admin_id: int) -> int:
@@ -38,6 +43,10 @@ def task_actor(handler):
         task = self.db.get(task_id)
         if task is None:
             return
-        with user_scope(task["sender_id"]):
-            return await handler(self, task_id, *args, **kwargs)
+        token = _transfer_id.set(task_id)
+        try:
+            with user_scope(task["sender_id"]):
+                return await handler(self, task_id, *args, **kwargs)
+        finally:
+            _transfer_id.reset(token)
     return wrapped

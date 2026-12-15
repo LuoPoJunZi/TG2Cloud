@@ -208,12 +208,32 @@ def inspect(instance, session, *, details=False) -> dict | None:
     return report if details else {key: checks[key] for key in LABELS}
 
 
-def check(instance, session, log) -> bool:
+def check(instance, session, log, *, compact=False) -> bool:
     report = inspect(instance, session, details=True)
     if report is None:
         log("业务就绪未核实：运行中的 Bot 可能未支持本协议，或返回不完整；请核对版本与运行日志，不重启／重装。")
         return False
     checks = report["checks"]
+    if compact:
+        for key, label in LABELS.items():
+            state = checks[key]
+            flag = {"ok": "通过", "failed": "异常", "unknown": "未核实"}.get(state, "等待")
+            log(f"[{flag}] {label}" + (" · " + STATES[state] if state not in {"ok", "failed"} else ""))
+        log(listener_line(report.get("listener")))
+        admission = validated_admission(report.get("admission"))
+        if admission:
+            for line in admission_lines(admission):
+                if line.startswith(("实际并发窗口", "全局等待原因")):
+                    log(line)
+        ready = report["ready"] and all(s == "ok" for s in checks.values())
+        log("检查结果：" + ("转存基础条件正常" if ready else "尚未全部就绪"))
+        if checks["destination"] == "failed":
+            log("建议：检查存储网关和 WebDAV 凭据，再执行 WebDAV 验收。")
+        elif checks["queue"] == "paused":
+            log("建议：可在服务启停管理中恢复调度。")
+        elif not ready:
+            log("建议：查看详细信息和运行日志。")
+        return ready
     for key, label in LABELS.items():
         log(label + "：" + STATES[checks[key]])
     log(listener_line(report.get("listener")))

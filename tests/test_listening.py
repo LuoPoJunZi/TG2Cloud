@@ -1176,9 +1176,11 @@ class ListenerTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(e.answer.call_args.kwargs["alert"])
         planning.interactions(self.owner)[self.admin] = (time.monotonic() - 1, ("add",))
         with user_scope(self.admin):
-            self.assertFalse(
-                await planning.text(self.owner, event(self.admin), "@example")
-            )
+            expired = event(self.admin)
+            self.assertTrue(await planning.text(self.owner, expired, "@example"))
+            self.assertIn("已过期", expired.reply.await_args.args[0])
+            self.assertEqual(expired.reply.await_args.kwargs["buttons"][0][0].text, "重新填写")
+            self.assertEqual(len(self.repo.sources(self.admin)), 1)
 
     async def test_listener_download_uses_existing_backend_pipeline(self):
         for backend in ("clouddrive2", "openlist"):

@@ -554,6 +554,36 @@ class TaskDB:
                 for row in self._conn.execute(query, params).fetchall()
             ]
 
+    def batch_states(self, sender_id, ids):
+        if not ids:
+            return []
+        slots = ",".join("?" for _ in ids)
+        with self._lock:
+            return [dict(row) for row in self._conn.execute(
+                "SELECT id,state,file_size,failure_kind,error,cancel_requested,updated_at FROM tasks "  # nosec B608
+                f"WHERE sender_id=? AND id IN ({slots})", (sender_id, *ids),
+            )]
+
+    def today_received(self, sender_id: int) -> tuple[int, int]:
+        """Per-owner, once per verified task, with the same local day as quotas."""
+        from tg2cloud.persistence.quotas import day_bounds
+        start, end = day_bounds(time.time(), self.feature_settings()["timezone"])
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT COUNT(*),COALESCE(SUM(bytes),0) FROM quota_ledger "
+                "WHERE user_id=? AND charged_at>=? AND charged_at<?", (sender_id, start, end),
+            ).fetchone()
+            return row[0], row[1]
+
+    def filtered_tasks(self, sender_id, states, before=0, *, limit=6):
+        slots = ",".join("?" for _ in states)
+        with self._lock:
+            return [dict(row) for row in self._conn.execute(
+                f"SELECT * FROM tasks WHERE sender_id=? AND state IN ({slots}) "  # nosec B608
+                "AND id<? ORDER BY id DESC LIMIT ?",
+                (sender_id, *states, before or 2**63 - 1, limit),
+            )]
+
     def list_recent(self, limit: int = 20, offset: int = 0, *, sender_id: int | None = None) -> list[dict[str, Any]]:
         if limit <= 0 or offset < 0:
             raise ValueError("limit 必须大于 0，offset 不能小于 0")

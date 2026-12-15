@@ -79,12 +79,11 @@ test('management menu matches source labels and keeps old-version boundaries',as
   const items=source.match(/MENU_ITEMS = \(([\s\S]*?)\r?\n\)/)?.[1];
   assert.ok(items);
   const entries=[...items.matchAll(/\((\d+), "([^"]+)"\)/g)].map(match=>[match[1],match[2]]);
-  assert.deepEqual(entries.map(([number])=>number),[...Array.from({length:16},(_,index)=>String(index+1)),'0']);
-  assert.deepEqual(entries.slice(0,14).map(([,label])=>label),[
-    '安装与升级','查看运行状态','查看运行日志','服务启停管理','Bot 用户管理','WebDAV 凭据','HTTPS 与管理',
-    '文件分类设置','异常通知设置','业务就绪检查','WebDAV 验收','故障诊断报告','数据备份管理','卸载当前实例']);
-  assert.deepEqual(entries[14],['15','外部 WebDAV']);
-  assert.deepEqual(entries[15],['16','监听管理']);
+  assert.deepEqual(entries.map(([number])=>number),[...Array.from({length:17},(_,index)=>String(index+1)),'99','0']);
+  assert.deepEqual(entries.map(([,label])=>label),[
+    '安装与升级','查看运行状态','查看运行日志','服务启停管理','Bot 用户管理','频道监听管理','文件分类设置','异常通知设置',
+    '失败保留管理','WebDAV 凭据','外部 WebDAV','域名证书管理','转存就绪检查','WebDAV 验收','故障诊断报告',
+    '数据备份管理','切换存储网关','卸载当前实例','退出']);
   const article=await read('docs/operations/maintenance.md');
   const guide=await readFile(new URL('../../docs/OPERATIONS.md',import.meta.url),'utf8');
   for(const [number,label] of entries){
@@ -95,7 +94,7 @@ test('management menu matches source labels and keeps old-version boundaries',as
     assert.ok(article.includes(text),text);
   }
   assert.ok(!entries.some(([,label])=>label.includes('命名预览')));
-  for(const text of ['15. 外部 WebDAV','旧工具缺少相应选项时先显式升级','无需额外安装命令','当前 Edition','不重启 Bot／网关']){
+  for(const text of ['11. 外部 WebDAV','旧工具缺少相应选项时先显式升级','无需额外安装命令','当前 Edition','不重启 Bot／网关']){
     assert.ok(article.includes(text),text);
   }
 });
@@ -103,7 +102,7 @@ test('management menu matches source labels and keeps old-version boundaries',as
 test('external WebDAV unified entry retains optional lifecycle and tool compatibility',async()=>{
   const article=await read('docs/deploy/external-webdav.md');
   const guide=await readFile(new URL('../../docs/external-webdav.md',import.meta.url),'utf8');
-  for(const text of ['15. 外部 WebDAV','旧工具','10. 用户管理','返回主菜单','不重启 Bot']){
+  for(const text of ['11. 外部 WebDAV','旧工具','8. 访问用户管理','返回主菜单','不重启 Bot']){
     assert.ok(article.includes(text),text);
     assert.ok(guide.includes(text),text);
   }
@@ -184,7 +183,7 @@ test('LAN installation and unified uninstall agree with root guides',async()=>{
     assert.ok(!content.includes('https://raw.githubusercontent.com/LuoPoJunZi/TG2Cloud/main/uninstall.sh'));
     assert.ok(!content.includes('https://raw.githubusercontent.com/LuoPoJunZi/TG2Cloud/main/install-webdav.sh'));
   }
-  assert.ok(download.includes('15. 外部 WebDAV'));
+  assert.ok(download.includes('11. 外部 WebDAV'));
 });
 
 test('website brand copies match the canonical repository assets byte for byte',async()=>{

@@ -5,7 +5,7 @@
 数据库新旧文件名和 Session 保护见[配置参考](CONFIGURATION.md)与[备份恢复](BACKUP-RESTORE.md)。
 
 
-支持菜单 10 → 5 的配额／用量，以及家人私聊 `/quota`，默认不限额；见[使用与计量规则](FEATURE-ENHANCEMENTS.md)。已有 Bot 和管理工具需同步升级。
+支持菜单 5 → 5 的配额／用量，以及家人私聊 `/quota`，默认不限额；见[使用与计量规则](FEATURE-ENHANCEMENTS.md)。已有 Bot 和管理工具需同步升级。
 
 主菜单 **5. Bot 用户管理**直接提供“查看成员配额”“设置成员配额”“取消成员限额”；选择成员后查看或填写额度，不再增加配额操作菜单。旧工具须显式更新，并按当前菜单名称操作。
 
@@ -51,7 +51,7 @@ Bot 成员和外部 WebDAV 是两套独立授权：前者提交文件，后者�
 
 ## 外部 WebDAV 家庭只读账号
 
-先按[外部 WebDAV 指南](external-webdav.md)安装并验收主入口。使用 `tg2cloud` → 当前 Edition → **15. 外部 WebDAV → 10. 用户管理**。既有 `tg2cloud-webdav` 菜单及以下显式命令继续兼容，统一菜单无需额外安装命令：
+先按[外部 WebDAV 指南](external-webdav.md)安装并验收主入口。使用 `tg2cloud` → 当前 Edition → **11. 外部 WebDAV → 8. 访问用户管理**。既有 `tg2cloud-webdav` 菜单及以下显式命令继续兼容，统一菜单无需额外安装命令：
 
 ```bash
 tg2cloud-webdav users --edition clouddrive2

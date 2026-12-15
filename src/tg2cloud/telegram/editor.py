@@ -85,9 +85,11 @@ def lines_input(text, key):
     values = (
         re.split(r"[\s,，、]+", text.strip())
         if key == "extensions"
-        else text.splitlines()
+        else re.split(r"[，,、\r\n]+", text) if key in {"keywords", "exclude"} else text.splitlines()
     )
     values = list(dict.fromkeys(v.strip() for v in values if v.strip()))
+    if key == "extensions":
+        values = list(dict.fromkeys(rules.norm(v).lstrip(".") for v in values))
     limit, length = (12, 80) if key in {"prefixes", "suffixes"} else (20, 100)
     if (
         not values
@@ -95,15 +97,13 @@ def lines_input(text, key):
         or any(len(v) > length or any(ord(c) < 32 for c in v) for v in values)
     ):
         raise PlanningError(
-            f"请每行填写一项，最多 {limit} 项，每项最多 {length} 字；清空请使用按钮。"
+            f"请填写 1 至 {limit} 项，每项最多 {length} 字；清空请使用按钮。"
         )
-    if key == "extensions":
-        values = [rules.norm(v).lstrip(".") for v in values]
-        if any(
-            not v or len(v) > 24 or any(not (c.isalnum() or c == ".") for c in v)
-            for v in values
-        ):
-            raise PlanningError("文件后缀格式不正确，例如 mp4、mkv。")
+    if key == "extensions" and any(
+        not v or len(v) > 24 or any(not (c.isalnum() or c == ".") for c in v)
+        for v in values
+    ):
+        raise PlanningError("文件后缀格式不正确，例如 mp4、mkv。")
     return values
 
 
@@ -191,6 +191,8 @@ class Draft:
     expires: float = 0
     page: str = ""
     group: int = 0
+    results: list = field(default_factory=list)
+    result_page: int = 0
     sample: dict = field(
         default_factory=lambda: {
             "original": "示例视频.mp4",
@@ -246,7 +248,7 @@ def button(owner, actor, d, label, operation, *args):
     )
 
 
-async def start(owner, event, kind, source=None, revision=None, *, page=None):
+async def start(owner, event, kind, source=None, revision=None, *, page=None, retry=None):
     actor = current_user(owner.settings.allowed_user_id)
     repo = ui().store(owner)
     repo.authorize(actor, admin=kind != "personal")
@@ -275,6 +277,16 @@ async def start(owner, event, kind, source=None, revision=None, *, page=None):
         raise PlanningError("正在编辑的用户过多，请稍后再试。")
     drafts(owner)[actor] = d
     ui().interactions(owner).pop(actor, None)
+    if retry and retry[0] in {"keywords", "exclude", "extensions", "names", "prefixes", "suffixes", "min_bytes", "max_bytes"}:
+        key, operation, group_index = retry
+        if group_index and key in {"keywords", "names", "extensions"}:
+            if group_index >= len(d.config["rules"]["groups"]):
+                await show(owner, event, d, "rules", "原条件组未保存或已变更，请重新选择。")
+                return
+            d.group = group_index
+        d.page = "list:" + key if key in LABELS else "sizes"
+        await prompt(owner, event, d, key, operation)
+        return
     await show(
         owner,
         event,
@@ -333,8 +345,33 @@ async def show(owner, event, d, page, notice=""):
             [b("包含关键词", "list", "keywords"), b("排除关键词", "list", "exclude")],
             [b("文件名条件", "list", "names"), b("文件大小", "page", "sizes")],
             [b("匹配范围", "page", "scope"), b("组合条件", "page", "groups")],
-            [b("测试规则", "page", "sample")],
+            [b("测试规则", "page", "sample"), b("复制已有规则", "copy-list", 0)],
         ]
+    elif page.startswith("copy:"):
+        offset = int(page.split(":")[1])
+        sources = [s for s in repo.sources(actor) if s["id"] != d.source]
+        notes = repo.source_notes(actor)
+        text = "选择要复制的来源。仅替换当前筛选草稿，保存后生效。" if sources else "暂无其他来源可复制。"
+        rows = [[b(notes.get(s["id"], s["title"])[:30], "copy-rules", s["id"], s["revision"])]
+                for s in sources[offset:offset + 8]]
+        nav = []
+        if offset:
+            nav.append(b("上一页", "copy-list", offset - 8))
+        if len(sources) > offset + 8:
+            nav.append(b("下一页", "copy-list", offset + 8))
+        if nav:
+            rows.append(nav)
+        rows.append([b("返回规则", "page", "rules")])
+        footer = []
+    elif page == "test-results":
+        from tg2cloud.telegram.listening_tools import test_page
+        def original(tid):
+            return ui().task_link(owner, f"查看原任务 #{tid}", tid,
+                                  ("返回测试结果", ("editor", d.id, d.version, "result-page", d.result_page)))
+        body, rows = test_page(d.results, d.result_page, lambda label, n: b(label, "result-page", n), original)
+        text = "草稿最近消息测试（只读，不登记任务）\n" + body
+        rows.append([b("返回测试", "page", "sample"), b("返回规则", "page", "rules")])
+        footer = []
     elif page == "types":
         selected = group(d)["types"]
         text = title + "媒体类型（多选）；不限制类型时仍须有其他筛选条件。"
@@ -353,10 +390,9 @@ async def show(owner, event, d, page, notice=""):
             + "\n"
             + ("\n".join(f"{i}. {v}" for i, v in enumerate(values, 1)) or "未设置")
         )
-        rows = [
-            [b("添加", "input", key, "add"), b("替换列表", "input", key, "replace")],
-            [b("删除一项", "page", "delete:" + key), b("清空列表", "clear", key)],
-        ]
+        rows = [[b("添加", "input", key, "add"), b("替换列表", "input", key, "replace")]]
+        if values:
+            rows.append([b("删除一项", "page", "delete:" + key), b("清空列表", "clear", key)])
         if key == "keywords":
             rows += [
                 [
@@ -650,12 +686,12 @@ async def prompt(owner, event, d, key, operation="replace"):
         key,
         "请输入"
         + LABELS.get(key, "内容")
-        + "，每行一项；可填写多项。"
+        + ("，支持换行或中英文逗号分隔。" if key in {"keywords", "exclude", "extensions"} else "，每行一项；可填写多项。")
         + ("本次追加到列表。" if operation == "add" else "本次替换整份列表。"),
     )
     ui().interactions(owner)[actor] = (
         time.monotonic() + 300,
-        ("editor-input", d.id, d.version, key, operation),
+        ui().contextual(("editor-input", d.id, d.version, key, operation, d.kind, d.source, d.group)),
     )
     d.expires = time.monotonic() + 300
     await ui().output(
@@ -708,22 +744,13 @@ async def save(owner, event, d):
             repo.set_directory(actor, **d.config)
     drafts(owner).pop(actor, None)
     ui().interactions(owner).pop(actor, None)
-    await ui().output(
-        event,
-        "设置已保存，仅作用于新计划；已入队任务保持原名称和目录。"
-        + ("\n目录模式已切换，来源已暂停；核对后点击启用。"
-           if d.source is not None and changed_layout else ""),
-        [
-            [
-                ui().token_button(
-                    owner,
-                    actor,
-                    "返回监听来源" if d.source is not None else "返回转存设置",
-                    ("source", d.source) if d.source is not None else ("settings",),
-                )
-            ]
-        ],
-    )
+    notice = "设置已保存，仅作用于新计划。"
+    if d.source is not None:
+        if changed_layout:
+            notice += "目录模式已切换，来源已暂停；核对后点击启用。"
+        await ui().source_card(owner, event, d.source, notice)
+    else:
+        await ui().settings(owner, event, notice)
 
 
 async def callback(owner, event, args):
@@ -758,6 +785,16 @@ async def callback(owner, event, args):
         page = d.page
         if operation == "page":
             page = values[0]
+        elif operation == "copy-list":
+            page = f"copy:{values[0]}"
+        elif operation == "copy-rules":
+            source = repo.source(actor, values[0])
+            if d.kind != "rules" or source["deleted"] or source["revision"] != values[1]:
+                raise PlanningError("来源已变化，请重新选择。")
+            d.config["rules"] = copy.deepcopy(rules.validate(source["config"]["rules"]))
+            d.group = 0
+            await show(owner, event, d, "rules", "已复制到筛选草稿，核对后请保存。")
+            return
         elif operation == "list":
             page = "list:" + values[0]
         elif operation in {"type", "sample-type"}:
@@ -920,20 +957,13 @@ async def callback(owner, event, args):
             await show(owner, event, d, "sample", text)
             return
         elif operation == "recent":
-            from tg2cloud.telegram.listening_tools import test_result
-            results = await owner.listener.test(
-                actor, d.source, config=copy.deepcopy(d.config)
-            )
+            results = await owner.listener.test(actor, d.source, config=copy.deepcopy(d.config))
             require(owner, identity, version)
-            text = "草稿最近消息测试（只读，不登记任务）\n" + (
-                "\n".join(
-                    test_result(mid, matched, reason, naming)
-                    for mid, matched, reason, naming in results
-                )
-                or "没有可测试的最近消息。"
-            )
-            await show(owner, event, d, "sample", text)
-            return
+            d.results, d.result_page = results, 0
+            page = "test-results"
+        elif operation == "result-page":
+            d.result_page = values[0]
+            page = "test-results"
         else:
             raise PlanningError("编辑操作无效，请刷新。")
         await show(owner, event, d, page)
@@ -982,6 +1012,7 @@ async def text(owner, event, args, value):
             limit = 12 if key in {"prefixes", "suffixes"} else 20
             if len(candidate) > limit:
                 raise PlanningError(f"最多 {limit} 项，请先删除多余项。")
+            added = len(candidate) - len(target)
             target[:] = candidate
             page = "list:" + key
         elif key in {"min_bytes", "max_bytes"}:
@@ -1041,7 +1072,10 @@ async def text(owner, event, args, value):
             page = "alias-edit"
         else:
             raise PlanningError("输入已失效，请重新选择字段。")
-        await show(owner, event, d, page)
+        notice = "已更新草稿，请保存后生效。"
+        if key in LABELS:
+            notice = (f"已添加 {added} 项" if added else "没有新增项，已忽略重复内容") if operation == "add" else f"已替换为 {len(candidate)} 项"
+        await show(owner, event, d, page, notice)
     except (ValueError, KeyError, TypeError, PermissionError) as exc:
         text = (
             str(exc)

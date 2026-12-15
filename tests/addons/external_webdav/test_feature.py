@@ -252,7 +252,7 @@ class SharedStateTests(unittest.TestCase):
     def test_core_uninstall_guides_to_selected_addon_menu(self):
         with (patch.object(uninstall, "docker_snapshot", return_value=({}, {})),
               patch.object(uninstall, "read_state", return_value=shared()),
-              self.assertRaisesRegex(uninstall.UninstallError, "15. 外部 WebDAV → 7. 卸载外部 WebDAV") as caught):
+              self.assertRaisesRegex(uninstall.UninstallError, "11. 外部 WebDAV → 99. 卸载外部访问") as caught):
             uninstall.build_plan(("openlist",), Mock())
         self.assertNotIn("tg2cloud-webdav uninstall", str(caught.exception))
 
@@ -662,10 +662,10 @@ class EntryAndReleaseTests(unittest.TestCase):
         for check in (False, True):
             with patch.dict(os.environ, {"TG2CLOUD_MANAGER_MENU": "1"}):
                 Service.management_hint(service, check=check)
-            self.assertIn("\ntg2cloud\n选择 15. 外部 WebDAV", messages[-1])
+            self.assertIn("\ntg2cloud\n选择 11. 外部 WebDAV", messages[-1])
             self.assertNotIn("tg2cloud-webdav", messages[-1])
             if check:
-                self.assertIn("3. 检查连接与配置", messages[-1])
+                self.assertIn("3. 检查连接配置", messages[-1])
         with patch.dict(os.environ, {"TG2CLOUD_MANAGER_MENU": ""}):
             Service.management_hint(service)
             self.assertIn("tg2cloud-webdav", messages[-1])
@@ -685,7 +685,7 @@ class EntryAndReleaseTests(unittest.TestCase):
             self.assertEqual(cli.main(["--edition", "openlist", "--install-dir", "/srv/family-openlist"]), 0)
         self.assertEqual(factory.call_args.args[0].key, "openlist")
         self.assertEqual(ui.ask.call_count, 1)
-        self.assertIn("0.  返回主菜单", "\n".join(messages))
+        self.assertIn("0. 返回主菜单", "\n".join(messages))
         self.assertNotIn("请选择存储网关", "\n".join(messages))
         self.assertNotIn("TG2Cloud 外部 WebDAV v", "\n".join(messages))
         self.assertNotIn("当前网关：", "\n".join(messages))
@@ -722,9 +722,14 @@ class EntryAndReleaseTests(unittest.TestCase):
                                      {"install_dir": None, "install": True, "sample_file": ""})
                     self.assertTrue(callable(options["prepare_runtime"]))
                 service.install_runtime.assert_not_called()
-                menu = next(text for text in messages if "10. 用户管理" in text)
-                self.assertTrue(menu.startswith("1.  安装外部 WebDAV\n"))
-                self.assertTrue(menu.endswith("0.  退出"))
+                menu = "\n".join(messages)
+                if installed:
+                    self.assertIn("1.  安装外部 WebDAV", menu)
+                    self.assertIn("8.  访问用户管理", menu)
+                    self.assertIn("99. 卸载外部访问\n0.  退出", menu)
+                else:
+                    self.assertIn("1. 安装外部 WebDAV\n0. 退出", menu)
+                    self.assertNotIn("99. 卸载", menu)
 
     def test_real_terminal_enter_uses_default_once_and_label_columns_are_aligned(self):
         ui = cli.WebDAVTerminal.__new__(cli.WebDAVTerminal)
@@ -757,10 +762,10 @@ class EntryAndReleaseTests(unittest.TestCase):
 
     def test_numbered_wizard_dispatches_chinese_menu_and_preserves_cli_actions(self):
         for edition, number in (("clouddrive2", "1"), ("openlist", "2")):
-            for action, action_number in zip(cli.ACTIONS, map(str, range(1, 10))):
+            for action, action_number in zip(cli.ACTIONS, ("1", "2", "3", "4", "5", "6", "99", "9", "7")):
                 with self.subTest(edition=edition, action=action):
                     service, ui = Mock(), Mock()
-                    service.record.return_value = {"phase": "enabled", "instance_dir": PRODUCTS[edition].install_dir} if action == "upgrade" else None
+                    service.record.return_value = {"phase": "enabled", "instance_dir": PRODUCTS[edition].install_dir}
                     service.configure.return_value = False
                     values = iter((number, action_number, "0", "0"))
                     ui.ask.side_effect = lambda *args, values=values, **kwargs: kwargs["validate"](next(values))

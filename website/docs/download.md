@@ -1,8 +1,10 @@
 # 安装、下载与校验
 
-当前稳定版为 **TG2Cloud v1.6.7**，核对日期为 2026-12-14。下载见[正式版 Release](https://github.com/LuoPoJunZi/TG2Cloud/releases/tag/v1.6.7)。真实 VPS 验收范围见[本版记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/docs/development/V167-ACCEPTANCE.md)。
+**TG2Cloud v1.6.8** 待发布，进度见[本版发布准备](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/docs/development/V168-ACCEPTANCE.md)。
 
-业务部署只使用正式稳定源码，部署平台为 Linux。已有外部 WebDAV 工具须在主菜单 15 的子菜单选择 8 升级，才会使用新向导。
+当前稳定版为 **TG2Cloud v1.6.7**，核对日期为 2026-12-15。下载见[正式版 Release](https://github.com/LuoPoJunZi/TG2Cloud/releases/tag/v1.6.7)。真实 VPS 验收范围见[本版记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/docs/development/V167-ACCEPTANCE.md)。
+
+业务部署只使用正式稳定源码，部署平台为 Linux。已有外部 WebDAV 工具须在主菜单 11 的子菜单选择 9 升级维护组件，才会使用新向导。
 
 ## 公网 VPS 安装与升级
 
@@ -42,7 +44,7 @@ bash <(curl -fsSL https://raw.githubusercontent.com/LuoPoJunZi/TG2Cloud/main/ins
 
 ## 可选的外部 WebDAV
 
-主安装不询问或默认启用此功能。v1.4.7 从 `tg2cloud` → 15. 外部 WebDAV 按需安装与维护，无需额外安装命令；历史 v1.4.6 尚无该菜单：
+主安装不询问或默认启用此功能。从 `tg2cloud` → 11. 外部 WebDAV 按需安装与维护，无需额外安装命令；历史 v1.4.6 尚无该菜单：
 
 ```bash
 tg2cloud
@@ -94,7 +96,7 @@ v1.6.7 源码包的 SHA256 为 `898effeb27fd6ba663bb4f864532fadf8ce10097fc0997eb
 
 公网 / 内网两个轻量入口固定向导 commit，卸载通过 `tg2cloud` 菜单或子命令进入；业务部署资源解析正式稳定 Release 的不可变 commit。它们与手动下载源码资产、执行 SHA-256 清单检查不是同一条路径。
 
-外部 WebDAV 从 `tg2cloud` → 15. 外部 WebDAV 按需进入，并验证正式源码资产及同版校验清单。任一路径下载失败都不回退未校验的 main / RC 业务代码；不会因为更新网站就自动更新已运行实例。
+外部 WebDAV 从 `tg2cloud` → 11. 外部 WebDAV 按需进入，并验证正式源码资产及同版校验清单。任一路径下载失败都不回退未校验的 main / RC 业务代码；不会因为更新网站就自动更新已运行实例。
 
 ## 发布与验收范围
 

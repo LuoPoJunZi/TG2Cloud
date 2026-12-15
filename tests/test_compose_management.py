@@ -88,9 +88,9 @@ class ManagementTests(unittest.TestCase):
             self.assertEqual(manager.discover().product.key, "openlist")
 
     def test_menu_reuses_shared_business_and_has_own_lifecycle(self):
-        for name in ("logs", "verify", "readiness", "listening"):
+        for name in ("logs", "verify", "readiness", "listening", "control"):
             self.assertNotIn(name, management.ComposeManagement.__dict__)
-        for name in ("upgrade", "remove", "backups", "external_webdav", "control"):
+        for name in ("upgrade", "remove", "backups", "external_webdav", "service_command"):
             self.assertIn(name, management.ComposeManagement.__dict__)
         manager = self.manager()
         manager.project = "test"
@@ -107,7 +107,7 @@ class ManagementTests(unittest.TestCase):
                 service.operation(service, SimpleNamespace(action="upgrade"))
             self.assertEqual(service.upgraded, bool(changed))
             with patch.object(manager, "external_webdav", return_value=service.upgraded), patch(
-                "tg2cloud.cli.management.choose", side_effect=["15"] if changed else ["15", "0"]
+                "tg2cloud.cli.management.choose", side_effect=["11"] if changed else ["11", "0"]
             ) as choose_action:
                 self.assertEqual(manager.run(), 0)
                 self.assertEqual(choose_action.call_count, 1 if changed else 2)
@@ -118,7 +118,7 @@ class ManagementTests(unittest.TestCase):
         found.running = True
         manager.ui.ask.return_value = "7"
         manager.ui.confirm.return_value = True
-        with patch.object(manager, "recheck", return_value=found), patch.object(management, "edition_lock", return_value=nullcontext()), patch(
+        with patch.object(manager, "recheck", return_value=found), patch("tg2cloud.cli.management.edition_lock", return_value=nullcontext()), patch(
             "tg2cloud.deployment.feature_settings.request", return_value={"queue": {"paused": True, "active": 1}}
         ) as request:
             self.assertTrue(manager.control(found))

@@ -127,8 +127,10 @@ class MetadataIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([self.db.get(i)["file_name"] for i in (1, 2, 3)],
                          ["NAS 部署教程-视频01.mp4", "NAS 部署教程-图片01.jpg", "NAS 部署教程-视频02.mp4"])
         self.assertEqual(self.db.get(1)["original_file_name"], "原本有意义的视频.mp4")
-        for message in (video, photo, second):
-            message.reply.assert_awaited_once()
+        video.reply.assert_awaited_once()
+        self.assertIn("待完成 3", video.reply.await_args.args[0])
+        photo.reply.assert_not_awaited()
+        second.reply.assert_not_awaited()
 
     async def test_album_prefers_full_description_over_an_earlier_category(self):
         photo = self.album_message(1, "photo", "旅行实拍")
@@ -190,7 +192,8 @@ class MetadataIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(self.db.list_recent()), 2)
         self.assertEqual(self.db.get(1)["file_name"], "媒体组测试标题.mp4")
         video.reply.assert_awaited_once()
-        photo.reply.assert_awaited_once()
+        self.assertIn("待完成 2", video.reply.await_args.args[0])
+        photo.reply.assert_not_awaited()
 
     async def test_grouped_single_video_falls_back_without_guessing(self):
         video = self.album_message(1, "video", name="123456.mp4")
@@ -209,6 +212,7 @@ class MetadataIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.db.get(1)["file_name"], "123456.mp4")
         self.assertEqual(self.db.get(2)["file_name"], "迟到的标题.jpg")
         video.reply.assert_awaited_once()
+        photo.reply.assert_awaited_once()
 
     async def test_album_without_title_keeps_originals_and_never_reuses_previous_group(self):
         first = [self.album_message(1, "video"), self.album_message(2, "photo", "第一组标题")]
@@ -245,13 +249,15 @@ class MetadataIntegrationTests(unittest.IsolatedAsyncioTestCase):
             registered.set()
             raise ConnectionError("synthetic offline reply failure")
 
-        photo.reply.side_effect = failed_reply
-        video.reply.side_effect = slow_reply
+        video.reply.side_effect = failed_reply
+        photo.reply.side_effect = slow_reply
         delivery = asyncio.create_task(self.service._on_album(self.album_event([video, photo])))
         await asyncio.wait_for(registered.wait(), timeout=2)
         self.assertEqual(len(self.db.list_recent()), 2)
         release.set()
         await delivery
+        video.reply.assert_awaited_once()
+        photo.reply.assert_awaited_once()
 
     def test_long_album_title_keeps_kind_counter_and_extension(self):
         for kind in ("视频", "图片"):

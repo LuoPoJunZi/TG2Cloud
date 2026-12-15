@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 import time
 import unicodedata
 from typing import Any
@@ -183,9 +184,15 @@ class TaskViews:
         elif needs_review(task):
             actions.append(Button.inline("换名重传", data=f"task:recover:{task_id}".encode()))
         elif task["state"] in FAILED_STATES or task.get("cancel_requested"):
-            actions.append(
-                Button.inline("重新排队", data=f"task:retry:{task_id}".encode())
-            )
+            if task.get("cancel_requested"):
+                retry = "撤销取消并重试"
+            elif self._local_complete(task):
+                retry = "重新上传"
+            elif task.get("transfer_mode") == "stream":
+                retry = "重新转存"
+            else:
+                retry = "重新下载"
+            actions.append(Button.inline(retry, data=f"task:retry:{task_id}".encode()))
         if (
             task["state"] in {"upload_failed_retained", "verification_failed_retained"}
             and task.get("transfer_mode") != "stream"
@@ -253,16 +260,23 @@ class TaskViews:
             state, getattr(self.settings, "destination_label", "CloudDrive2")
         )
 
-    def _queue_buttons(
-        self, page: int, tasks: list[dict[str, Any]], has_next: bool
-    ) -> list[list[Any]]:
+    def _task_links(self, tasks, back):
+        from tg2cloud.telegram.planning import task_link
         task_buttons = [
-            Button.inline(
+            task_link(self, f"查看 #{task['id']}", task["id"], back)
+            if back else Button.inline(
                 f"查看 #{task['id']}", data=f"task:view:{task['id']}".encode()
             )
             for task in tasks
         ]
-        rows = [task_buttons[index:index + 2] for index in range(0, len(task_buttons), 2)]
+        return [task_buttons[index:index + 2] for index in range(0, len(task_buttons), 2)]
+
+    def _queue_buttons(
+        self, page: int, tasks: list[dict[str, Any]], has_next: bool, *, back=None
+    ) -> list[list[Any]]:
+        from tg2cloud.domain.actors import current_user
+        from tg2cloud.telegram.planning import token_button
+        rows = self._task_links(tasks, back or (("queue", page) if page > 1 else None))
         navigation: list[Any] = []
         if page > 1:
             navigation.append(Button.inline("上一页", data=f"queue:{page - 1}".encode()))
@@ -270,7 +284,9 @@ class TaskViews:
             navigation.append(Button.inline("下一页", data=f"queue:{page + 1}".encode()))
         if navigation:
             rows.append(navigation)
-        rows.append([Button.inline("↩️", data=b"menu:home")])
+        actor = current_user(self.settings.allowed_user_id)
+        rows.append([token_button(self, actor, "筛选任务", ("task-filter", page)),
+                     Button.inline("↩️", data=b"menu:home")])
         return rows
 
     def _scan_summary(self) -> str:
@@ -280,7 +296,73 @@ class TaskViews:
         return (f"扫描范围：配置目标目录第一层；已检查 {scan.checked} 项，"
                 f"发现 {scan.found} 项临时文件；{'完整' if scan.complete else '未完成'}\n")
 
-    def _format_queue_task(self, task: dict[str, Any]) -> str:
+    def _resource_block(self):
+        snapshot = self.snapshot
+        if not snapshot or not self._sample_fresh():
+            return ""
+        if snapshot.disk_free <= self.settings.min_free_disk_bytes or any(
+            free <= self.settings.min_free_disk_bytes for _, free in getattr(snapshot, "filesystems", ())
+        ):
+            return "磁盘空间不足"
+        if snapshot.memory_available < self.settings.memory_hard_min_bytes:
+            return "可用内存不足"
+        return ""
+
+    def _wait_context(self, tasks):
+        waiting = {t["state"] for t in tasks if not t.get("cancel_requested")}
+        if not waiting.intersection({"queued", "downloaded", "waiting_upload"}):
+            return {}
+        if self.db.is_paused():
+            return {"all": "任务调度已暂停"}
+        if not getattr(self, "snapshot", None) or not self._sample_fresh():
+            return {"all": "等待资源采样"}
+        if not self._destination_ready():
+            cooldown = math.ceil(getattr(self, "_destination_next_probe_at", 0) - time.monotonic())
+            return {"all": f"WebDAV 冷却，剩余 {cooldown} 秒" if cooldown > 0 else "等待存储网关就绪"}
+        reasons = {}
+        if "queued" in waiting:
+            resource = self._resource_block()
+            limit = getattr(getattr(self, "download_window", None), "value", None)
+            if resource:
+                reasons["download"] = resource + "，等待恢复"
+            elif limit == 0:
+                reasons["download"] = "等待下载窗口开放"
+            elif limit and len(self.download_tasks) >= limit:
+                reasons["download"] = "等待下载位置"
+        if waiting.intersection({"downloaded", "waiting_upload"}):
+            limit = getattr(getattr(self, "upload_window", None), "value", None)
+            if limit == 0:
+                reasons["upload"] = "等待上传窗口开放"
+            elif limit and (len(self.upload_tasks) >= limit or len(self.upload_tasks) + self._stream_count() >= limit):
+                reasons["upload"] = "等待上传位置"
+        return reasons
+
+    def _wait_reason(self, task, context=None):
+        saved = task.get("wait_reason")
+        state = task["state"]
+        if saved == CLEANED or task.get("cancel_requested"):
+            return "" if saved == CLEANED else saved
+        if state == "downloading" and task.get("source_id"):
+            records = getattr(getattr(self, "listener", None), "wait_records", {})
+            remaining = math.ceil(records.get(task["id"], {}).get("until", 0) - time.monotonic())
+            if remaining > 0:
+                return f"Telegram 限流，剩余 {remaining} 秒"
+        if state not in {"queued", "downloaded", "waiting_upload", "cleanup_pending"}:
+            return saved
+        delay = math.ceil((task.get("next_retry_at") or 0) - time.time())
+        if delay > 0:
+            return f"等待自动重试，剩余 {delay} 秒"
+        if state == "cleanup_pending":
+            return saved
+        conditions = self._wait_context([task]) if context is None else context
+        if conditions.get("all"):
+            return conditions["all"]
+        if saved and saved.startswith(("等待个人", "等待监听", "监听下载", "等待真实", "等待本地", "流式任务等待")):
+            return saved
+        key = "download" if state == "queued" else "upload"
+        return conditions.get(key) or saved or "等待调度"
+
+    def _format_queue_task(self, task: dict[str, Any], *, context=None) -> str:
         label = self._task_label(task)
         if task.get("transfer_mode") == "stream" and task["state"] in FAILED_STATES:
             label = "流式传输失败"
@@ -293,8 +375,8 @@ class TaskViews:
             speed = sample_rate(progress)
             percent = min(100, 100 * progress["bytes"] / max(1, task["file_size"]))
             text += f"\n传输进度：{percent:.1f}%｜{format_rate(speed)}"
-        elif task.get("wait_reason") and task["wait_reason"] != CLEANED:
-            text += f"\n等待原因：{truncate_display(str(task['wait_reason']))}"
+        if reason := self._wait_reason(task, context):
+            text += f"\n等待原因：{truncate_display(str(reason), 54)}"
         return text
 
     def _task_label(self, task):
@@ -318,7 +400,7 @@ class TaskViews:
             wait_summary = listener.wait_summary(task_id=task["id"])
             if wait_summary:
                 text += "\n" + wait_summary
-        reason = task.get("wait_reason")
+        reason = self._wait_reason(task)
         error = task.get("error")
         if reason and reason != CLEANED:
             text += f"\n等待原因：{reason}"
@@ -373,9 +455,13 @@ class TaskViews:
         if not self._sample_fresh():
             return f"🔴 资源状态异常 · {destination}"
         if not self._destination_ready():
+            if getattr(self, "_destination_next_probe_at", 0) > time.monotonic():
+                return f"🟡 WebDAV 冷却中 · {destination}"
             return f"🔴 存储连接异常 · {destination}"
         if self.db.is_paused():
             return f"🟡 调度已暂停 · {destination}"
+        if reason := self._resource_block():
+            return f"🟡 {reason} · {destination}"
         return f"🟢 正常运行 · {destination}"
 
     def _format_status(self) -> str:

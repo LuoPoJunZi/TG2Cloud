@@ -53,13 +53,13 @@ class PageTests(unittest.TestCase):
         self.assertNotIn("刷新状态", "\n".join(messages))
 
     def test_uninstall_never_reads_removed_record_again(self):
-        service, _ = self.service(("7",))
+        service, _ = self.service(("99",))
         service.maintain.side_effect = lambda *a, **kw: setattr(service.record, "side_effect", AssertionError("removed runtime"))
         cli.interactive(service, self.args())
         service.maintain.assert_called_once_with("uninstall", sample_file="")
 
     def test_user_menu_returns_without_an_extra_pause(self):
-        service, _ = self.service(("10", "0"))
+        service, _ = self.service(("8", "0"))
         with patch("tg2cloud.addons.external_webdav.users.menu") as menu:
             cli.interactive(service, self.args())
         menu.assert_called_once_with(service, sample_file="")

@@ -1,5 +1,9 @@
 # 更新日志
 
+## TG2Cloud v1.6.8
+
+v1.6.8 待发布。Linux 管理菜单分组，卸载移至 99，新增失败副本管理、实时日志和调度控制。Bot 支持批量来源、备注搜索、复制规则、测试汇总、任务筛选、今日统计及合并回执。沿用 schema 3，加入 v1.6.7 双网关升级基线。见[本版记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/docs/development/V168-ACCEPTANCE.md)与[仓库完整更新记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/CHANGELOG.md)。
+
 ## TG2Cloud v1.6.7
 
 2026-12-14，[v1.6.7 正式版](https://github.com/LuoPoJunZi/TG2Cloud/releases/tag/v1.6.7)已发布，源码、双架构镜像与两套 Compose 包已核验。失败保留新增定时与智能清理，默认手动，支持预览、固定副本和查看记录。优化暂存预算、状态查询、监听消息入库与恢复。加入 v1.6.6 双网关可信升级基线，沿用 schema 3。见[本版记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/docs/development/V167-ACCEPTANCE.md)与[仓库完整更新记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/CHANGELOG.md)。
@@ -10,7 +14,7 @@
 
 ## TG2Cloud v1.6.5
 
-2026-12-03，[v1.6.5 正式版](https://github.com/LuoPoJunZi/TG2Cloud/releases/tag/v1.6.5)已发布。源码、双架构镜像和两套 Compose 包已核验。本版改进两种网关转存失败后的恢复、重试与暂存调度。CloudDrive2 在满足恢复条件时换用新临时名重传，保留旧远端对象供核对。失败保留文件按实存大小计入预算，额度不足时符合条件的新任务可改走流式。新增放弃本地副本与批量归档纯下载失败入口。数据库仍为 schema 3，加入 v1.6.4 双网关可信升级基线。见[本版记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/docs/development/V165-ACCEPTANCE.md)与[仓库完整更新记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/CHANGELOG.md)。
+2026-12-03，[v1.6.5 正式版](https://github.com/LuoPoJunZi/TG2Cloud/releases/tag/v1.6.5)已发布。源码、双架构镜像和两套 Compose 包已核验。本版改进两种网关转存失败后的恢复、重试与暂存调度。CloudDrive2 在满足恢复条件时换用新临时名重传，保留旧远端对象供核对。失败保留文件按实存大小计入预算，额度不足时符合条件的新任务可改走流式。新增放弃本地副本与批量归档纯下载失败入口。数据库仍为 schema 3，加入 v1.6.4 双网关可信升级基线。见[本版记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/a962aadd9504eb8b0dfdddecb51c8394a53538fc/docs/development/V165-ACCEPTANCE.md)与[仓库完整更新记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/CHANGELOG.md)。
 
 ## TG2Cloud v1.6.4
 
@@ -102,12 +106,13 @@
 
 v1.4.3 新增可选分类、管理员通知、家庭成员配额和白名单诊断报告。分类／通知默认关闭，成员默认不限额；涉及业务 schema 2，升级前备份。见[转存](/usage/first-transfer/)、[个人配额](/usage/commands/)、[维护](/operations/maintenance/)和[备份](/operations/backup/)。
 
-这里记录 TG2Cloud **全部历史版本**做了什么，而非仅列出目前还能下载的 Release。v1.0.0 至 v1.6.7 共 48 个版本，逐版说明如下；更细的修复与兼容记录见[仓库完整更新记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/CHANGELOG.md)。
+这里记录 TG2Cloud **全部历史版本**做了什么，而非仅列出目前还能下载的 Release。v1.0.0 至 v1.6.8 共 49 个版本，逐版说明如下；更细的修复与兼容记录见[仓库完整更新记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/CHANGELOG.md)。
 
 GitHub Releases 在完整正式发布后保留最近三个正式稳定版及其官方下载附件；主分支详细验收同样保留最近三个正式稳定版，更早版本保留历史变更说明、Git Tag 与镜像，其详细验收通过固定历史提交链接查阅。下面的测试结论按当时版本理解，不表示今日仍能下载，也不替代当前环境验收。当前安装与下载见[下载与校验](/download/)。
 
 | 版本 | 这一版主要做了什么 |
 | --- | --- |
+| [v1.6.8](#tg2cloud-v1-6-8) | Linux 菜单、Bot 监听管理、任务筛选与合并通知。 |
 | [v1.6.7](#tg2cloud-v1-6-7) | 失败保留智能清理、任务调度和监听处理优化。 |
 | [v1.6.6](#tg2cloud-v1-6-6) | 任务失败提示、清理日志脱敏和 Compose 数据库旁文件属主修复。 |
 | [v1.6.5](#tg2cloud-v1-6-5) | 转存失败恢复、暂存计费与调度。 |
@@ -497,4 +502,4 @@ TG2Cloud 基于 [whyhhh20/TG115](https://github.com/whyhhh20/TG115) 演进，保
 
 ## 当前仍然存在的限制
 
-没有覆盖生产数据的一键 Restore；实例快照和共享代理备份校验不等于完整服务恢复。不同部署方式不相互接管，不提供跨实例 Token 分布式锁。真实 VPS、Telegram、网关、证书签发与长期续期均按实际版本和范围验收，见[备份边界](/operations/backup/)与[当前发布记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/docs/development/V165-ACCEPTANCE.md)。
+没有覆盖生产数据的一键 Restore；实例快照和共享代理备份校验不等于完整服务恢复。不同部署方式不相互接管，不提供跨实例 Token 分布式锁。真实 VPS、Telegram、网关、证书签发与长期续期均按实际版本和范围验收，见[备份边界](/operations/backup/)与[当前发布记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/docs/development/V168-ACCEPTANCE.md)。

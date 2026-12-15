@@ -9,13 +9,14 @@ import tarfile
 from datetime import datetime, timezone
 from pathlib import Path
 
-from tg2cloud.cli import terminal
+from tg2cloud.cli import pages, terminal
 from tg2cloud.cli.presentation import (
+    SEPARATOR,
     InstallerLog,
-    edition_menu,
+    management_menu,
     numbered_menu,
     page_heading,
-    terminal_report,
+    terminal_output,
 )
 from tg2cloud.deployment import architecture, instances, preflight, runtime, uninstall
 from tg2cloud.deployment.host import LocalSession, SafeLog, edition_lock
@@ -30,12 +31,13 @@ from tg2cloud.deployment.proxy.manager import (
 
 MENU_ITEMS = (
     (1, "安装与升级"), (2, "查看运行状态"), (3, "查看运行日志"),
-    (4, "服务启停管理"), (5, "Bot 用户管理"), (6, "WebDAV 凭据"),
-    (7, "HTTPS 与管理"), (8, "文件分类设置"), (9, "异常通知设置"),
-    (10, "业务就绪检查"), (11, "WebDAV 验收"), (12, "故障诊断报告"),
-    (13, "数据备份管理"), (14, "卸载当前实例"), (15, "外部 WebDAV"), (16, "监听管理"), (0, "退出"),
+    (4, "服务启停管理"), (5, "Bot 用户管理"), (6, "频道监听管理"),
+    (7, "文件分类设置"), (8, "异常通知设置"), (9, "失败保留管理"),
+    (10, "WebDAV 凭据"), (11, "外部 WebDAV"), (12, "域名证书管理"),
+    (13, "转存就绪检查"), (14, "WebDAV 验收"), (15, "故障诊断报告"),
+    (16, "数据备份管理"), (17, "切换存储网关"), (99, "卸载当前实例"), (0, "退出"),
 )
-MENU = numbered_menu(MENU_ITEMS) + "\n"
+MENU = management_menu(MENU_ITEMS)
 MENU_ACTIONS = tuple(str(number) for number, _ in MENU_ITEMS)
 
 
@@ -47,8 +49,34 @@ def choose(ui, prompt: str, values: tuple[str, ...], default: str = "") -> str:
     return ui.ask(prompt, default=default, validate=validate)
 
 
+def select_gateway(session, ui, log, *, auto=False, title="本地管理", default="1"):
+    """Probe identities without adopting independent Compose projects."""
+    architecture.check_environment()
+    if session.run("command -v docker >/dev/null 2>&1", timeout=10)[0] == 0:
+        uninstall.validate_environment(session)
+    inventory = instances.docker_inventory(session)
+    labels, installed = [], []
+    for index, product in enumerate(PRODUCTS.values(), 1):
+        try:
+            found = instances.discover(product, inventory, session, log)
+            state = "已安装 · v" + found.version if found.present else "未安装"
+            if found.present:
+                installed.append(product.key)
+        except (OSError, ValueError, RuntimeError) as exc:
+            state = "独立 Compose" if "独立 Docker Compose" in str(exc) else "待核对"
+        labels.append((index, f"{product.display_name:<14} {state}"))
+    if auto and len(installed) == 1:
+        return installed[0]
+    if not installed and title == "本地管理":
+        title = "安装向导"
+    log(f"\n── TG2Cloud {title} ──\n\n" + numbered_menu(labels) + "\n\n0. 退出")
+    choice = choose(ui, "选择网关", ("1", "2", "0"), default)
+    return None if choice == "0" else tuple(PRODUCTS)[int(choice) - 1]
+
+
 class Management:
     menu_items = MENU_ITEMS
+    compose = False
 
     def __init__(self, product, session, log, ui, install_dir=None, *, mode_hint=None):
         self.product, self.session, self.log, self.ui = product, session, log, ui
@@ -116,8 +144,22 @@ class Management:
                 operation(instance)
             except (ValueError, RuntimeError, TimeoutError, OSError) as exc:
                 self.log("检查未完成：" + str(exc) + "；不标记为通过。")
-            self.log("\n" + numbered_menu(((1, refresh), (0, "返回主菜单"))))
-            if choose(self.ui, "选择操作", ("0", "1"), "0") == "0":
+            options = [(1, refresh), (2, "查看详细信息")]
+            if operation == self.readiness:
+                options.append((3, "WebDAV 验收"))
+            options.append((0, "返回主菜单"))
+            self.log("\n" + SEPARATOR + "\n" + numbered_menu(options))
+            choice = choose(self.ui, "选择操作", tuple(str(n) for n, _ in options), "0")
+            if choice == "0":
+                return
+            if choice == "2":
+                self.heading("转存详细信息", instance)
+                from tg2cloud.deployment.readiness import check
+                check(instance, self.session, self.log)
+                self.return_to_main()
+                return
+            if choice == "3":
+                pages.verify(self, instance)
                 return
             instance = self.discover()
             if not instance.present:
@@ -144,12 +186,12 @@ class Management:
 
     def show_containers(self):
         states = self.container_states()
-        self.log("Bot 状态：" + states["bot"][0] + "\nBot 健康：" + states["bot"][1]
+        self.log("\n── 服务状态 ──\nBot 状态：" + states["bot"][0] + "\nBot 健康：" + states["bot"][1]
                  + "\n网关状态：" + states["gateway"][0])
 
     def show_proxy_report(self, report):
         values = {"healthy": "本机通过", "not_configured": "未配置", "running_error": "未通过", "certificate_error": "证书检查未通过"}
-        self.log("访问模式：HTTPS\n管理地址：" + ("https://" + report.domain if isinstance(report.domain, str) and report.domain else "未配置")
+        self.log("\n── 连接状态 ──\n访问模式：HTTPS\n管理地址：" + ("https://" + report.domain if isinstance(report.domain, str) and report.domain else "未配置")
                  + "\n入口检查：" + values.get(report.state, "未核实"))
         markers = dict(report.markers) if isinstance(report.markers, (tuple, list)) else {}
         if markers.get("PROXY_CERT_END"):
@@ -178,6 +220,7 @@ class Management:
         self.heading(title, instance)
         self.log("正在检查容器与管理入口，请稍候……")
         self.show_containers()
+        pages.overview(self, instance)
         saved = self.mode(instance)
         if saved:
             inventory = instances.docker_inventory(self.session)
@@ -188,47 +231,74 @@ class Management:
             self.log(f"访问模式：内网 HTTP\n管理地址：http://{saved['bind_ip']}:{self.product.management_port}\n入口检查：本机通过")
             self.log("证书：不适用；局域网访问仍需另一设备验证。")
         else:
-            self.show_proxy_report(self.proxy().status())
+            report = self.proxy().status()
+            if report.domain:
+                pages.proxy_services(self, instance)
+            self.show_proxy_report(report)
 
-    def logs(self, instance):
-        self.heading("查看运行日志", instance)
-        self.log("最近 30 分钟，每个服务最多 100 行；以下为脱敏日志快照，不持续刷新。")
-        for label, name in (("Bot", self.product.bot_container), (self.product.display_name, self.product.storage_container)):
+    def logs(self, instance, *, targets=None, limit=100, errors=False):
+        if targets is None:
+            self.heading("查看运行日志", instance)
+            targets = (("Bot", self.product.bot_container), (self.product.display_name, self.product.storage_container))
+        if limit not in (50, 100, 200):
+            raise ValueError("不支持的日志行数")
+        self.log(f"最近 30 分钟，每个服务最多 {limit} 行；脱敏快照，不持续刷新。" + ("仅查看异常" if errors else ""))
+        for label, name in targets:
             self.log("\n── " + label + " 日志 ──\n")
             try:
-                code, output = self.session.run("docker logs --since 30m --tail 100 " + shlex.quote(name), timeout=30)
+                code, output = self.session.run(f"docker logs --since 30m --tail {limit} " + shlex.quote(name), timeout=30)
                 if code:
                     self.log(label + " 日志读取失败；其他服务日志继续显示。")
                 else:
-                    self.log(output.rstrip() if output.strip() else "最近 30 分钟暂无日志。")
-            except (OSError, RuntimeError, TimeoutError):
+                    rows = [pages.plain_text(line) for line in output.splitlines() if not errors or pages.ALERT.search(line)]
+                    self.log("\n".join(rows) or ("未发现匹配的异常日志。" if errors else "最近 30 分钟暂无日志。"))
+            except (OSError, RuntimeError):
                 self.log(label + " 日志读取失败；其他服务日志继续显示。")
 
     def readiness(self, instance):
         from tg2cloud.deployment.readiness import check
-        self.heading("业务就绪检查", instance)
+        self.heading("转存就绪检查", instance)
         self.log("正在读取最近观察，不追加 Telegram／WebDAV 请求……")
-        check(instance, self.session, self.log)
+        check(instance, self.session, self.log, compact=True)
+
+    def service_command(self, index):
+        name = self.product.bot_container if index < 3 else self.product.storage_container
+        return "docker " + ("start", "stop", "restart")[index % 3] + " " + shlex.quote(name)
 
     def control(self, instance):
+        from tg2cloud.deployment.feature_settings import request
         self.heading("服务启停管理", instance)
         self.show_containers()
-        self.log("\n存储网关停止或重启会中断存储访问。\n" + numbered_menu((
-            (1, "启动 Bot"), (2, "停止 Bot"), (3, "重启 Bot"),
-            (4, "启动存储网关"), (5, "停止存储网关"), (6, "重启存储网关"), (0, "返回主菜单"),
-        )))
-        action = choose(self.ui, "选择操作", ("0", "1", "2", "3", "4", "5", "6"), "0")
+        if instance.running and instance.config.get("ALLOWED_USER_ID"):
+            try:
+                paused = request(self, instance, "queue-read")["queue"]["paused"]
+                self.log("任务调度：" + ("暂停" if paused is True else "正常" if paused is False else "未知"))
+            except (ValueError, RuntimeError, OSError, KeyError, TypeError):
+                self.log("任务调度：未知")
+        self.log("\n── Bot 服务 ──\n" + numbered_menu(((1, "启动 Bot"), (2, "停止 Bot"), (3, "重启 Bot")))
+                 + "\n\n── 存储网关 ──\n" + numbered_menu(((4, "启动存储网关"), (5, "停止存储网关"), (6, "重启存储网关")))
+                 + "\n\n── 任务调度 ──\n" + numbered_menu(((7, "暂停任务调度"), (8, "恢复任务调度"), (0, "返回主菜单"))))
+        action = choose(self.ui, "选择操作", tuple(str(n) for n in range(9)), "0")
         if action == "0":
             return False
-        number = int(action) - 1
-        name = self.product.bot_container if number < 3 else self.product.storage_container
-        verb, label = (("start", "启动"), ("stop", "停止"), ("restart", "重启"))[number % 3]
-        if not self.ui.confirm(f"确认{label} {name}？进行中的任务或外部访问可能中断"):
+        index = int(action) - 1
+        label = ("启动", "停止", "重启")[index % 3] + (" Bot" if index < 3 else "存储网关")
+        prompt = {"7": "确认暂停新任务调度？活动传输将继续", "8": "确认恢复新任务调度"}.get(
+            action, f"确认{label}？进行中的任务或外部访问可能中断")
+        if not self.ui.confirm(prompt):
             return False
         with edition_lock(Path("/opt/tg2cloud-cli-locks") / (self.product.key + ".lock")):
-            self.recheck(instance)
-            self.checked_run("docker " + verb + " " + shlex.quote(name), timeout=90)
-        self.log("容器操作已完成；健康状态请另选“查看运行状态”。")
+            current = self.recheck(instance)
+            if action in {"7", "8"}:
+                if not current.running:
+                    raise ValueError("请先启动 Bot；不直接修改离线数据库")
+                value = request(self, current, "queue-pause" if action == "7" else "queue-resume").get("queue", {})
+                if value.get("paused") is not (action == "7") or type(value.get("active")) is not int:
+                    raise ValueError("调度控制协议无法核实；请核对 Bot 版本和当前状态")
+                self.log("已暂停新任务，活动任务将继续完成。" if value["paused"] else "已恢复调度；仍须满足资源与目的端检查。")
+            else:
+                self.checked_run(self.service_command(index), timeout=90)
+                self.log("容器操作已完成；健康状态请另选“查看运行状态”。")
         return True
 
     def verify(self, instance):
@@ -238,16 +308,19 @@ class Management:
             raise ValueError("Bot 未运行，请先启动后验收")
         if not self.ui.confirm("运行 WebDAV 写入验收？仅创建并清理随机测试文件，请先配置云挂载与专用账号"):
             return False
-        self.log("\n── 验收进度 ──\n")
+        self.log("\n正在执行 WebDAV 验收……")
         with edition_lock(Path("/opt/tg2cloud-cli-locks") / (self.product.key + ".lock")):
             self.recheck(instance)
-            output = self.checked_run("docker exec " + shlex.quote(self.product.bot_container) + " python -m app.verify_destination", timeout=600)
+            code, output = self.session.run("docker exec " + shlex.quote(self.product.bot_container) + " python -m app.verify_destination", timeout=600)
+            pages.verification_summary(self.log, output)
+            if code:
+                raise RuntimeError("验收失败，请核对网关、权限和上方结果")
             if "TG2CLOUD_DESTINATION=OK" not in output.splitlines():
                 raise RuntimeError("验收缺少完整成功标记；不自动重试或修改凭据")
         self.log("\n── 验收结果 ──\nWebDAV 写入与远端大小复验通过；云盘官方端最终完成仍需自行确认。")
-        return True
+        return output
 
-    def upgrade(self, instance):
+    def upgrade(self, instance, *, tag=None):
         self.heading("安装与升级", instance)
         saved = self.mode(instance)
         if not instance.present:
@@ -255,13 +328,15 @@ class Management:
                 use_lan = self.mode_hint == "lan"
             else:
                 self.log(numbered_menu(((1, "公网 VPS（HTTPS 域名）"), (2, "可信内网（HTTP 地址）"), (0, "返回"))))
-                selected = choose(self.ui, "安装模式", ("0", "1", "2"))
+                selected = choose(self.ui, "安装模式", ("0", "1", "2"), "1")
                 if selected == "0":
                     return
                 use_lan = selected == "2"
         else:
             use_lan = bool(saved)
         arguments = ["--edition", self.product.key]
+        if tag:
+            arguments.extend(["--release", tag])
         if use_lan:
             if instance.directory != Path(self.product.install_dir):
                 raise ValueError("内网安装仅支持标准实例目录，不隐式搬迁")
@@ -274,13 +349,17 @@ class Management:
 
     def entry(self, instance):
         if self.mode(instance):
-            self.status(instance, title="HTTPS 与管理")
-            self.log("当前是内网 HTTP 模式，不申请证书或隐式切换为公网模式。")
-            return True
-        self.heading("HTTPS 与管理", instance)
+            while True:
+                self.status(instance, title="内网访问管理")
+                self.log("当前是内网 HTTP 模式，不申请证书或隐式切换为公网模式。")
+                if pages.menu(self, [(1, "重新检查")]) == "0":
+                    return False
+                instance = self.recheck(instance)
+        self.heading("域名证书管理", instance)
+        external_cert = pages.proxy_summary(self)
         self.log("只管理入口，不升级或重启 Bot／网关。\n\n" + numbered_menu((
-            (1, "检查 HTTPS"), (2, "修复 HTTPS"), (3, "证书续期演练"), (0, "返回主菜单"))))
-        action = choose(self.ui, "选择操作", ("0", "1", "2", "3"), "1")
+            (1, "检查 HTTPS"), (2, "修复 HTTPS"), *(() if external_cert else ((3, "证书续期演练"),)), (0, "返回主菜单"))))
+        action = choose(self.ui, "选择操作", ("0", "1", "2") if external_cert else ("0", "1", "2", "3"), "0")
         if action == "0":
             return False
         if action == "1":
@@ -402,79 +481,84 @@ class Management:
         inventory = instances.docker_inventory(self.session)
         return not ({self.product.bot_container, self.product.storage_container} & inventory) and not instance.directory.exists()
 
+    def switch_gateway(self, instance):
+        selected = select_gateway(self.session, self.ui, self.log, default="2" if self.product.is_openlist else "1")
+        if selected is None:
+            return False
+        if selected != self.product.key:
+            self.product = PRODUCTS[selected]
+            self.install_dir = None
+            self.mode_hint = None
+        return True
+
     def run(self):
+        from tg2cloud.cli import retention
+        from tg2cloud.deployment import feature_settings, users
+        from tg2cloud.version import VERSION
+
         while True:
             instance = self.discover()
-            from tg2cloud.version import VERSION
-            self.log(f"\n── TG2Cloud 本地管理 ──\n\n{self.product.display_name} · 版本 {instance.version or '未安装'} · Bot {'运行中' if instance.running else '未运行'}\n安装目录：{instance.directory}\n管理工具（当前进程）：v{VERSION}\n\n")
             if not instance.present:
                 if self.ui.confirm(self.product.display_name + " 尚未安装，是否进入安装向导？"):
                     self.upgrade(instance)
                 return 0
-            self.log(numbered_menu(self.menu_items) + "\n\n")
-            action = choose(self.ui, "选择操作", tuple(str(number) for number, _ in self.menu_items), "0")
+            deployment = "部署方式：Docker Compose\n" if self.compose else ""
+            warning = f"\n\n[提醒] 管理工具为 v{VERSION}，请核对版本并同步升级。" if instance.version != VERSION else ""
+            header = (f"\n── TG2Cloud 本地管理 ──\n\n{self.product.display_name} · v{instance.version} · Bot "
+                      f"{'运行中' if instance.running else '未运行'}\n{deployment}安装目录：{instance.directory}{warning}\n\n")
+            try:
+                local = not self.compose and bool(lan.load_state(self.product))
+            except (ValueError, OSError):
+                local = False
+                self.log("[提醒] 内网模式记录不可用，请核对管理入口。")
+            self.log(header + management_menu(self.menu_items, lan=local))
+            action = choose(self.ui, "选择操作", tuple(str(n) for n, _ in self.menu_items), "0")
             if action == "0":
                 return 0
             try:
-                if action == "1":
-                    self.upgrade(instance)
-                    if getattr(self, "exit_after_upgrade", False):
+                handlers = {"4": self.control, "12": self.entry, "16": self.backups, **self.additional_handlers}
+                menus = {"5": users.manage, "7": feature_settings.manage_classification,
+                         "8": feature_settings.manage_notifications, "9": retention.manage}
+                if action in handlers:
+                    if handlers[action](instance) is not False:
+                        self.return_to_main()
+                elif action in menus:
+                    menus[action](self, instance)
+                elif action == "1":
+                    if pages.updates(self, instance) and getattr(self, "exit_after_upgrade", False):
                         return 0
-                    self.return_to_main()
-                    continue
-                if not instance.present:
-                    raise ValueError("尚无完整实例，请先安装；不会执行维护操作")
-                handlers = {"4": self.control,
-                            "7": self.entry, "11": self.verify, "13": self.backups, **self.additional_handlers}
-                completed = False
-                if action in {"2", "3", "10"}:
-                    operation, refresh = {"2": (self.status, "重新检查"), "3": (self.logs, "重新读取"),
-                                          "10": (self.readiness, "重新检查")}[action]
-                    self.read_page(instance, operation, refresh)
+                elif action == "2":
+                    self.read_page(instance, self.status, "刷新状态")
+                elif action == "3":
+                    pages.logs(self, instance)
                 elif action == "6":
+                    self.listening(instance)
+                elif action == "10":
                     self.heading("WebDAV 凭据", instance)
                     terminal.show_credentials(self.ui, self.product, instance.config, self.log)
-                    completed = True
-                elif action == "14":
-                    if self.remove(instance):
-                        return 0  # The final uninstall may have removed this offline runtime.
-                elif action == "5":
-                    from tg2cloud.deployment.users import manage
-                    manage(self, instance)
-                elif action == "15":
+                    self.return_to_main()
+                elif action == "11":
                     if self.external_webdav(instance):
                         return 0
-                elif action == "16":
-                    self.listening(instance)
-                elif action in {"8", "9"}:
-                    from tg2cloud.deployment.feature_settings import (
-                        manage_classification,
-                        manage_notifications,
-                    )
-                    operation = manage_classification if action == "8" else manage_notifications
-                    operation(self, instance)
-                elif action == "12":
-                    from tg2cloud.deployment.diagnostics import collect, save
-                    self.heading("故障诊断报告", instance)
-                    self.log("正在生成只读诊断报告，请稍候……")
-                    report = collect(instance, self.session)
-                    self.log(terminal_report(report))
-                    if self.ui.confirm("保存已脱敏报告到本机私密目录？不会自动上传"):
-                        parent = Path(self.ui.ask("报告目录（绝对路径）", default="/opt/tg2cloud-reports"))
-                        self.log("报告已保存：" + str(save(report, parent)))
-                    completed = True
-                else:
-                    completed = handlers[action](instance) is not False
-                if completed:
-                    self.return_to_main()
+                elif action == "13":
+                    self.read_page(instance, self.readiness, "重新检查")
+                elif action == "14":
+                    pages.verify(self, instance)
+                elif action == "15":
+                    pages.diagnostics(self, instance)
+                elif action == "17":
+                    if not self.switch_gateway(instance):
+                        return 0
+                elif action == "99" and self.remove(instance):
+                    return 0
             except (ValueError, RuntimeError, TimeoutError, OSError) as exc:
                 self.log("操作未完成：" + str(exc))
-                if action == "14":
-                    return 1  # Do not offer a fresh install after a partial uninstall.
+                if action == "99":
+                    return 1
                 self.return_to_main()
             except (sqlite3.Error, tarfile.TarError, json.JSONDecodeError):
                 self.log("操作未完成：备份归档或数据库格式无效、已损坏或正被占用")
-                if action == "14":
+                if action == "99":
                     return 1
                 self.return_to_main()
 
@@ -484,7 +568,7 @@ def main(argv=None, *, mode_hint=None) -> int:
     parser.add_argument("--edition", choices=tuple(PRODUCTS))
     parser.add_argument("--install-dir", help="指定已核验的单 Edition 自定义目录")
     args = parser.parse_args(argv)
-    log, ui = InstallerLog(SafeLog()), None
+    log, ui = InstallerLog(SafeLog(terminal_output)), None
     try:
         preflight.validate_host()
         if mode_hint not in {None, "public", "lan"}:
@@ -496,13 +580,12 @@ def main(argv=None, *, mode_hint=None) -> int:
             raise ValueError("自定义目录必须同时指定 --edition")
         ui = terminal.Terminal()
         ui.friendly = True
-        key = args.edition
+        session = LocalSession(log)
+        key = args.edition or select_gateway(session, ui, log, auto=not mode_hint,
+                                            title="安装与管理" if mode_hint else "本地管理")
         if key is None:
-            selected = edition_menu(ui, log, title="安装与管理" if mode_hint else "本地管理")
-            key = {"1": "clouddrive2", "2": "openlist"}.get(selected)
-            if key is None:
-                raise ValueError("Edition 选择无效")
-        return Management(PRODUCTS[key], LocalSession(log), log, ui, args.install_dir, mode_hint=mode_hint).run()
+            return 0
+        return Management(PRODUCTS[key], session, log, ui, args.install_dir, mode_hint=mode_hint).run()
     except (KeyboardInterrupt, EOFError):
         log("已退出本地管理；中断的变更请重新检查状态，不假定已经回退。")
         return 130

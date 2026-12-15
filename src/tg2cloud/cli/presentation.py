@@ -1,7 +1,9 @@
 """Human-facing installer presentation; parsers still consume raw command results."""
 from __future__ import annotations
 
+import os
 import re
+import sys
 from dataclasses import dataclass, field
 
 from tg2cloud.deployment.host import SafeLog
@@ -126,7 +128,7 @@ class OperationReport:
         if self.checks.get("entry") != "ok":
             lines.append("先在“HTTPS 与管理”核对入口；不要卸载或删除数据来重试。")
         if self.readiness is None or not all(value == "ok" for value in self.readiness.values()):
-            lines.append("在“业务就绪检查”查看近期连接、调度和容量；冷却中不重复探测。")
+            lines.append("在“转存就绪检查”查看近期连接、调度和容量；冷却中不重复探测。")
         if self.checks.get("webdav") != "ok":
             lines.append("先完成网关挂载和专用账号配置，再选择“WebDAV 验收”；需要确认，会创建并清理随机测试文件。")
         from tg2cloud.deployment import runtime
@@ -143,10 +145,10 @@ class OperationReport:
         log("\n".join(lines))
 
 
-def numbered_menu(items) -> str:
+def numbered_menu(items, *, width=0) -> str:
     """Left-align both the number column and the label column, without tabs."""
     rows = [(str(number) + ".", label) for number, label in items]
-    width = max((len(number) for number, _ in rows), default=0)
+    width = max(width, max((len(number) for number, _ in rows), default=0))
     return "\n".join(f"{number:<{width}} {label}" for number, label in rows)
 
 
@@ -161,6 +163,47 @@ def terminal_report(markdown: str) -> str:
     if lines and lines[0].startswith("# "):
         lines = lines[1:]  # The surrounding management page already has a title.
     return "\n".join(re.sub(r"^#{1,3} (.+)$", r"── \1 ──", line) for line in lines).lstrip("\n")
+
+
+SEPARATOR = "──────────────"
+
+
+def terminal_output(text: str) -> None:
+    """Apply color only after redaction and only to interactive stdout."""
+    if sys.stdout.isatty() and "NO_COLOR" not in os.environ and os.environ.get("TERM") != "dumb":
+        def paint(line):
+            if line.startswith("──"):
+                code = 36
+            elif line.startswith(("99.", "[异常]", "[错误]", "[失败]", "[未通过]", "[警告]")):
+                code = 31
+            elif line.startswith(("[提醒]", "[等待]", "[未知]", "[未核实]")):
+                code = 33
+            elif line.startswith(("[通过]", "[正常]", "[成功]")):
+                code = 32
+            elif line.startswith(("提示：", "说明：")):
+                code = 90
+            else:
+                line = re.sub(r"^(\d+\.)(?= )", lambda m: "\033[92m" + m[1] + "\033[0m", line)
+                return re.sub(r"运行中|已停止|重启中|未运行|未通过|未配置|尚未安装",
+                              lambda m: ("\033[32m" if m[0] == "运行中" else "\033[31m" if m[0] == "未通过" else "\033[33m") + m[0] + "\033[0m", line)
+            return f"\033[{code}m{line}\033[0m"
+        text = "\n".join(paint(line) for line in text.split("\n"))
+    print(text)
+
+
+def management_menu(items, *, lan=False):
+    titles = {1: "── 系统管理 ──", 5: "── 转存设置 ──", 10: "── 网络与存储 ──", 13: "── 检查与维护 ──"}
+    lines = []
+    footer = 17 if (17, "切换存储网关") in items else 99
+    for number, label in items:
+        if number in titles:
+            lines.append(("\n" if lines else "") + titles[number])
+        if number == footer:
+            lines.append("\n" + SEPARATOR)
+        if lan and number == 12:
+            label = "内网访问管理"
+        lines.append(numbered_menu(((number, label),), width=3))
+    return "\n".join(lines) + "\n"
 
 
 class InstallerLog:

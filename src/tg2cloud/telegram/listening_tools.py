@@ -3,8 +3,6 @@ from __future__ import annotations
 
 import copy
 
-from telethon import Button
-
 from tg2cloud.domain.actors import current_user
 from tg2cloud.domain.errors import safe_failure
 from tg2cloud.domain.planning import PlanningError
@@ -19,6 +17,48 @@ def test_result(mid, matched, reason, naming):
         text += "\n筛选规则：" + ("通过；" if naming["filter_matched"] else "未通过；") + naming["filter_reason"]
         text += "\n接收判断：" + naming["admission_reason"]
     return text + "\n" + naming["file_name"] + " → " + naming.get("effective_destination", naming.get("directory_preview") or "Bot 保存目录")
+
+
+def test_page(results, page, turn, original):
+    """Show the same read-only sample on every page, including draft tests."""
+    if not results:
+        return "没有可测试的最近消息。", []
+    if page:
+        start = (page - 1) * 5
+        lines = [test_result(*item) for item in results[start:start + 5]]
+        nav = []
+        if page > 1:
+            nav.append(turn("上一页", page - 1))
+        if start + 5 < len(results):
+            nav.append(turn("下一页", page + 1))
+        nav.append(turn("返回汇总", 0))
+        originals = dict.fromkeys(item[3]["original_task"] for item in results[start:start + 5]
+                                  if item[3].get("original_task"))
+        rows = [[original(tid)] for tid in originals]
+        return "\n\n".join(lines), [*rows, nav]
+
+    eligible = duplicates = 0
+    reasons = {}
+    for _, accepted, reason, naming in results:
+        if naming.get("filter_matched", accepted):
+            if accepted:
+                eligible += 1
+            else:
+                duplicates += 1
+        else:
+            explanation = naming.get("filter_reason", reason)
+            label = explanation.split("：")[0].split("；")[0]
+            if label == "大小不符" and "要求至少" in explanation:
+                label = "文件过小"
+            elif label == "大小不符" and "要求最多" in explanation:
+                label = "文件过大"
+            reasons[label] = reasons.get(label, 0) + 1
+    lines = [f"测试 {len(results)} 条 · 符合筛选 {eligible + duplicates} 条",
+             f"可转存 {eligible} 条 · 重复文件或消息 {duplicates} 条",
+             f"筛选跳过 {sum(reasons.values())} 条"]
+    lines.extend(f"· {label} {count} 条" for label, count in reasons.items())
+    lines.append("实际入队还需核对权限、额度和资源。")
+    return "\n".join(lines), [[turn("查看详情", 1)]]
 
 
 async def templates(owner, event, sid, notice=""):
@@ -62,13 +102,14 @@ async def failures(owner, event, sid, before=0, notice=""):
     for task in rows[:5]:
         reason = service.recovery_reason(task)
         text += f"\n#{task['id']} {task['file_name'][:80]}\n{safe_failure(task.get('error') or '未记录具体错误')}\n{reason}\n"
-        buttons.append([Button.inline(f"查看任务 #{task['id']}", data=f"task:view:{task['id']}".encode())])
+        buttons.append([planning.task_link(owner, f"查看任务 #{task['id']}", task["id"],
+                                           ("返回失败列表", ("listen-tool", "failures", sid, before)))])
         if reason in {"可确认重试", "旧版下载失败；确认后仍需重新核验来源"}:
             snapshot = (task["id"], task["updated_at"])
             candidates.append(snapshot)
-            buttons.append([b(f"预览恢复 #{task['id']}", "retry-offer", sid, source["revision"], [snapshot])])
+            buttons.append([b(f"预览恢复 #{task['id']}", "retry-offer", sid, source["revision"], [snapshot], before)])
     if candidates:
-        buttons.append([b("预览恢复本页可重试任务", "retry-offer", sid, source["revision"], candidates)])
+        buttons.append([b("预览恢复本页可重试任务", "retry-offer", sid, source["revision"], candidates, before)])
     if len(rows) > 5:
         buttons.append([b("下一页", "failures", sid, rows[4]["id"])])
     buttons.append([planning.token_button(owner, actor, "返回来源", ("source", sid))])
@@ -127,14 +168,14 @@ async def callback(owner, event, args):
         elif action == "failures":
             await failures(owner, event, *values)
         elif action == "retry-offer":
-            sid, revision, snapshots = values
+            sid, revision, snapshots, before = values
             service.live(owner, actor, sid, revision)
-            await planning.output(event, f"确认恢复 {len(snapshots)} 个下载失败任务？\n将逐项重新核验附件；只排队原任务，不新建副本。限流、资源与额度检查继续有效。", [[b("确认小批恢复", "retry-commit", sid, revision, snapshots)], [b("取消返回失败列表", "failures", sid)]])
+            await planning.output(event, f"确认恢复 {len(snapshots)} 个下载失败任务？\n将逐项重新核验附件；只排队原任务，不新建副本。限流、资源与额度检查继续有效。", [[b("确认小批恢复", "retry-commit", sid, revision, snapshots, before)], [b("取消返回失败列表", "failures", sid, before)]])
         elif action == "retry-commit":
-            sid, revision, snapshots = values
+            sid, revision, snapshots, before = values
             await planning.output(event, "正在逐项核验原附件；本批最多 5 项、30 秒，尚未核验的任务保持原状态。")
             count = await service.retry_confirmed(owner, actor, sid, revision, snapshots)
-            await failures(owner, event, sid, notice=f"已重新排队 {count}/{len(snapshots)} 项；变化、受限或需核对的任务保持原记录。")
+            await failures(owner, event, sid, before, notice=f"已重新排队 {count}/{len(snapshots)} 项；变化、受限或需核对的任务保持原记录。")
         elif action == "history":
             sid = values[0]
             service.live(owner, actor, sid)

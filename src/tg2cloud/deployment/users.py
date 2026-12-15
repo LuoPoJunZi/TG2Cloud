@@ -62,8 +62,8 @@ def manage(manager, instance) -> None:
             ui.private("成员 " + str(index), f"{member['name']} · {member['id']} · {'启用' if member['enabled'] else '停用'}")
         if not record["users"]:
             log("暂无家庭成员。")
-        log("\n管理操作\n" + numbered_menu(((1, "添加家人"), (2, "启用家人"), (3, "停用家人"), (4, "移除授权"),
-                           (5, "查看成员配额"), (6, "设置成员配额"), (7, "取消成员限额"), (0, "返回主菜单"))))
+        log("\n── 成员管理 ──\n" + numbered_menu(((1, "添加家庭成员"), (2, "启用家庭成员"), (3, "停用家庭成员"), (4, "移除家庭成员")))
+            + "\n\n── 配额管理 ──\n" + numbered_menu(((5, "查看成员配额"), (6, "设置成员配额"), (7, "取消成员限额"), (0, "返回主菜单"))))
         selected = choose(ui, "选择操作", ("0", "1", "2", "3", "4", "5", "6", "7"), "0")
         if selected == "0":
             return

@@ -9,7 +9,7 @@ from typing import Any
 from telethon import events
 from telethon.errors import MessageNotModifiedError
 
-from tg2cloud.domain.actors import current_user, user_event
+from tg2cloud.domain.actors import current_transfer, current_user, user_event
 from tg2cloud.domain.naming import (
     album_file_name,
     caption_candidate,
@@ -20,7 +20,7 @@ from tg2cloud.domain.naming import (
     video_file_name,
 )
 from tg2cloud.domain.states import FAILED_STATES
-from tg2cloud.telegram.views import format_bytes
+from tg2cloud.telegram import notices
 
 
 class TelegramHandlers:
@@ -132,6 +132,7 @@ class TelegramHandlers:
                 and all(message.file for message in messages)
                 and len({extension.casefold() for extension in extensions}) == 2)
         deliveries = []
+        album = notices.Receipt(event.sender_id) if len(messages) > 1 else None
         group_created_at = time.time()
         group_options = self.db.feature_settings()
         for message, kind, extension in zip(messages, kinds, extensions):
@@ -145,7 +146,7 @@ class TelegramHandlers:
             proxy = SimpleNamespace(sender_id=message.sender_id, chat_id=message.chat_id,
                                     is_private=True, message=message, raw_text=self._media_caption(message),
                                     reply=message.reply)
-            deliveries.append(self._on_message(proxy, album_name=name, album_delivery=True, created_at=group_created_at,
+            deliveries.append(self._on_message(proxy, album_name=name, album_delivery=True, album=album, created_at=group_created_at,
                                               classification_options=group_options))
         # Each ingestion writes its SQLite task before awaiting the reply. A slow
         # reply for one photo must not delay registration of the other members.
@@ -153,10 +154,12 @@ class TelegramHandlers:
         for message, result in zip(messages, results):
             if isinstance(result, Exception):
                 self.log.error("媒体组消息 %s 接收或回复失败；请核对任务列表后重发。", message.id)
+        if album is not None:
+            await notices.acknowledge_album(self, album, messages)
 
     @user_event
     async def _on_message(self, event: events.NewMessage.Event, *,
-                          album_name: str | None = None, album_delivery: bool = False,
+                          album_name: str | None = None, album_delivery: bool = False, album=None,
                           created_at: float | None = None, classification_options: dict | None = None) -> None:
         if not self._authorized(event.sender_id) or not getattr(event, "is_private", False):
             self.log.warning("忽略未授权或非私聊消息")
@@ -217,7 +220,7 @@ class TelegramHandlers:
         try:
             from tg2cloud.telegram.planning import manual
             if await manual(self, event, message, file_name, created_at=created_at,
-                            classification_options=classification_options, album_name=album_name):
+                            classification_options=classification_options, album_name=album_name, album=album):
                 return
             task, created = self.db.create_task(
                 chat_id=int(event.chat_id),
@@ -238,22 +241,10 @@ class TelegramHandlers:
         except (ValueError, RuntimeError):
             await event.reply("任务未登记：分类或配额配置暂不可用，请联系管理员核对；未上传到其他目录。")
             return
-        if not created:
-            if task["state"] == "cancelled":
-                await self._offer_recovery(event, int(task["id"]), message_id=int(message.id))
-                return
-            await event.reply(
-                f"这个文件已经登记过。\n{self._format_task(task)}", buttons=self._task_buttons(task)
-            )
+        if not created and task["state"] == "cancelled":
+            await self._offer_recovery(event, int(task["id"]), message_id=int(message.id))
             return
-        await event.reply(
-            "✅ 已接收并持久化\n"
-            f"任务：#{task['id']}\n"
-            f"文件：{file_name}\n"
-            f"大小：{format_bytes(file_size)}\n"
-            "状态：在排队\n"
-            "无需重新转发，系统会自动处理。"
-        )
+        await notices.accepted(self, event, task, created=created, album=album)
 
     async def _watch_loop(self) -> None:
         while not self._stop.is_set():
@@ -282,6 +273,10 @@ class TelegramHandlers:
         if not self._authorized(target):
             return
         try:
+            task_id = current_transfer()
+            if task_id is not None:
+                await notices.deliver(self, target, task_id, message)
+                return
             await self.client.send_message(target, message)
         except Exception:
             self.log.exception("发送 Bot 通知失败")

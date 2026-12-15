@@ -159,6 +159,26 @@ class Plans:
                 (alias, safe_directory(path), json.dumps(owners)),
             )
 
+    def source_notes(self, actor):
+        self.authorize(actor, admin=True)
+        with self.db._lock:
+            return {int(row[0]): row[1] for row in self.c.execute(
+                "SELECT s.id,m.value FROM listener_sources s JOIN service_meta m "
+                "ON m.key='source.note:' || s.id WHERE s.deleted=0")}
+
+    def note_source(self, actor, sid, revision, expected, name):
+        if len(name) > 30 or not name.isprintable():
+            raise PlanningError("备注须为 1～30 个可见字符。")
+        with self.transaction(actor, admin=True):
+            source = self.source(actor, sid)
+            if source["deleted"] or source["revision"] != revision or self.source_notes(actor).get(sid, "") != expected:
+                raise PlanningError("来源或备注已变化，请重新打开。")
+            key = f"source.note:{sid}"
+            if name:
+                self.c.execute("INSERT OR REPLACE INTO service_meta(key,value) VALUES(?,?)", (key, name))
+            else:
+                self.c.execute("DELETE FROM service_meta WHERE key=?", (key,))
+
     def source_ids(self, actor):
         self.authorize(actor, admin=True)
         with self.db._lock:
@@ -212,13 +232,13 @@ class Plans:
                 media_keys.add(item["media_key"])
             message_ids.add(item["message_id"])
         if not message_ids:
-            return set(), set()
+            return {}, set()
         with self.db._lock:
-            media = set()
+            media = {}
             if media_keys:
                 placeholders = ",".join("?" for _ in media_keys)
-                media = {row[0] for row in self.c.execute(
-                    f"SELECT media_key FROM tasks WHERE sender_id=? AND media_key IN ({placeholders})",  # nosec B608
+                media = {row[0]: row[1] for row in self.c.execute(
+                    f"SELECT media_key,id FROM tasks WHERE sender_id=? AND media_key IN ({placeholders})",  # nosec B608
                     (actor, *media_keys),
                 )}
             placeholders = ",".join("?" for _ in message_ids)
@@ -372,6 +392,7 @@ class Plans:
                     (cursor, time.time(), source_id),
                 )
             if delete:
+                self.c.execute("DELETE FROM service_meta WHERE key=?", (f"source.note:{source_id}",))
                 enabled = False
                 self.c.execute(
                     "UPDATE transfer_plans SET status='ignored',revision=revision+1 WHERE source=? AND status='pending'",

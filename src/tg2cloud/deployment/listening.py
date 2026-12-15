@@ -92,7 +92,20 @@ def manage(manager, instance):
     actions = {"1": "login", "2": "status", "3": "disable"}
     while True:
         instance = manager.recheck(instance)
-        manager.heading("监听管理", instance)
+        manager.heading("频道监听管理", instance)
+        from tg2cloud.deployment.feature_settings import request
+        from tg2cloud.deployment.readiness import inspect, listener_line
+        try:
+            if not getattr(instance, "running", False):
+                raise ValueError("Bot 未运行")
+            info = request(manager, instance, "listener-summary")["listener"]
+            manager.log("监听账号：" + ("已授权" if info["authorized"] else "尚未登录"))
+            report = inspect(instance, manager.session, details=True)
+            manager.log(listener_line((report or {}).get("listener")))
+            manager.log(f"监听来源：{info['total']} 个 · 启用 {info['active']} 个 · 暂停 {info['total'] - info['active']} 个"
+                        f" · 重试或缺口 {info['issues']} 个")
+        except (ValueError, KeyError, TypeError, OSError, RuntimeError):
+            manager.log("监听概览：未核实，请选择查看监听状态。")
         manager.log("登录只保存个人账号授权；在 Bot 监听管理中启用。停用保留来源、任务和 Session。")
         manager.log(numbered_menu(((1, "登录监听账号"), (2, "查看监听状态"),
                                    (3, "停用监听功能"), (0, "返回主菜单"))))

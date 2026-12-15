@@ -464,6 +464,8 @@ class Listener:
         self.plans.source_config(actor, config)
         if not self.client:
             raise PlanningError("请先在终端登录并启用监听账号")
+        client = self.client
+        identity = account.state(self.db)["account"]
         try:
             entity, latest = await self._resolve(reference)
         except Exception as exc:  # noqa: BLE001 - map private Telegram exceptions to fixed safe messages
@@ -472,8 +474,11 @@ class Listener:
             raise ListenerReadError(source_error(exc)) from None
         from telethon.utils import get_peer_id
 
+        current = account.state(self.db)
+        if self.client is not client or current["account"] != identity or not current["enabled"]:
+            raise PlanningError("监听账号已切换或停用，请重新添加。")
         source = self.plans.save_source(
-            actor, account=account.state(self.db)["account"], chat=get_peer_id(entity),
+            actor, account=identity, chat=get_peer_id(entity),
             title=entity.title, cursor=latest[0].id if latest else 0, config=config,
             target_base=self.owner.settings.cd2_target,
         )
@@ -609,6 +614,8 @@ class Listener:
                 matched, reason = False, "重复文件（沿用原有去重规则）"
             if reason.startswith("重复"):
                 naming["admission_reason"] = reason
+                if item["media_key"] in known_media:
+                    naming["original_task"] = known_media[item["media_key"]]
             result.append((item["message_id"], matched, reason, naming))
         return result
 
@@ -634,7 +641,7 @@ class Listener:
         matched, reason = rules.evaluate_validated(config, item, source_allowed=True)
         if not matched:
             self.inbox.journal(source, message.id, reason, item["attachment"])
-            return False
+            return False, None
         if self.db.count_states(("queued", "reserved", "downloading", "streaming")) >= 100:
             raise ReceiveLimited(
                 "资源受限：队列达到监听接收上限；保留进度，优先处理手动任务"
@@ -649,12 +656,13 @@ class Listener:
             directory_alias=source["config"]["directory"],
             target_base=self.owner.settings.cd2_target,
         )
+        submitted = None
         if not source["config"]["confirmation"]:
             try:
-                self.plans.submit(self.admin, plan["id"], plan["revision"])
+                submitted = self.plans.submit(self.admin, plan["id"], plan["revision"])
             except (ValueError, RuntimeError):
                 self.inbox.hold_plan(plan["id"])
-        return created
+        return created, submitted
 
     async def receive(self, source, message, caption=None, *, page=None):
         self.require_admin(self.admin)
@@ -680,6 +688,7 @@ class Listener:
             if message.id <= cursor:
                 return True
             created = False
+            submitted = None
             if not self.inbox.seen(source, message.id):
                 room = page.remaining if page is not None else 0
                 if not room:
@@ -689,11 +698,14 @@ class Listener:
                 if page is not None:
                     page.remaining = room - 1
                 config = page.rules if page is not None else rules.validate(source["config"]["rules"])
-                created = self._register_message(source, message, caption, config)
+                created, submitted = self._register_message(source, message, caption, config)
             notify = created and (self._last_notice is None or time.monotonic() - self._last_notice > 60)
             if page is not None and not notify:
                 self.inbox.advance(source, message.id, page.status)
 
+        if created and submitted and getattr(message, "grouped_id", None):
+            from tg2cloud.telegram.notices import listener_item
+            listener_item(self.owner, source, message.grouped_id, *submitted)
         if notify:
             self._last_notice = time.monotonic()
             await self.owner._notify(

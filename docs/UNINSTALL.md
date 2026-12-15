@@ -12,7 +12,7 @@
 
 [外部 Docker Nginx 模式](DOCKER-NGINX.md)有独立保护：未恢复事务阻止卸载，只删除当前 Edition 专属站点，不停止外部 Nginx、Compose 或网络。最后路由移除后撤销本功能续期任务，默认保留外部证书、恢复状态与离线命令。管理该模式须使用支持 schema 3 的工具，不能套用 managed 的整目录清理。
 
-公网／内网安装入口不带参数时，可进入已安装 Edition 的管理菜单。当前选择 **14. 卸载当前实例**，复用同一卸载核心、依赖保护和删除确认，仅作用于所选 Edition，不会自动选择 all。另一 Edition 的容器和数据继续保留，仍使用的共享路由受到保护。
+公网／内网安装入口不带参数时，可进入已安装 Edition 的管理菜单。当前选择 **99. 卸载当前实例**，复用同一卸载核心、依赖保护和删除确认，仅作用于所选 Edition，不会自动选择 all。另一 Edition 的容器和数据继续保留，仍使用的共享路由受到保护。
 
 历史菜单编号见[历史维护说明](https://github.com/LuoPoJunZi/TG2Cloud/blob/c7e0b4b7497fbfa258c752dcff4666d1e2011eae/docs/development/MAINTENANCE-IMPROVEMENTS.md)。操作前始终核对菜单文字和当前 Edition，不按旧教程盲输编号。
 
@@ -22,7 +22,7 @@
 
 ## 在线一键入口
 
-安装外部 WebDAV 后，先通过 `tg2cloud` → 当前 Edition → **15. 外部 WebDAV → 7. 卸载外部 WebDAV** 解除网关依赖，再主卸载；仅停用不能解除依赖。历史 `tg2cloud-webdav uninstall --edition openlist` 或 `clouddrive2` 继续兼容。附加卸载不删除云端数据或人工账号，见[独立功能指南](external-webdav.md)。
+安装外部 WebDAV 后，先通过 `tg2cloud` → 当前 Edition → **11. 外部 WebDAV → 99. 卸载外部访问** 解除网关依赖，再主卸载；仅停用不能解除依赖。历史 `tg2cloud-webdav uninstall --edition openlist` 或 `clouddrive2` 继续兼容。附加卸载不删除云端数据或人工账号，见[独立功能指南](external-webdav.md)。
 
 源码的本地帮助入口为 `python3 scripts/run_source.py uninstall --help`，业务位于公共 `deployment/uninstall.py`。公网／内网在线 URL 不变，两个退役脚本的旧 main URL 不再提供；helper pin 已更新到 CI 验证的新布局提交；确认、归属检查、保留数据和共享资源保护不因目录整理改变。本轮未执行真实卸载。详见[Linux 重构说明](https://github.com/LuoPoJunZi/TG2Cloud/blob/c7e0b4b7497fbfa258c752dcff4666d1e2011eae/docs/development/LINUX-REFACTOR.md)。
 
@@ -32,7 +32,7 @@
 tg2cloud uninstall --edition all --check
 ```
 
-在菜单中选择 Edition → 14. 卸载当前实例；实际执行先展示范围，再等待默认 N 的确认及 `DELETE ALL …` 删除口令：
+在菜单中选择 Edition → 99. 卸载当前实例；实际执行先展示范围，再等待默认 N 的确认及 `DELETE ALL …` 删除口令：
 
 ```bash
 tg2cloud

@@ -37,9 +37,9 @@
 
 ## 开发与发布
 
+- [v1.6.8 发布与兼容记录](development/V168-ACCEPTANCE.md) · Linux 菜单、监听和任务交互。
 - [v1.6.7 发布与兼容记录](development/V167-ACCEPTANCE.md) · 失败保留智能清理、任务调度和监听优化。
 - [v1.6.6 发布与兼容记录](development/V166-ACCEPTANCE.md) · 任务失败提示、日志脱敏与 Compose 维护。
-- [v1.6.5 发布与兼容记录](development/V165-ACCEPTANCE.md) · 转存失败恢复与暂存调度。
 
 - [贡献指南](../.github/CONTRIBUTING.md)
 - [仓库结构与维护规范](development/REPOSITORY.md)

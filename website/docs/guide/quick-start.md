@@ -85,7 +85,7 @@ tg2cloud
 
 ## 第七步：执行 WebDAV 真实验收
 
-运行 `tg2cloud`，选择对应 Edition，再选 **11. WebDAV 验收**。确认后会创建并清理随机小测试文件，不是只读检查。
+运行 `tg2cloud`，选择对应 Edition，再选 **14. WebDAV 验收（旧版为 11，务必按名称选择）**。确认后会创建并清理随机小测试文件，不是只读检查。
 
 ```text
 TG2CLOUD_DESTINATION=OK

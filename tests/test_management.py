@@ -78,9 +78,9 @@ class InstallationUITests(unittest.TestCase):
         self.assertEqual(lines[0], "1.   用户")
         self.assertEqual(lines[-1], "100. 用户")
         self.assertEqual({line.index("用户") for line in lines}, {5})
-        main = management.MENU.splitlines()
+        main = [line for line in management.MENU.splitlines() if line[:1].isdigit()]
         self.assertEqual(main[0], "1.  安装与升级")
-        self.assertEqual(main[9], "10. 业务就绪检查")
+        self.assertEqual(main[12], "13. 转存就绪检查")
         self.assertEqual(main[-1], "0.  退出")
 
     def test_new_config_default_password_eight_chars_no_timezone_prompt_both_editions(self):
@@ -173,7 +173,7 @@ class InstallationUITests(unittest.TestCase):
     def test_edition_number_two_selects_openlist_not_clouddrive2(self):
         ui = Mock()
         ui.ask.return_value = "2"
-        with patch.object(management.preflight, "validate_host"), patch.object(terminal, "Terminal", return_value=ui), patch.object(management, "LocalSession"), patch.object(management, "SafeLog", return_value=SafeLog(lambda _: None)), patch.object(management, "Management") as selected:
+        with patch.object(management.preflight, "validate_host"), patch.object(terminal, "Terminal", return_value=ui), patch.object(management, "LocalSession"), patch.object(management.architecture, "check_environment"), patch.object(instances, "docker_inventory", return_value=set()), patch.object(instances, "discover", return_value=SimpleNamespace(present=False)), patch.object(management, "SafeLog", return_value=SafeLog(lambda _: None)), patch.object(management, "Management") as selected:
             selected.return_value.run.return_value = 0
             self.assertEqual(management.main([]), 0)
         self.assertEqual(selected.call_args.args[0].key, "openlist")
@@ -362,19 +362,21 @@ class ManagementTests(unittest.TestCase):
 
     def test_confirmed_menu_labels_order_and_alignment_without_naming_preview(self):
         labels = ("安装与升级", "查看运行状态", "查看运行日志", "服务启停管理", "Bot 用户管理",
-                  "WebDAV 凭据", "HTTPS 与管理", "文件分类设置", "异常通知设置", "业务就绪检查",
-                  "WebDAV 验收", "故障诊断报告", "数据备份管理", "卸载当前实例", "外部 WebDAV", "监听管理", "退出")
-        expected = [str(number) for number in (*range(1, 17), 0)]
+                  "频道监听管理", "文件分类设置", "异常通知设置", "失败保留管理", "WebDAV 凭据", "外部 WebDAV",
+                  "域名证书管理", "转存就绪检查", "WebDAV 验收", "故障诊断报告", "数据备份管理", "切换存储网关", "卸载当前实例", "退出")
+        expected = [str(number) for number in (*range(1, 18), 99, 0)]
         self.assertEqual(list(management.MENU_ACTIONS), expected)
-        self.assertEqual(management.MENU, numbered_menu(zip(expected, labels)) + "\n")
-        self.assertTrue(all(line.index(label) == 4 for line, label in zip(management.MENU.splitlines(), labels)))
+        lines = [line for line in management.MENU.splitlines() if line[:1].isdigit()]
+        self.assertEqual(lines, numbered_menu(zip(expected, labels)).splitlines())
+        self.assertTrue(all(line.index(label) == 4 for line, label in zip(lines, labels)))
+        self.assertEqual(management.MENU.count("──────────────"), 1)
         self.assertNotIn("命名预览", management.MENU)
         self.assertNotIn(" / ", management.MENU)
 
     def test_unknown_number_is_rejected_before_any_operation(self):
         def ask(prompt, *, default, validate):
             self.assertEqual(default, "0")
-            return validate("17")
+            return validate("18")
 
         self.ui.ask.side_effect = ask
         with patch.object(self.manager, "discover", return_value=self.instance), patch(
@@ -385,14 +387,14 @@ class ManagementTests(unittest.TestCase):
         self.session.run.assert_not_called()
 
     def test_every_number_dispatches_only_its_labelled_operation_both_editions(self):
-        methods = {"1": "upgrade", "2": "status", "3": "logs", "4": "control",
-                   "7": "entry", "11": "verify", "13": "backups", "14": "remove"}
-        external = {"5": "tg2cloud.deployment.users.manage", "6": "tg2cloud.cli.terminal.show_credentials",
-                    "8": "tg2cloud.deployment.feature_settings.manage_classification",
-                    "9": "tg2cloud.deployment.feature_settings.manage_notifications",
-                    "10": "tg2cloud.deployment.readiness.check", "12": "tg2cloud.deployment.diagnostics.collect",
-                    "15": "tg2cloud.addons.external_webdav.entry.open_menu",
-                    "16": "tg2cloud.deployment.listening.manage"}
+        methods = {"2": "status", "4": "control", "6": "listening", "11": "external_webdav",
+                   "12": "entry", "13": "readiness", "16": "backups", "17": "switch_gateway", "99": "remove"}
+        external = {"1": "tg2cloud.cli.pages.updates", "3": "tg2cloud.cli.pages.logs",
+                    "5": "tg2cloud.deployment.users.manage", "10": "tg2cloud.cli.terminal.show_credentials",
+                    "7": "tg2cloud.deployment.feature_settings.manage_classification",
+                    "8": "tg2cloud.deployment.feature_settings.manage_notifications",
+                    "9": "tg2cloud.cli.retention.manage", "14": "tg2cloud.cli.pages.verify",
+                    "15": "tg2cloud.cli.pages.diagnostics"}
         for product in PRODUCTS.values():
             instance = replace(self.instance, product=product, directory=Path(product.install_dir))
             manager = management.Management(product, self.session, self.log, self.ui)
@@ -404,7 +406,7 @@ class ManagementTests(unittest.TestCase):
                     operations.update({key: stack.enter_context(patch(target, return_value="synthetic report"))
                                        for key, target in external.items()})
                     preview = stack.enter_context(patch("tg2cloud.cli.naming.interactive"))
-                    self.ui.ask.side_effect = [number, "0", "0"] if number in {"1", "2", "3", "4", "6", "7", "10", "11", "12", "13"} else [number, "0"]
+                    self.ui.ask.side_effect = [number, "0", "0"] if number in {"2", "4", "10", "12", "13", "16"} else [number, "0"]
                     self.ui.confirm.return_value = False
                     self.assertEqual(manager.run(), 0)
                     for key, operation in operations.items():
@@ -412,14 +414,8 @@ class ManagementTests(unittest.TestCase):
                             operation.assert_not_called()
                         elif key in methods:
                             operation.assert_called_once_with(instance)
-                        elif key == "6":
-                            operation.assert_called_once_with(self.ui, product, instance.config, self.log)
                         elif key == "10":
-                            operation.assert_called_once_with(instance, self.session, self.log)
-                        elif key == "12":
-                            operation.assert_called_once_with(instance, self.session)
-                        elif key == "15":
-                            operation.assert_called_once_with(instance, self.ui, self.log)
+                            operation.assert_called_once_with(self.ui, product, instance.config, self.log)
                         else:
                             operation.assert_called_once_with(manager, instance)
                     preview.assert_not_called()
@@ -432,10 +428,10 @@ class ManagementTests(unittest.TestCase):
             self.assertEqual(self.manager.run(), 0)
         text = "\n".join(self.messages)
         self.assertEqual(text.count("── TG2Cloud 本地管理 ──"), 1)
-        self.assertLess(text.index("── TG2Cloud 本地管理 ──"), text.index("CloudDrive2 · 版本 1.3.1"))
+        self.assertLess(text.index("── TG2Cloud 本地管理 ──"), text.index("CloudDrive2 · v1.3.1"))
         self.assertLess(text.index("安装目录："), text.index("1.  安装与升级"))
-        expected = ("\n── TG2Cloud 本地管理 ──\n\nCloudDrive2 · 版本 1.3.1 · Bot 运行中\n"
-                    + f"安装目录：{self.instance.directory}\n管理工具（当前进程）：v{VERSION}\n\n" + management.MENU)
+        expected = ("\n── TG2Cloud 本地管理 ──\n\nCloudDrive2 · v1.3.1 · Bot 运行中\n"
+                    + f"安装目录：{self.instance.directory}\n\n[提醒] 管理工具为 v{VERSION}，请核对版本并同步升级。\n\n" + management.MENU.rstrip("\n"))
         self.assertEqual(text, expected)
 
     def test_remote_docker_and_compose_overrides_rejected_before_command(self):
@@ -534,9 +530,10 @@ class ManagementTests(unittest.TestCase):
         self.assertEqual(self.instance.config["TZ"], "Europe/London")
 
     def test_lan_entry_does_not_issue_certificate(self):
+        self.ui.ask.return_value = "0"
         with patch.object(self.manager, "mode", return_value={"bind_ip": "192.168.1.9"}), patch.object(self.manager, "status") as status, patch.object(self.manager, "proxy") as proxy:
             self.manager.entry(self.instance)
-        status.assert_called_once_with(self.instance, title="HTTPS 与管理")
+        status.assert_called_once_with(self.instance, title="内网访问管理")
         proxy.assert_not_called()
 
     def test_https_repair_never_queries_release_or_upgrades_bot_and_keeps_domain(self):
@@ -617,14 +614,14 @@ class ManagementTests(unittest.TestCase):
         public.assert_not_called()
 
     def test_successful_removal_exits_menu_without_reading_deleted_runtime_again(self):
-        self.ui.ask.return_value = "14"
+        self.ui.ask.return_value = "99"
         with patch.object(self.manager, "discover", return_value=self.instance) as discover, patch.object(self.manager, "remove", return_value=True):
             self.assertEqual(self.manager.run(), 0)
         discover.assert_called_once()
-        self.assertIn("14. 卸载当前实例", "\n".join(self.messages))
+        self.assertIn("99. 卸载当前实例", "\n".join(self.messages))
 
     def test_failed_or_partial_removal_exits_without_offering_reinstallation(self):
-        self.ui.ask.return_value = "14"
+        self.ui.ask.return_value = "99"
         with patch.object(self.manager, "discover", return_value=self.instance) as discover, patch.object(self.manager, "remove", side_effect=RuntimeError("partial")), patch.object(self.manager, "upgrade") as installer:
             self.assertEqual(self.manager.run(), 1)
         discover.assert_called_once()

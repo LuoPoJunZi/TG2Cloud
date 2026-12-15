@@ -33,6 +33,9 @@ def handle(connection, admin: int, request: dict) -> dict:
         except BaseException:
             connection.execute("ROLLBACK")
             raise
+    if action in {"overview", "listener-summary"} or (isinstance(action, str) and action.startswith("retention-")):
+        from tg2cloud.persistence import maintenance
+        return {"api": 1, **maintenance.handle(connection, admin, request)}
     if action == "settings-read":
         return {"api": 1, "settings": features.read(connection)}
     if action == "settings-write":

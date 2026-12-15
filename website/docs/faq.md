@@ -59,7 +59,7 @@
 
 ### HTTPS 管理页打不开？
 
-运行 `tg2cloud`，选对应 Edition，再选 **7. HTTPS 与管理** 检查，核对 DNS、证书、80/443、Nginx、HTTP 跳转和后端回环监听。首次签发时 Cloudflare 使用“仅 DNS”；CloudDrive2 19798 与 OpenList 5244 不应直接暴露公网。
+运行 `tg2cloud`，选对应 Edition，再选 **12. 域名证书管理** 检查，核对 DNS、证书、80/443、Nginx、HTTP 跳转和后端回环监听。首次签发时 Cloudflare 使用“仅 DNS”；CloudDrive2 19798 与 OpenList 5244 不应直接暴露公网。
 
 ### HTTPS 能用，为什么显示黄色续期警告？
 
@@ -121,7 +121,7 @@
 
 ### CloudDrive2 现在能备份了吗？
 
-可以。两版在 `tg2cloud` → **13. 数据备份管理** 都提供实例快照和隔离预检；共享代理另行备份，快照会短暂停止所选服务。两者不包含云端文件，也不提供覆盖生产数据的一键恢复。[备份范围](/operations/backup/)。
+可以。两版在 `tg2cloud` → **16. 数据备份管理** 都提供实例快照和隔离预检；共享代理另行备份，快照会短暂停止所选服务。两者不包含云端文件，也不提供覆盖生产数据的一键恢复。[备份范围](/operations/backup/)。
 
 ### CloudDrive2 和 OpenList 可以共用一个 Bot Token 吗？
 

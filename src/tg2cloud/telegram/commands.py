@@ -20,6 +20,7 @@ from tg2cloud.telegram.views import (
     ORPHAN_CLEANUP_TTL_SECONDS,
     QUEUE_PAGE_SIZE,
     TASK_ACTION_TTL_SECONDS,
+    format_dashboard_bytes,
     truncate_display,
 )
 from tg2cloud.transfer.actions import _matching_hex_token
@@ -70,23 +71,32 @@ class CommandHandlers:
         self, page: int
     ) -> tuple[str, list[dict[str, Any]], bool]:
         offset = (page - 1) * QUEUE_PAGE_SIZE
-        fetched = self.db.list_recent(QUEUE_PAGE_SIZE + 1, offset=offset, sender_id=current_user(self.settings.allowed_user_id))
+        actor = current_user(self.settings.allowed_user_id)
+        fetched = self.db.list_recent(QUEUE_PAGE_SIZE + 1, offset=offset, sender_id=actor)
+        today = ""
+        if page == 1:
+            try:
+                count, size = self.db.today_received(actor)
+                today = f"今日转存：{count} 个 · {format_dashboard_bytes(size)}\n"
+            except (ValueError, KeyError):
+                today = "今日转存：暂不可用\n"
         tasks = fetched[:QUEUE_PAGE_SIZE]
         has_next = len(fetched) > QUEUE_PAGE_SIZE
         if not tasks:
             return (
                 (
-                    "最近任务\n\n"
+                    f"最近任务\n{today}\n"
                     f"当前页码：第 {page} 页\n"
                     "任务列表：这一页没有任务"
                 ),
                 [],
                 False,
             )
+        context = self._wait_context(tasks)
         text = (
-            "最近任务\n\n"
+            f"最近任务\n{today}\n"
             f"当前页码：第 {page} 页\n\n"
-            + "\n\n".join(self._format_queue_task(task) for task in tasks)
+            + "\n\n".join(self._format_queue_task(task, context=context) for task in tasks)
         )
         return text, tasks, has_next
 
@@ -98,7 +108,8 @@ class CommandHandlers:
         self, event: Any, text: str, buttons: list[list[Any]]
     ) -> None:
         try:
-            await event.edit(text, buttons=buttons)
+            from tg2cloud.telegram.planning import task_navigation
+            await event.edit(text, buttons=task_navigation(self, buttons))
         except MessageNotModifiedError:
             return
 
@@ -147,12 +158,12 @@ class CommandHandlers:
             event, text + "\n" + self._scan_summary(), self._secondary_buttons(b"menu:orphans")
         )
 
-    async def _handle_callback(self, event: Any) -> None:
+    async def _handle_callback(self, event: Any, *, payload: bytes | None = None) -> None:
         from tg2cloud.telegram.planning import callback
-        if await callback(self, event):
+        if payload is None and await callback(self, event):
             return
         try:
-            data = bytes(event.data).decode("ascii")
+            data = (payload if payload is not None else bytes(event.data)).decode("ascii")
             parts = data.split(":")
             if data in {
                 "menu:home",
@@ -193,7 +204,7 @@ class CommandHandlers:
             else:
                 raise ValueError
         except (UnicodeDecodeError, ValueError, TypeError):
-            await event.answer("按钮已经失效，请发送 /help 重新打开菜单。", alert=True)
+            await event.answer("按钮已经失效，请用 /status 重新打开菜单。", alert=True)
             return
 
         await event.answer()
@@ -221,6 +232,8 @@ class CommandHandlers:
             return
         if name == "task:drop_local_yes":
             await self._confirm_drop_local(event, *value, edit=True)
+            from tg2cloud.telegram.notices import cancelled
+            await cancelled(self, value[0])
             return
         if name in {"menu:home", "menu:status", "refresh:home"}:
             await self._refresh_destination_for_dashboard()
@@ -353,6 +366,8 @@ class CommandHandlers:
                     ["/cancel", str(task_id)],
                     task_id,
                 )
+                from tg2cloud.telegram.notices import cancelled
+                await cancelled(self, task_id)
 
     async def _handle_command(
         self, event: events.NewMessage.Event, text: str
@@ -443,6 +458,9 @@ class CommandHandlers:
             await self._command_retry(event, parts)
         elif command == "/cancel":
             await self._command_cancel(event, parts)
+            if task_id:
+                from tg2cloud.telegram.notices import cancelled
+                await cancelled(self, task_id)
         else:
             await event.reply("未知命令。发送 /help 查看可用命令。")
 
@@ -689,7 +707,8 @@ class CommandHandlers:
                 self._format_operation_result(
                     status="操作成功",
                     operation="重新加入队列",
-                    note="满足目的端与资源安全条件后自动开始",
+                    note=("本地副本完整，等待上传" if updated["state"] == "waiting_upload" else "等待下载调度")
+                    + "，满足目的端与资源安全条件后自动开始",
                     task=updated,
                 )
             )
@@ -756,7 +775,7 @@ class CommandHandlers:
         text = "已确认恢复；原远端文件保持不变，等待调度。" if updated else "确认已失效、任务状态已改变或个人配额不足；请查看 /quota 并刷新详情。"
         await self._edit_callback(event, text, self._task_buttons(self.db.get(task_id)))
 
-    async def _command_search(self, event: Any, parts: list[str]) -> None:
+    async def _command_search(self, event: Any, parts: list[str], *, edit=False) -> None:
         state, query, after_id = "", "", 0
         try:
             if parts[0].split("@", 1)[0].lower() == "/tasks":
@@ -775,10 +794,17 @@ class CommandHandlers:
         except ValueError:
             await event.reply("用法：/search <文件名> 或 /tasks <状态> [最后编号]；编号查询使用 /task。")
             return
-        text = "任务查询\n\n" + ("\n\n".join(self._format_queue_task(t) for t in tasks[:5]) or "没有匹配任务")
+        context = self._wait_context(tasks[:5])
+        text = "任务查询\n\n" + ("\n\n".join(self._format_queue_task(t, context=context) for t in tasks[:5]) or "没有匹配任务")
         if len(tasks) > 5:
             text += f"\n下一页：/tasks {state} {tasks[4]['id']}" if state else "\n还有更多结果，请缩小文件名范围。"
-        await event.reply(text, buttons=self._queue_buttons(1, tasks[:5], False))
+        from tg2cloud.telegram.planning import output
+        parameters = ("/tasks", state, str(after_id)) if state else ("/search", query)
+        buttons = self._queue_buttons(1, tasks[:5], False, back=("返回查询结果", ("search-results", parameters)))
+        if edit:
+            await output(event, text, buttons)
+        else:
+            await event.reply(text, buttons=buttons, parse_mode=None)
 
 
 

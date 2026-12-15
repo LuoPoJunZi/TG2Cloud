@@ -39,7 +39,7 @@ CloudDrive2 账号、会员密码和云存储授权只在自己的网关后台�
 
 公网实例使用自己的独立域名，例如 `https://cloud.example.com`；可信内网使用向导给出的 `http://内网IP:19798`。示例地址必须替换为实际值。
 
-日常通过 `tg2cloud` → **7. HTTPS 与管理** 检查对应入口。公网 NAT、80/443 归属和已有 Docker Nginx 接入见[HTTPS 指南](/deploy/domain-https/)。
+日常通过 `tg2cloud` → **12. 域名证书管理** 检查对应入口。公网 NAT、80/443 归属和已有 Docker Nginx 接入见[HTTPS 指南](/deploy/domain-https/)。
 
 管理域名只代理页面，`/dav` 和 `/dav/` 被拒绝是预期策略。手机只读读取需另装[外部 WebDAV](/deploy/external-webdav/)，不能借用管理域名开放 Bot 账号。
 
@@ -59,7 +59,7 @@ CloudDrive2 账号、会员密码和云存储授权只在自己的网关后台�
 
 ## 六、执行真实验收
 
-运行 `tg2cloud`，选 CloudDrive2，再选 **11. WebDAV 验收**。确认随机测试文件的创建和清理，检查上传、大小、改名、复验及清理结果：
+运行 `tg2cloud`，选 CloudDrive2，再选 **14. WebDAV 验收（旧版为 11，务必按名称选择）**。确认随机测试文件的创建和清理，检查上传、大小、改名、复验及清理结果：
 
 ```text
 TG2CLOUD_DESTINATION=OK
@@ -71,4 +71,4 @@ TG2CLOUD_DESTINATION=OK
 
 按[第一次文件转存](/usage/first-transfer/)发送一个小文件，在云存储官方客户端检查位置、大小和可打开性。WebDAV 大小复验不是内容哈希或云盘官方最终完成证明。
 
-需要查看保存的凭据时，使用 `tg2cloud` → **6. WebDAV 凭据**，每项在私有终端确认。两版都可在 **13. 数据备份管理** 创建实例快照；快照会暂停所选服务，范围和隔离预检见[备份说明](/operations/backup/)。
+需要查看保存的凭据时，使用 `tg2cloud` → **10. WebDAV 凭据**，每项在私有终端确认。两版都可在 **16. 数据备份管理** 创建实例快照；快照会暂停所选服务，范围和隔离预检见[备份说明](/operations/backup/)。

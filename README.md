@@ -48,7 +48,7 @@ Telegram → TG2Cloud → rclone → CloudDrive2 / OpenList WebDAV → 你的云
 
 公网／内网入口选择 Edition 后，新装进入向导，已有实例进入管理菜单；确认安装管理工具后，可直接运行 `tg2cloud`。卸载仅作用于所选 Edition；v1.4.7 源码退役独立 Shell 入口，保留统一菜单与子命令预检。菜单、更新与清理边界见[运维指南](docs/OPERATIONS.md#本地管理菜单)。
 
-外部 WebDAV 提供手机只读访问；[统一管理说明](docs/external-webdav.md#统一管理)介绍 v1.4.7 的 `tg2cloud` → **15. 外部 WebDAV**，安装与维护均在子菜单完成，无需另跑安装命令。旧工具须分别更新；外部 WebDAV 选择子菜单 8 升级。
+外部 WebDAV 提供手机只读访问；[统一管理说明](docs/external-webdav.md#统一管理)介绍 `tg2cloud` → **11. 外部 WebDAV**，安装与维护均在子菜单完成，无需另跑安装命令。旧工具须分别更新；外部 WebDAV 选择子菜单 9 升级维护组件。
 
 ## 快速安装
 
@@ -82,7 +82,7 @@ bash <(curl -fsSL https://raw.githubusercontent.com/LuoPoJunZi/TG2Cloud/main/ins
 tg2cloud uninstall --edition all --check
 ```
 
-也可运行 `tg2cloud`，选择对应 Edition → 14. 卸载当前实例。上面的子命令只预览，不卸载。实际完整卸载会删除所选实例的数据和可识别备份；需保留数据时使用 `--keep-data`，先保存清理范围之外的独立备份。详见[卸载指南](docs/UNINSTALL.md)。
+也可运行 `tg2cloud`，选择对应 Edition → 99. 卸载当前实例。上面的子命令只预览，不卸载。实际完整卸载会删除所选实例的数据和可识别备份；需保留数据时使用 `--keep-data`，先保存清理范围之外的独立备份。详见[卸载指南](docs/UNINSTALL.md)。
 
 ## 使用文档
 
@@ -98,7 +98,7 @@ tg2cloud uninstall --edition all --check
 | 家庭与手机读取 | [Bot 家人授权](docs/FAMILY-SHARING.md) · [外部 WebDAV 只读入口](docs/external-webdav.md) |
 | 可选功能 | [文件分类、通知与配额](docs/FEATURE-ENHANCEMENTS.md) · [复用已有 Nginx](docs/DOCKER-NGINX.md) |
 | 运行与故障排查 | [管理命令、日志与 HTTPS 维护](docs/OPERATIONS.md) · [任务恢复、验证与备份](docs/RECOVERY.md) |
-| 当前维护 | [v1.6.7 发布与兼容](docs/development/V167-ACCEPTANCE.md) · [已发布版本记录](CHANGELOG.md) |
+| 当前维护 | [v1.6.8 发布准备](docs/development/V168-ACCEPTANCE.md) · [已发布版本记录](CHANGELOG.md) |
 | 卸载 | [卸载指南](docs/UNINSTALL.md) |
 | 开发与测试 | [贡献指南](.github/CONTRIBUTING.md) · [仓库结构](docs/development/REPOSITORY.md) · [Linux 开发与测试](docs/development/DEVELOPMENT.md) |
 | 版本与发布 | [所有版本分别做了什么](CHANGELOG.md) · [当前发布说明](RELEASE_NOTES.md) |

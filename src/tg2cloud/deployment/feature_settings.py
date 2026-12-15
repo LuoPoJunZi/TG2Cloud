@@ -67,11 +67,23 @@ def manage_classification(manager, instance):
         log(page_heading("文件分类设置", manager.product, getattr(instance, "version", ""))
             + "\n当前规则：" + MODES[current["classification"]]
             + "\n分类目录位于现有 Bot 保存目录下；只影响新任务，不移动历史文件。\n\n"
-            + numbered_menu((*enumerate(MODES.values(), 1), (0, "返回主菜单"))))
+            + numbered_menu((*((i, MODES[k] + ("    [当前]" if current["classification"] == k else ""))
+                              for i, k in enumerate(modes, 1)), (0, "返回主菜单"))))
         action = choose(ui, "选择规则", ("0", "1", "2", "3", "4", "5"), "0")
         if action == "0":
             return
-        save_settings(manager, instance, current, {"classification": modes[int(action) - 1]})
+        mode = modes[int(action) - 1]
+        from datetime import datetime
+        from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+        try:
+            now = datetime.now(ZoneInfo(current.get("timezone", "UTC")))
+        except ZoneInfoNotFoundError:
+            now = None
+        month = now.strftime("%Y/%m") if now else "年/月"
+        suffix = {"off": "", "year": month.split("/")[0], "month": month, "type": "视频",
+                  "type_month": "视频/" + month}[mode]
+        log("── 分类目录预览 ──\n视频示例：Bot 保存目录/" + suffix + ("/" if suffix else "") + "示例.mp4")
+        save_settings(manager, instance, current, {"classification": mode})
 
 
 def manage_notifications(manager, instance):
