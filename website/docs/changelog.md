@@ -2,7 +2,7 @@
 
 ## TG2Cloud v1.6.8
 
-v1.6.8 待发布。Linux 管理菜单分组，卸载移至 99，新增失败副本管理、实时日志和调度控制。Bot 支持批量来源、备注搜索、复制规则、测试汇总、任务筛选、今日统计及合并回执。沿用 schema 3，加入 v1.6.7 双网关升级基线。见[本版记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/docs/development/V168-ACCEPTANCE.md)与[仓库完整更新记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/CHANGELOG.md)。
+2026-12-15，[v1.6.8 正式版](https://github.com/LuoPoJunZi/TG2Cloud/releases/tag/v1.6.8)已发布，源码、双架构镜像与两套 Compose 包已核验。Linux 管理菜单分组，卸载移至 99，新增失败副本管理、实时日志和调度控制。Bot 支持批量来源、备注搜索、复制规则、测试汇总、任务筛选、今日统计及合并回执。沿用 schema 3，加入 v1.6.7 双网关升级基线。见[本版记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/docs/development/V168-ACCEPTANCE.md)与[仓库完整更新记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/CHANGELOG.md)。
 
 ## TG2Cloud v1.6.7
 
