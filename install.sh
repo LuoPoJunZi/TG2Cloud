@@ -58,7 +58,7 @@ root = Path(sys.argv[1])
 api = "https://api.github.com/repos/LuoPoJunZi/TG2Cloud"
 # Update this pin only after the helper revision passes its CI and review.
 # It is independent of the target Release, which need not contain the CLI.
-installer_commit = "2290d99c003f33cbdd9cc9c2284c3fee94da7f73"
+installer_commit = "d48773eeac939cb31840ed7f7223aca9cb1d603d"
 installer_version = "1.6.9"
 
 def validate_url(url):
