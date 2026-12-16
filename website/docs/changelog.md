@@ -2,7 +2,7 @@
 
 ## TG2Cloud v1.6.9
 
-2026-12-16，待发布。监听列表分开显示当前状态和历史缺口，支持接续进度、分页补拉。CloudDrive2 增加暂存复验和中断恢复。失败副本按风险分组清理，待核对副本自动清理默认关闭。见[本版记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/docs/development/V169-ACCEPTANCE.md)与[完整更新记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/CHANGELOG.md)。
+2026-12-16，[v1.6.9 正式版](https://github.com/LuoPoJunZi/TG2Cloud/releases/tag/v1.6.9)已发布，源码、双架构镜像与两套 Compose 包已核验。监听列表分开显示当前状态和历史缺口，支持接续进度、分页补拉。CloudDrive2 增加暂存复验和中断恢复。失败副本按风险分组清理，待核对副本自动清理默认关闭。见[本版记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/docs/development/V169-ACCEPTANCE.md)与[完整更新记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/CHANGELOG.md)。
 
 ## TG2Cloud v1.6.8
 
