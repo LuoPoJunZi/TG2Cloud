@@ -10,7 +10,9 @@ from tg2cloud.deployment.feature_settings import request
 from tg2cloud.deployment.host import edition_lock
 
 MODES = {"manual": "手动清理", "timed": "定时清理", "smart": "智能清理"}
-REASONS = {"expired": "保留到期", "low": "空间不足", "critical": "触及磁盘保护", "now": "手动清理"}
+REASONS = {"expired": "保留到期", "low": "空间不足", "critical": "触及磁盘保护", "now": "手动清理",
+           "review_now": "手动清理待核对副本", "review_due": "待核对副本到期"}
+SCOPES = {"normal": "普通失败副本", "review": "待核对副本", "all": "全部可释放副本"}
 
 
 def size(amount):
@@ -77,11 +79,19 @@ def hours(text):
 def configure(manager, instance, policy, action):
     values = dict(policy)
     if action == "2":
-        choice = menu(manager, [(i, name + ("    [当前]" if key == policy["mode"] else ""))
-                                for i, (key, name) in enumerate(MODES.items(), 1)], back="返回上一级")
+        options = [(i, name + ("    [当前]" if key == policy["mode"] else ""))
+                   for i, (key, name) in enumerate(MODES.items(), 1)]
+        if policy["mode"] == "smart" and "review_auto" in policy:
+            options.append((4, ("关闭" if policy["review_auto"] else "开启") + "待核对副本自动清理"))
+        choice = menu(manager, options, back="返回上一级")
         if choice == "0":
             return
-        values["mode"] = tuple(MODES)[int(choice) - 1]
+        if choice == "4":
+            values["review_auto"] = not policy["review_auto"]
+        else:
+            values["mode"] = tuple(MODES)[int(choice) - 1]
+            if values["mode"] != "smart":
+                values["review_auto"] = False
     elif action == "3":
         presets = (1, 6, 12, 24, 48, 72)
         options = [(i, f"{h} 小时" + ("    [当前]" if h == policy["hours"] else "")) for i, h in enumerate(presets, 1)]
@@ -98,24 +108,50 @@ def configure(manager, instance, policy, action):
     if action != "4" and values["mode"] != "manual":
         manager.log("每 30 分钟检查，包含已有失败副本。只清理管理员本地文件，原消息失效后可能无法找回。")
         if values["mode"] == "smart":
-            manager.log(f"可用不足 20% 时保留 {min(6, values['hours'])} 小时，不足 10% 或触及安全线时保留 1 小时。")
+            manager.log(f"普通副本：可用不足 20% 时保留 {min(6, values['hours'])} 小时，不足 10% 或触及安全线时保留 1 小时。")
+            if values.get("review_auto"):
+                manager.log(f"[警告] 已有和新增的待核对副本从失败起保留 {max(72, values['hours'])} 小时，"
+                            "不因磁盘压力提前清理。远端可能没有完整文件，删除后可能无法找回。")
+            else:
+                manager.log("待核对副本不会自动清理。")
     if manager.ui.confirm("确认保存失败保留设置"):
         apply(manager, instance, "save", **values)
 
 
-def clean(manager, instance):
-    data = request(manager, instance, "retention-preview")
-    if not data["ids"]:
-        manager.log("没有符合条件的本地副本。")
+def choose_scope(manager, instance, groups):
+    if not groups:
+        manager.log("当前 Bot 仅支持清理普通失败副本。升级 Bot 后可按范围清理。")
+        clean(manager, instance)
         return
-    manager.log("本批任务：" + "、".join(f"#{n}" for n in data["ids"]))
-    manager.log(f"共 {len(data['ids'])} 项 · {size(data['size'])}。忽略保留时间，仅删除本地副本，保留远端和任务记录。")
+    normal, review = groups["normal"]["count"], groups["review"]["count"]
+    if not normal + review:
+        manager.log("暂无可释放副本。永久保留、处理中或等待重试的任务会跳过。")
+        return
+    manager.log("── 立即清理文件 ──")
+    choices = [(i, f"清理{name}（{count} 个）")
+               for i, (name, count) in enumerate(zip(SCOPES.values(), (normal, review, normal + review)), 1)]
+    choice = menu(manager, choices, back="返回上一级")
+    if choice != "0":
+        clean(manager, instance, tuple(SCOPES)[int(choice) - 1])
+
+
+def clean(manager, instance, scope="normal"):
+    data = request(manager, instance, "retention-preview", scope=scope)
+    if data.get("scope", "normal") != scope:
+        raise ValueError("当前 Bot 不支持所选清理范围，请先同步升级。")
+    if not data["ids"]:
+        manager.log(f"没有可清理的{SCOPES[scope]}。请核对分类并重新选择。")
+        return
+    manager.log("本批任务（最多 50 项）：" + "、".join(f"#{n}" for n in data["ids"]))
+    manager.log(f"共 {len(data['ids'])} 项，预计释放 {size(data['size'])}。忽略保留时间，仅删除本地副本，任务标为已取消，保留远端和任务记录。")
+    if data.get("review"):
+        manager.log(f"[警告] 其中 {data['review']} 项远端或校验结果待核对，本地文件可能是唯一副本。")
     deadline = time.monotonic() + 300
     if manager.ui.confirm("原消息失效后可能无法找回。确认立即清理以上副本"):
         if time.monotonic() >= deadline:
             manager.log("确认已过期，请重新预览。")
             return
-        apply(manager, instance, "clean", token=data["token"])
+        apply(manager, instance, "clean", token=data["token"], scope=scope)
 
 
 def manage(manager, instance):
@@ -125,10 +161,20 @@ def manage(manager, instance):
         data = request(manager, instance, "retention-summary")
         policy = data["policy"]
         manager.heading("失败保留管理", instance)
+        review = f"失败满 {max(72, policy['hours'])} 小时" if policy.get("review_auto") else "关闭"
         manager.log(f"清理模式：{MODES[policy['mode']]}\n保留时间：{policy['hours']} 小时\n"
+                    f"待核对副本自动清理：{review}\n"
                     f"清理通知：{'已开启' if policy['notify'] else '已关闭'}\n\n"
                     f"保留文件：{data['count']} 个\n占用空间：{size(data['size'])}\n"
-                    f"永久保留：{data['pinned']} 个\n当前到期：{size(data['due'])}\n仅管理管理员的手动转存及监听任务。")
+                    f"自动清理已到期：{size(data['due'])}\n仅管理管理员的手动转存及监听任务。")
+        groups = data.get("groups")
+        if groups:
+            manager.log("\n── 文件分类 ──")
+            for key, label in (("normal", "普通失败"), ("review", "远端或校验待核对"),
+                               ("busy", "处理或等待重试"), ("pinned", "永久保留")):
+                manager.log(f"{label}：{groups[key]['count']} 个 · {size(groups[key]['size'])}")
+        else:
+            manager.log(f"永久保留：{data['pinned']} 个。请同步升级 Bot 以查看完整分类。")
         action = menu(manager, [(1, "查看保留文件"), (2, "修改清理模式"), (3, "修改保留时间"),
                                 (4, "关闭清理通知" if policy["notify"] else "开启清理通知"),
                                 (5, "立即清理文件"), (6, "查看清理记录")])
@@ -137,7 +183,7 @@ def manage(manager, instance):
         if action == "1":
             files(manager, instance)
         elif action == "5":
-            clean(manager, instance)
+            choose_scope(manager, instance, groups)
         elif action == "6":
             rows = request(manager, instance, "retention-history")["history"]
             manager.log("── 最近清理记录（UTC） ──" if rows else "暂无清理记录。")

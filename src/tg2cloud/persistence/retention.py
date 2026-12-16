@@ -4,16 +4,36 @@ from __future__ import annotations
 import json
 import secrets
 import time
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 
+from tg2cloud.domain.errors import STAGING_PATTERN, needs_review
 from tg2cloud.domain.states import RETAINED_FAILED_STATES
 
 MODES = {"manual": "手动清理", "timed": "定时清理", "smart": "智能清理"}
 REASONS = {"expired": "超过保留时间", "low": "磁盘可用不足 20%", "critical": "磁盘可用不足 10% 或触及安全线",
-           "now": "手动批量清理"}
+           "now": "手动批量清理", "review_now": "手动清理待核对副本", "review_due": "待核对副本到期"}
+REVIEW_HOURS = 72
+REVIEW_REASONS = ("远端待核对", "校验结果待核对")
 MANUAL_DROP = "正在按用户确认清理本地保留副本"
 INTENTS = {key: "正在清理本地副本（" + label + "）" for key, label in REASONS.items()}
 CLEANED = "本地副本已清理"
+
+
+def review_reason(task, size):
+    """Classify local cleanup separately from the authority to touch a remote object."""
+    if needs_review(task) or task["remote_final_path"]:
+        return REVIEW_REASONS[0]
+    for key in ("remote_path", "remote_temp_path"):
+        path = task[key]
+        if path:
+            match = STAGING_PATTERN.fullmatch(path)
+            if not match or int(match[1]) != task["id"]:
+                return REVIEW_REASONS[0]
+    if task["state"] == "verification_failed_retained" and (
+        size is None or size == task["file_size"] or not (task["error"] or "").startswith("本地文件大小错误：")
+    ):
+        return REVIEW_REASONS[1]
+    return ""
 
 
 def drop_in_progress(task) -> bool:
@@ -26,10 +46,16 @@ class Policy:
     hours: int = 24
     notify: bool = True
     revision: str = "initial"
+    review_auto: bool = False
+
+    @property
+    def review_hours(self):
+        return max(REVIEW_HOURS, self.hours)
 
     def __post_init__(self):
         if (self.mode not in MODES or type(self.hours) is not int or not 1 <= self.hours <= 720
-                or type(self.notify) is not bool or not isinstance(self.revision, str)):
+                or type(self.notify) is not bool or not isinstance(self.revision, str)
+                or type(self.review_auto) is not bool or (self.review_auto and self.mode != "smart")):
             raise ValueError("失败保留设置无效")
 
 
@@ -41,20 +67,34 @@ class RetentionStore:
     def policy(self, actor: int) -> Policy:
         with self.lock:
             row = self.conn.execute(
-                "SELECT value FROM service_meta WHERE key=?", (f"retention.v1:{actor}",)
+                "SELECT p.value,r.value FROM service_meta p LEFT JOIN service_meta r ON r.key=? WHERE p.key=?",
+                (f"retention.review:{actor}", f"retention.v1:{actor}"),
             ).fetchone()
-            return Policy(**json.loads(row[0])) if row else Policy()
+            if not row:
+                return Policy()
+            # Keep the legacy JSON readable. A settings write by an old version
+            # invalidates the separate opt-in instead of silently re-enabling it.
+            policy = Policy(**json.loads(row[0]))
+            return replace(policy, review_auto=policy.mode == "smart" and row[1] == policy.revision)
 
-    def save(self, actor: int, expected: str, *, mode: str, hours: int, notify: bool) -> bool:
-        policy = Policy(mode, hours, notify, secrets.token_hex(8))
+    def save(self, actor: int, expected: str, *, mode: str, hours: int, notify: bool, review_auto: bool = False) -> bool:
+        policy = Policy(mode, hours, notify, secrets.token_hex(8), review_auto)
         with self.lock:
             self.conn.execute("BEGIN IMMEDIATE")
             try:
                 if self.policy(actor).revision != expected:
                     self.conn.execute("ROLLBACK")
                     return False
+                values = asdict(policy)
+                values.pop("review_auto")
                 self.conn.execute("INSERT OR REPLACE INTO service_meta(key,value) VALUES(?,?)",
-                                  (f"retention.v1:{actor}", json.dumps(asdict(policy))))
+                                  (f"retention.v1:{actor}", json.dumps(values)))
+                key = f"retention.review:{actor}"
+                if review_auto:
+                    self.conn.execute("INSERT OR REPLACE INTO service_meta(key,value) VALUES(?,?)",
+                                      (key, policy.revision))
+                else:
+                    self.conn.execute("DELETE FROM service_meta WHERE key=?", (key,))
                 self.conn.execute("COMMIT")
                 return True
             except BaseException:

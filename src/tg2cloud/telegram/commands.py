@@ -135,7 +135,7 @@ class CommandHandlers:
         except NotImplementedError:
             text = "临时巡检\n\n巡检结果：当前目的端不支持巡检"
         except Exception as exc:  # noqa: BLE001 - external diagnostic boundary
-            self.log.warning("远端临时文件巡检失败：%s", exc)
+            self.log.warning("远端临时文件巡检失败：%s", type(exc).__name__)
             text = "临时巡检\n\n巡检结果：扫描未完成\n安全处理：没有执行删除操作"
         else:
             if not orphans:
@@ -188,7 +188,7 @@ class CommandHandlers:
                 and parts[1] in {"view", "retry", "stream", "cancel", "restart", "recover", "drop_local"}
             ):
                 task_id = int(parts[2])
-                if task_id <= 0:
+                if not 0 < task_id < 2**63:
                     raise ValueError
                 action = (f"task:{parts[1]}", task_id)
             elif (
@@ -198,7 +198,7 @@ class CommandHandlers:
                 and parts[3]
             ):
                 task_id = int(parts[2])
-                if task_id <= 0:
+                if not 0 < task_id < 2**63:
                     raise ValueError
                 action = (f"task:{parts[1]}", (task_id, parts[3]))
             else:
@@ -305,6 +305,7 @@ class CommandHandlers:
             confirmations = getattr(self, "_cancel_confirmations", {})
             confirmations[int(task["id"])] = {
                 "actor": actor,
+                "event": self.db.last_event_id(value),
                 "token": token,
                 "expires_at": time.monotonic() + TASK_ACTION_TTL_SECONDS,
             }
@@ -334,6 +335,7 @@ class CommandHandlers:
                 plan
                 and plan.get("actor", self.settings.allowed_user_id) == actor
                 and time.monotonic() <= float(plan["expires_at"])
+                and plan.get("event") == self.db.last_event_id(task_id)
                 and _matching_hex_token(str(plan["token"]), token)
             )
             if not valid:
@@ -367,7 +369,8 @@ class CommandHandlers:
                     task_id,
                 )
                 from tg2cloud.telegram.notices import cancelled
-                await cancelled(self, task_id)
+                if (self.db.get(task_id) or {}).get("state") == "cancelled":
+                    await cancelled(self, task_id)
 
     async def _handle_command(
         self, event: events.NewMessage.Event, text: str
@@ -386,10 +389,7 @@ class CommandHandlers:
         if command in {"/task", "/watch", "/retry", "/cancel", "/stream", "/confirm", "/restart", "/recover"}:
             task_id = self._parse_task_id(parts)
             if task_id is None and command == "/cancel" and len(parts) >= 2 and parts[1].lower() != "failed":
-                try:
-                    task_id = int(parts[1].lstrip("#"))
-                except ValueError:
-                    task_id = None
+                task_id = self._parse_task_id(parts[:2])
             task = self.db.get(task_id) if task_id else None
             if task and task["sender_id"] != actor:
                 await event.reply("没有找到这个任务。")
@@ -469,7 +469,8 @@ class CommandHandlers:
         if len(parts) != 2:
             return None
         try:
-            return int(parts[1].lstrip("#"))
+            task_id = int(parts[1].lstrip("#"))
+            return task_id if 0 < task_id < 2**63 else None
         except ValueError:
             return None
 
@@ -622,7 +623,7 @@ class CommandHandlers:
             await event.reply("临时巡检\n\n巡检结果：当前目的端不支持巡检")
             return
         except Exception as exc:  # noqa: BLE001 - external diagnostic boundary
-            self.log.warning("远端临时文件巡检失败：%s", exc)
+            self.log.warning("远端临时文件巡检失败：%s", type(exc).__name__)
             await event.reply(
                 "临时巡检\n\n巡检结果：远端巡检失败，扫描未完成\n" + self._scan_summary() +
                 "安全处理：未执行任何删除操作"
@@ -654,6 +655,7 @@ class CommandHandlers:
             "token": token,
             "expires_at": time.monotonic() + ORPHAN_CLEANUP_TTL_SECONDS,
             "objects": planned,
+            "sizes": {path: self._last_staging_scan.sizes.get(path) for _, path in planned},
         }
         limited = (
             f"；本次只计划前 {ORPHAN_CLEANUP_LIMIT} 个"
@@ -679,17 +681,25 @@ class CommandHandlers:
                 if callable(prioritized)
                 else self.db.list_states(FAILED_STATES, limit=100, sender_id=actor)
             )
-            count = sum(
-                self._retry_task(task)
-                for task in tasks
-                if not task.get("cancel_requested")
-                and not needs_review(task)
-            )
+            from collections import Counter
+
+            from tg2cloud.listening.management import batch_retry_blocker
+            skipped = Counter()
+            count = 0
+            for task in tasks:
+                reason = batch_retry_blocker(self, actor, task)
+                if reason:
+                    skipped[reason] += 1
+                elif self._retry_task(task):
+                    count += 1
+                else:
+                    skipped["状态变化或配额不足"] += 1
+            details = "".join(f"\n跳过 {total} 项：{reason}" for reason, total in skipped.items())
             await event.reply(
                 self._format_operation_result(
                     status="操作成功",
                     operation="批量重试失败任务",
-                    note=f"已重新排队 {count} 个；取消清理中的任务不会参与",
+                    note=f"已重新排队 {count} 个；取消清理中和待核对任务不会参与" + details,
                 )
             )
             return
@@ -783,7 +793,7 @@ class CommandHandlers:
                     raise ValueError
                 state = parts[1].lower()
                 after_id = int(parts[2].lstrip("#")) if len(parts) == 3 else 0
-                if after_id < 0:
+                if not 0 <= after_id < 2**63:
                     raise ValueError
             else:
                 query = " ".join(parts[1:])[:200]

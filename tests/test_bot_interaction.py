@@ -305,6 +305,7 @@ class BotMenuTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("WebDAV 冷却", self.bot._format_task(task))
         self.bot.listener.wait_records[1] = {"until": time.monotonic() + 20}
         self.assertIn("Telegram 限流", self.bot._format_queue_task(task | {"state": "downloading", "source_id": 1}))
+        self.assertIn("Telegram 限流", self.bot._format_queue_task(task | {"state": "streaming", "source_id": 1}))
 
     async def test_source_buttons_reject_other_actor_without_consuming(self):
         self.source(1)
@@ -560,6 +561,15 @@ class BotMenuTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.db.get(1)["state"], "completed")
         self.assertEqual(self.db.get(2)["state"], "queued")
         self.assertEqual(self.db.get(3)["state"], "verification_failed_retained")
+
+    async def test_receipt_retry_skips_inaccessible_sources(self):
+        from tg2cloud.telegram import notices
+        task = self.task(1)
+        self.db.update(task["id"], state="download_failed", failure_kind="source_access")
+        row = self.db.get(task["id"])
+        await notices.callback(self.bot, self.ev(), self.admin, "receipt-retry", ((row["id"],), ()),
+                               ((row["id"], row["updated_at"]),))
+        self.assertEqual(self.db.get(row["id"])["state"], "download_failed")
 
     async def test_listener_batches_are_scoped_by_account_source_and_group(self):
         from tg2cloud.telegram import notices

@@ -4,6 +4,7 @@ The caller holds the plans transaction for writes. No Telegram requests here.
 """
 from __future__ import annotations
 
+import json
 import time
 
 EVENT_LIMIT = 20_000
@@ -72,11 +73,24 @@ class ListenerInbox:
             (plan_id,),
         )
 
+    def gap_record(self, sid):
+        row = self.conn.execute("SELECT value FROM service_meta WHERE key=?", (f"listener.gap:{sid}",)).fetchone()
+        return json.loads(row[0]) if row else {}
+
     def mark_gap(self, source, boundary):
-        self.conn.execute(
+        changed = self.conn.execute(
             "UPDATE listener_sources SET cursor=MAX(cursor,?),gap=1,status=? WHERE id=? AND revision=?",
             (boundary, GAP_STATUS, source["id"], source["revision"]),
-        )
+        ).rowcount
+        if changed:
+            sid = source["id"]
+            previous = self.gap_record(sid) if source["gap"] else {}
+            if previous.get("last") == source["polled_at"]:
+                return
+            record = {"last": source["polled_at"], "detected": time.time(),
+                      "count": previous.get("count", 0) + 1}
+            self.conn.execute("INSERT OR REPLACE INTO service_meta(key,value) VALUES(?,?)",
+                              (f"listener.gap:{sid}", json.dumps(record)))
 
     def advance(self, source, message_id, status):
         self.conn.execute(
@@ -85,8 +99,14 @@ class ListenerInbox:
         )
 
     def finish(self, source):
+        if source.get("gap"):
+            record = self.gap_record(source["id"])
+            if record and "recovered" not in record:
+                record["recovered"] = time.time()
+                self.conn.execute("UPDATE service_meta SET value=? WHERE key=?",
+                                  (json.dumps(record), f"listener.gap:{source['id']}"))
         self.conn.execute(
-            "UPDATE listener_sources SET polled_at=?,status=CASE WHEN gap=1 THEN ? ELSE '正常监听' END "
+            "UPDATE listener_sources SET polled_at=?,next_retry=0,status=CASE WHEN gap=1 THEN ? ELSE '正常监听' END "
             "WHERE id=? AND revision=?",
             (time.time(), GAP_STATUS, source["id"], source["revision"]),
         )

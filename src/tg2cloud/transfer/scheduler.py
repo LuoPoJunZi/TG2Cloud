@@ -96,7 +96,7 @@ async def _resource_loop(self) -> None:
             self.snapshot = self.monitor.sample()
             await self._enforce_disk_emergency()
             counts = self.db.counts(states=SCHEDULING_STATES)
-            used_local_bytes = local_usage(self).used_bytes
+            usage = local_usage(self)
             streams = self._stream_count()
             download_demand = bool(
                 self.download_tasks
@@ -124,7 +124,8 @@ async def _resource_loop(self) -> None:
                 demand_present=download_demand,
                 throughput=self._stage_rate("download") + self._stage_rate("stream"),
                 active_count=len(self.download_tasks),
-                backlog_pressure=used_local_bytes >= self.settings.local_budget_bytes * 0.8,
+                # Retained copies consume budget, but are not pending uploads.
+                backlog_pressure=usage.active_bytes >= self.settings.local_budget_bytes * 0.8,
             )
             self.upload_window.update(
                 self.snapshot,
@@ -139,7 +140,7 @@ async def _resource_loop(self) -> None:
             (self.settings.data_dir / "resource-heartbeat").touch()
             try:
                 from tg2cloud.monitoring.readiness import publish
-                publish(self, counts, used_local_bytes=used_local_bytes)
+                publish(self, counts, used_local_bytes=usage.used_bytes)
             except Exception:  # noqa: BLE001 - optional diagnostics must not change scheduling decisions
                 # A diagnostic export must never change scheduling decisions.
                 if not getattr(self, "_readiness_warning", False):

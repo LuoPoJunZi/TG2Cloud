@@ -123,6 +123,28 @@ def delete_template(owner, actor, identity, revision):
         repo.c.execute("INSERT OR REPLACE INTO service_meta VALUES(?,?)", (key, json.dumps(value)))
 
 
+def batch_retry_blocker(owner, actor, task):
+    """No Telegram requests in a bulk retry. Individual recovery rechecks the source."""
+    if task.get("cancel_requested") or needs_review(task) or task["sender_id"] != actor:
+        return "需要单独核对"
+    if task.get("failure_kind") == "source_access":
+        return "来源不可读，请核对后单独重试"
+    if task.get("transfer_mode") == "stream" and task.get("remote_temp_path"):
+        return "流式暂存待核对"
+    if task.get("read_identity", "bot") == "bot" or owner._local_complete(task):
+        return ""
+    if actor != owner.settings.allowed_user_id or not getattr(owner, "listener", None):
+        return "监听账号不可用"
+    try:
+        source = live(owner, actor, task.get("source_id"))
+    except (PermissionError, PlanningError):
+        return "来源已停用、不可用或监听冷却中"
+    if (task["read_identity"] != f"listener:{source['account']}" or task.get("chat_id") != source["chat"]
+            or task.get("target_base") != owner.settings.cd2_target):
+        return "监听身份或保存根目录已变化"
+    return ""
+
+
 def recovery_reason(task):
     if (task["state"] != "download_failed" or task.get("cancel_requested") or needs_review(task)
             or any(task.get(k) for k in ("remote_path", "remote_temp_path", "remote_final_path"))):
@@ -184,21 +206,35 @@ def _duplicate_reason(item, known_media, seen_messages):
     return ""
 
 
-async def history_preview(owner, actor, source_id, hours):
+async def history_preview(owner, actor, source_id, hours, continuation=None):
     if type(hours) is not int or hours not in {1, 6, 24}:
         raise PlanningError("补拉仅支持最近 1、6、24 小时。")
     source = live(owner, actor, source_id)
     client = owner.listener.client
     messages = []
     stopped = ""
-    cutoff = datetime.now(timezone.utc) - timedelta(hours=hours)
+    end = datetime.now(timezone.utc)
+    after = 0
+    if continuation:
+        after, end, revision, previous_client, base, expires = continuation
+        if (previous_client is not client or revision != source["revision"]
+                or base != owner.settings.cd2_target or expires < time.monotonic()):
+            raise PlanningError("历史分页已过期或来源发生变化，请重新预览。")
+    cutoff = end - timedelta(hours=hours)
 
     async def scan():
         await verified_chat(client, source["chat"])
         live(owner, actor, source_id, source["revision"], client)
-        async for message in client.iter_messages(source["chat"], offset_date=cutoff,
-                                                  reverse=True, limit=HISTORY_LIMIT + 1):
+        bounds = {"min_id": after} if after else {"offset_date": cutoff}
+        async for message in client.iter_messages(source["chat"], **bounds, reverse=True, limit=HISTORY_LIMIT + 1):
+            if message.id <= after or message.date > end:
+                continue
             if len(messages) >= HISTORY_LIMIT:
+                # Keep a media group together on the next page.
+                group = getattr(message, "grouped_id", None)
+                if group and group == getattr(messages[-1], "grouped_id", None):
+                    while len(messages) > 1 and getattr(messages[-1], "grouped_id", None) == group:
+                        messages.pop()
                 return "达到 100 条扫描上限，本次范围未完整扫描"
             messages.append(message)
         return ""
@@ -215,7 +251,7 @@ async def history_preview(owner, actor, source_id, hours):
     live(owner, actor, source_id, source["revision"], client)
     captions = album_captions(messages)
     previews, counts = [], {}
-    now = time.time()
+    now = end.timestamp()
     for message in messages:
         if not cutoff.timestamp() <= message.date.timestamp() <= now - 2:
             counts["不在时间范围或媒体组尚未稳定"] = counts.get("不在时间范围或媒体组尚未稳定", 0) + 1
@@ -233,8 +269,11 @@ async def history_preview(owner, actor, source_id, hours):
             counts[skip] = counts.get(skip, 0) + 1
         else:
             candidates.append({"item": item, "naming": naming})
+    expires = time.monotonic() + 300
+    more = (messages[-1].id, end, source["revision"], client, owner.settings.cd2_target, expires) if stopped and messages else None
     return {"source": source_id, "revision": source["revision"], "client": client,
-            "base": owner.settings.cd2_target, "expires": time.monotonic() + 300,
+            "base": owner.settings.cd2_target, "expires": expires,
+            "more": more, "remaining": candidates[RECOVERY_BATCH:],
             "checked": len(messages), "complete": not stopped, "notice": stopped,
             "hours": hours, "candidates": candidates[:RECOVERY_BATCH],
             "found": len(candidates), "skips": counts}

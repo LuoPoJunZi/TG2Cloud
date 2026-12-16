@@ -510,6 +510,8 @@ class RcloneClient:
                         if len(scan.objects) >= 20000:
                             raise ValueError("candidate limit")
                         scan.objects.append((int(matched[1]), name))
+                        if type(item.get("Size")) is int and item["Size"] >= 0:
+                            scan.sizes[name] = item["Size"]
                     if scan.checked > 1000000:
                         raise ValueError("listing limit")
                     buffer, phase = buffer[offset:], "separator"

@@ -354,6 +354,7 @@ class Listener:
         self._maintenance_warning = False
         self._connect_failures = 0
         self.download_backoff = DownloadBackoff()
+        self._slow_poll_until = 0.0
         self.wait_records = OrderedDict()
 
     def record_wait(self, task, seconds):
@@ -387,9 +388,12 @@ class Listener:
         count = sum(r["count"] for r in records)
         seconds = sum(r["seconds"] for r in records)
         active = sum(r["until"] > time.monotonic() for r in records)
-        return f"Telegram 等待：{count} 次、累计约 {seconds} 秒；" + (f"当前 {active} 项等待" if active else "当前无等待") + "（本次进程最近 64 项任务）"
+        return (f"Telegram 等待：{count} 次、累计约 {seconds} 秒；"
+                + (f"当前 {active} 项等待" if active else "当前无等待")
+                + "（本进程最近 64 项任务的请求等待总和，可能重叠，不等于无进度时间）")
 
     def download_limited(self):
+        self._slow_poll_until = time.monotonic() + self.download_backoff.RECOVER_INTERVAL
         # Keep this signal separate from the resource window shared by manual tasks.
         window = getattr(self.owner, "download_window", None)
         self.download_backoff.limited(getattr(window, "value", 1))
@@ -723,15 +727,17 @@ class Listener:
     async def poll(self, source):
         client = self.client
         await verified_chat(client, source["chat"])
-        gap = bool(source.get("gap")) or bool(
+        overdue = bool(
             source.get("polled_at") and time.time() - source["polled_at"] > LOOKBACK
         )
+        gap = overdue or bool(source.get("gap"))
         if self._active_cursor(source, client) is None:
             return
         self._verified_until[source["chat"]] = time.monotonic() + 10
-        if gap and not source.get("gap"):
+        if overdue:
             with self.plans.transaction(self.admin, admin=True):
                 self.inbox.mark_gap(source, source["cursor"])
+            source = source | {"gap": 1}
         # Ascending pages, never a live-event maximum watermark. A batch is bounded.
         iter_kwargs = {
             "min_id": source["cursor"],
@@ -781,7 +787,12 @@ class Listener:
                 with self.plans.transaction(self.admin, admin=True):
                     if self._active_cursor(source, client) is None:
                         return
-                    self.inbox.advance(source, m.id, page.status if gap else "补拉窗口外存在缺口")
+                    if not gap:
+                        self.inbox.mark_gap(source, m.id)
+                        source = source | {"gap": 1}
+                        gap = True
+                    else:
+                        self.inbox.advance(source, m.id, page.status)
 
         with self.plans.transaction(self.admin, admin=True):
             if self._active_cursor(source, client) is not None:
@@ -791,6 +802,7 @@ class Listener:
         """Return false when the account needs to cool down or be reauthorized."""
 
         if isinstance(exc, FLOOD_WAITS):
+            self._slow_poll_until = time.monotonic() + max(5, exc.seconds) + 60
             current = account.state(self.db)
             account.write_state(
                 self.db, expected=current,
@@ -864,6 +876,8 @@ class Listener:
         client = self.client
         source_ids = self.plans.source_ids(self.admin)
         source_ids.sort(key=lambda sid: (sid <= self._poll_after, sid))
+        # Spread large source lists over rotating rounds instead of bursts.
+        remaining = 4 if started < self._slow_poll_until else 8
         for source_id in source_ids:
             value = account.state(self.db)
             if (self.owner._stop.is_set() or not value["enabled"]
@@ -884,7 +898,8 @@ class Listener:
                     return  # An old request must not revoke a replacement account/client.
                 if not await self.source_failure(source, exc):
                     return
-            if time.monotonic() - started >= POLL_ROUND_BUDGET:
+            remaining -= 1
+            if not remaining or time.monotonic() - started >= POLL_ROUND_BUDGET:
                 return
 
     async def run(self):

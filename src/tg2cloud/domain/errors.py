@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from tg2cloud.domain.models import STAGING_PATTERN, StagingScan
 
-__all__ = ["STAGING_PATTERN", "DownloadStalledError", "RemoteReviewRequired", "SourceTemporaryError", "StagingScan", "failure_kind", "needs_review", "redact_text", "safe_failure"]
+__all__ = ["STAGING_PATTERN", "DownloadStalledError", "RemoteReviewRequired", "SourceTemporaryError", "StagingReview", "StagingScan", "failure_kind", "needs_review", "redact_text", "safe_failure"]
 
 import re
 from typing import ClassVar
@@ -13,6 +13,18 @@ from urllib.parse import quote
 
 class RemoteReviewRequired(RuntimeError):
     """The recorded object must be kept until the owner chooses a recovery action."""
+
+
+class StagingReview(RemoteReviewRequired):
+    MESSAGES: ClassVar[dict[str, str]] = {
+        "staging": "REMOTE_REVIEW: 写入后临时文件大小复验未通过，尚未改名，请核对远端暂存",
+        "final": "REMOTE_REVIEW: 改名后正式文件大小复验未通过，请核对目标目录",
+        "stall": "REMOTE_REVIEW: 流式下载无进度中断，远端暂存待核对",
+        "interrupted": "REMOTE_REVIEW: 流式传输中断，远端暂存待核对",
+    }
+
+    def __init__(self, stage: str):
+        super().__init__(self.MESSAGES[stage])
 
 
 class DownloadStalledError(TimeoutError):
@@ -65,6 +77,7 @@ FAILURE_MESSAGES = {
 }
 
 _SAFE_MESSAGES = frozenset((
+    *StagingReview.MESSAGES.values(),
     *FAILURE_MESSAGES.values(),
     *SourceTemporaryError.MESSAGES.values(),
     "REMOTE_REVIEW: " + FAILURE_MESSAGES["remote_conflict"],
@@ -118,6 +131,8 @@ _SAFE_PATTERNS = (
 
 
 def _atomic_safe_failure(error: BaseException | str) -> str:
+    if isinstance(error, StagingReview) and str(error) in StagingReview.MESSAGES.values():
+        return str(error)
     if isinstance(error, DownloadStalledError):
         return str(error)
     if isinstance(error, SourceTemporaryError):

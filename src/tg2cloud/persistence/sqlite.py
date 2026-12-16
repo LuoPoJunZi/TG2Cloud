@@ -30,6 +30,7 @@ from tg2cloud.persistence.retention import (
     MANUAL_DROP,
     RetentionStore,
     drop_in_progress,
+    review_reason,
 )
 
 # Only the number of placeholders is dynamic. All state values are bound.
@@ -229,10 +230,22 @@ class TaskDB:
 
     def remote_claimed(self, path: str, task_id: int) -> bool:
         with self._lock:
+            if path.startswith(".uploading-"):
+                return self.protected_remote(path) or self._conn.execute(
+                    "SELECT 1 FROM tasks WHERE (remote_final_path=? OR remote_temp_path=? OR remote_path=?) "
+                    "AND id!=? AND state!='cancelled' LIMIT 1", (path, path, path, task_id)
+                ).fetchone() is not None
             return self.protected_remote(path) or self._conn.execute(
                 "SELECT 1 FROM tasks WHERE remote_final_path=? AND id!=? "
                 "AND state!='cancelled' LIMIT 1", (path, task_id)
             ).fetchone() is not None
+
+    def staging_resume(self, task_id: int) -> bool:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT operation FROM task_recoveries WHERE task_id=? ORDER BY id DESC LIMIT 1", (task_id,),
+            ).fetchone()
+            return bool(row and row[0] == "resume_staging")
 
     def protected_remote(self, path: str) -> bool:
         with self._lock:
@@ -252,6 +265,10 @@ class TaskDB:
                 ("1" if paused else "0",),
             )
 
+    def last_event_id(self, task_id: int):
+        with self._lock:
+            return self._conn.execute("SELECT MAX(id) FROM task_events WHERE task_id=?", (task_id,)).fetchone()[0]
+
     def events(self, task_id: int, limit: int = 8) -> list[dict[str, Any]]:
         with self._lock:
             return [dict(row) for row in self._conn.execute(
@@ -266,7 +283,7 @@ class TaskDB:
     def requeue(
         self, task_id: int, *, sender_id: int, expected_updated_at: float,
         local_complete: bool, fresh_path: bool = False, restart_cancelled: bool = False,
-        message_id: int | None = None,
+        message_id: int | None = None, reuse_staging: str = "",
     ) -> bool:
         """CAS the user-confirmed revision; preserve identity, dedup and attempt history."""
         with self._lock:
@@ -279,9 +296,17 @@ class TaskDB:
                 }
                 if restart_cancelled:
                     eligible = task and task["state"] == "cancelled"
+                if reuse_staging:
+                    from tg2cloud.domain.errors import STAGING_PATTERN
+                    match = STAGING_PATTERN.fullmatch(reuse_staging)
+                    eligible = (eligible and not fresh_path and not restart_cancelled and needs_review(task)
+                                and match and int(match[1]) == task_id and task["remote_temp_path"] == reuse_staging
+                                and task["remote_path"] in (None, "", reuse_staging) and not task["remote_final_path"]
+                                and (local_complete or (not task["local_path"] and task["transfer_mode"] == "stream"))
+                                and not self.remote_claimed(reuse_staging, task_id))
                 if (not eligible or task["sender_id"] != sender_id
                         or task["updated_at"] != expected_updated_at
-                        or task["cancel_requested"] or (needs_review(task) and not fresh_path)):
+                        or task["cancel_requested"] or (needs_review(task) and not (fresh_path or reuse_staging))):
                     self._conn.execute("ROLLBACK")
                     return False
                 previous = {key: task.get(key) for key in (
@@ -306,7 +331,7 @@ class TaskDB:
                                                (task[key], task_id))
                 self._conn.execute(
                     "INSERT INTO task_recoveries(task_id,happened_at,operation,previous) VALUES(?,?,?,?)",
-                    (task_id, now, "restart" if restart_cancelled else "rename" if fresh_path else "retry",
+                    (task_id, now, "resume_staging" if reuse_staging else "restart" if restart_cancelled else "rename" if fresh_path else "retry",
                      json.dumps(previous, ensure_ascii=False)),
                 )
                 self._conn.execute(
@@ -628,6 +653,7 @@ class TaskDB:
     def claim_drop_retained_local(
         self, task_id: int, *, sender_id: int, expected_updated_at: float,
         cleanup_reason: str | None = None, policy_revision: str | None = None,
+        local_size: int | None = None,
     ) -> dict[str, Any] | None:
         with self._lock:
             self._conn.execute("BEGIN IMMEDIATE")
@@ -640,17 +666,30 @@ class TaskDB:
                     or task["sender_id"] != sender_id
                     or task["updated_at"] != expected_updated_at
                     or task["cancel_requested"]
+                    or task["next_retry_at"] > time.time()
+                    or self.retention.pinned(task_id)
                 ):
                     self._conn.execute("ROLLBACK")
                     return None
                 intent = MANUAL_DROP
                 if cleanup_reason is not None:
                     policy = self.retention.policy(sender_id)
-                    if (policy.revision != policy_revision or self.retention.pinned(task_id)
-                            or (cleanup_reason != "now" and policy.mode == "manual")
-                            or needs_review(task) or task["transfer_mode"] != "local"):
+                    review = bool(review_reason(task, local_size))
+                    if (policy.revision != policy_revision or cleanup_reason not in INTENTS
+                            or (cleanup_reason not in {"now", "review_now"} and policy.mode == "manual")
+                            or review != (cleanup_reason in {"review_now", "review_due"})
+                            or task["transfer_mode"] != "local"):
                         self._conn.execute("ROLLBACK")
                         return None
+                    if cleanup_reason == "review_due":
+                        last = self._conn.execute(
+                            "SELECT happened_at FROM task_events WHERE task_id=? AND new_state=? ORDER BY id DESC LIMIT 1",
+                            (task_id, task["state"]),
+                        ).fetchone()
+                        failed_at = last[0] if last else task["updated_at"]
+                        if not policy.review_auto or time.time() - failed_at < policy.review_hours * 3600:
+                            self._conn.execute("ROLLBACK")
+                            return None
                     intent = INTENTS[cleanup_reason]
                 self._conn.execute(
                     """
@@ -770,7 +809,7 @@ class TaskDB:
                 raise
 
     def list_cleanable_download_failures(
-        self, *, limit: int = 100, sender_id: int
+        self, *, limit: int = 100, sender_id: int, source_only: bool = False
     ) -> list[dict[str, Any]]:
         safe_limit = max(1, min(limit, 100))
         with self._lock:
@@ -781,6 +820,7 @@ class TaskDB:
                     SELECT * FROM tasks
                     WHERE sender_id = ?
                       AND state = 'download_failed'
+                      AND (? = 0 OR failure_kind = 'source_access')
                       AND cancel_requested = 0
                       AND COALESCE(local_path, '') = ''
                       AND COALESCE(remote_path, '') = ''
@@ -792,7 +832,7 @@ class TaskDB:
                     ORDER BY id ASC
                     LIMIT ?
                     """,
-                    (sender_id, safe_limit),
+                    (sender_id, source_only, safe_limit),
                 ).fetchall()
             ]
 
@@ -1074,13 +1114,18 @@ class TaskDB:
             self._conn.execute("BEGIN IMMEDIATE")
             try:
                 row = self._conn.execute(
-                    "SELECT state FROM tasks WHERE id=?", (task_id,)
+                    "SELECT state,remote_temp_path FROM tasks WHERE id=?", (task_id,)
                 ).fetchone()
                 if row is None:
                     raise KeyError(f"任务 #{task_id} 不存在")
                 old_state = str(row["state"])
                 if not can_transition(old_state, new_state):
                     raise ValueError(f"非法任务状态迁移：{old_state} -> {new_state}")
+                previous = row["remote_temp_path"]
+                if (new_state == "streaming" and previous and fields.get("remote_temp_path")
+                        and previous != fields["remote_temp_path"]):
+                    self._conn.execute("INSERT OR IGNORE INTO retained_objects(path,task_id) VALUES(?,?)",
+                                       (previous, task_id))
                 values_by_name = {"state": new_state, **fields, "updated_at": time.time()}
                 assignments = ", ".join(f"{key} = ?" for key in values_by_name)
                 values = [*values_by_name.values(), task_id, old_state]

@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import copy
+import time
+from datetime import datetime, timezone
 
 from tg2cloud.domain.actors import current_user
 from tg2cloud.domain.errors import safe_failure
@@ -116,13 +118,66 @@ async def failures(owner, event, sid, before=0, notice=""):
     await planning.output(event, text + ("暂无失败记录。" if not rows else ""), buttons)
 
 
+def gap_detail(record):
+    if not record:
+        return "旧记录没有时间信息，无法确定缺失范围。"
+    def stamp(key):
+        return datetime.fromtimestamp(record[key], timezone.utc).strftime("%Y-%m-%d %H:%M")
+    delta = max(0, record["detected"] - record["last"])
+    return (f"累计记录 {record['count']} 次，最近一次（UTC）\n上次轮询 {stamp('last')}\n"
+            f"发现缺口 {stamp('detected')}，间隔 {delta / 3600:.1f} 小时\n"
+            + ("恢复轮询 " + stamp("recovered") if record.get("recovered") else "尚未记录恢复时间"))
+
+
 async def callback(owner, event, args):
     actor = current_user(owner.settings.allowed_user_id)
     repo = service.repository(owner, actor)
     action, *values = args
     b = lambda label, *a: planning.token_button(owner, actor, label, ("listen-tool", *a))
     try:
-        if action == "templates":
+        if action == "gaps":
+            sources = [s for s in repo.sources(actor) if s["gap"]]
+            limit = planning.SOURCE_PAGE_SIZE
+            page = min(values[0], max(0, (len(sources) - 1) // limit))
+            notes = repo.source_notes(actor)
+            rows = [[b(f"#{s['id']} {notes.get(s['id'], s['title'])[:25]}", "gap", s["id"], page)]
+                    for s in sources[page * limit:(page + 1) * limit]]
+            nav = [b("上一页", "gaps", page - 1)] if page else []
+            if (page + 1) * limit < len(sources):
+                nav.append(b("下一页", "gaps", page + 1))
+            if nav:
+                rows.append(nav)
+            rows.append([planning.token_button(owner, actor, "返回监听管理", ("listen",))])
+            await planning.output(event, f"历史缺口 · {len(sources)} 个来源\n超过自动补拉窗口，可能有消息未处理。"
+                                  "请选择来源核对。确认只清除提醒，不改变监听进度。", rows)
+        elif action == "gap":
+            s = repo.source(actor, values[0])
+            page = values[1] if len(values) == 2 else 0
+            if s["deleted"] or not s["gap"]:
+                raise PlanningError("该提醒已处理，请刷新。")
+            record = owner.listener.inbox.gap_record(s["id"])
+            rows = [[b("先查看历史补拉", "history", s["id"])]] if s["enabled"] else []
+            rows += [[b("已核对，清除提醒", "ack-gap", s["id"], s["revision"], s["cursor"], record.get("detected"), page)],
+                     [b("返回历史缺口", "gaps", page)],
+                     [planning.token_button(owner, actor, "返回来源", ("source", s["id"]))]]
+            await planning.output(event, f"历史缺口 · {s['title']}\n" + gap_detail(record)
+                                  + "\n确认仅清除提醒，不补拉消息、不改变监听进度。", rows)
+        elif action == "ack-gap":
+            from tg2cloud.persistence.inbox import GAP_STATUS
+            sid, revision, cursor, *stamp = values
+            with repo.transaction(actor, admin=True):
+                if owner.listener.inbox.gap_record(sid).get("detected") != (stamp[0] if stamp else None):
+                    raise PlanningError("缺口记录已变化，请重新核对。")
+                changed = repo.c.execute(
+                    "UPDATE listener_sources SET gap=0,status=CASE WHEN status=? THEN '历史缺口已核对' ELSE status END "
+                    "WHERE id=? AND revision=? AND cursor=? AND deleted=0 AND gap=1",
+                    (GAP_STATUS, sid, revision, cursor),
+                ).rowcount
+                if changed:
+                    repo.c.execute("DELETE FROM service_meta WHERE key=?", (f"listener.gap:{sid}",))
+            await planning.output(event, "历史缺口提醒已清除。" if changed else "来源进度已变化，请重新核对。",
+                                  [[b("返回历史缺口", "gaps", stamp[1] if len(stamp) > 1 else 0)], [planning.token_button(owner, actor, "返回来源", ("source", sid))]])
+        elif action == "templates":
             await templates(owner, event, values[0])
         elif action == "save-name":
             await planning.ask(owner, event, ("tools-name", *values), "填写规则方案名称（1～32 字）；保存当前来源已生效的筛选条件。")
@@ -180,24 +235,44 @@ async def callback(owner, event, args):
             sid = values[0]
             service.live(owner, actor, sid)
             await planning.output(event, "历史补拉（管理员手动操作）\n先只读预览，最多检查 100 条、20 秒；确认后最多登记 5 个待确认计划，不改变正常监听进度。", [[b(f"预览最近 {hours} 小时", "history-preview", sid, hours)] for hours in (1, 6, 24)] + [[planning.token_button(owner, actor, "返回来源", ("source", sid))]])
-        elif action == "history-preview":
-            sid, hours = values
-            await planning.output(event, "正在只读预览历史；最多检查 100 条、20 秒，不会开始下载。")
-            preview = await service.history_preview(owner, actor, sid, hours)
-            text = (f"历史预览：最近 {hours} 小时\n已检查 {preview['checked']} 条；符合且未重复 {preview['found']} 个附件。\n"
-                    + ("本次范围扫描完成。" if preview["complete"] else preview["notice"])
-                    + "\n本页最多登记 5 项，余下可重新预览；全部进入待确认，不自动转存。")
+        elif action in {"history-preview", "history-batch"}:
+            if action == "history-preview":
+                sid, hours, *continuation = values
+                await planning.output(event, "正在只读预览历史；每页最多检查 100 条、20 秒，不会开始下载。")
+                preview = await service.history_preview(owner, actor, sid, hours, *continuation)
+            else:
+                preview = values[0]
+                sid, hours = preview["source"], preview["hours"]
+                if preview["expires"] < time.monotonic() or preview["base"] != owner.settings.cd2_target:
+                    raise PlanningError("补拉预览已过期或保存根目录变化，请重新预览。")
+                service.live(owner, actor, sid, preview["revision"], preview["client"])
+                remaining = preview["remaining"]
+                preview = preview | {"candidates": remaining[:service.RECOVERY_BATCH],
+                                     "remaining": remaining[service.RECOVERY_BATCH:]}
+            text = (f"历史预览：最近 {hours} 小时\n本页已检查 {preview['checked']} 条；符合且未重复 {preview['found']} 个附件。\n"
+                    + ("已扫描至本次范围末尾。" if preview["complete"] else preview["notice"])
+                    + "\n只登记下方最多 5 项，全部进入待确认，不自动转存。")
             for key, count in preview["skips"].items():
                 text += f"\n{key}：{count}"
             for candidate in preview["candidates"]:
                 text += f"\n#{candidate['item']['message_id']} {candidate['naming']['file_name']}"
             rows = [[b("确认登记本页待确认计划", "history-commit", preview)]] if preview["candidates"] else []
+            if preview["remaining"]:
+                rows.append([b("查看下一批", "history-batch", preview)])
+            if preview["more"]:
+                rows.append([b("扫描下一页", "history-preview", sid, hours, preview["more"])])
             rows += [[b("返回时间范围", "history", sid)]]
             await planning.output(event, text, rows)
         elif action == "history-commit":
             preview = values[0]
             count = await service.register_history(owner, actor, preview)
-            await planning.output(event, f"已登记 {count} 个待确认计划；没有推进正常监听进度。\n请在待确认列表核对名称、目录并确认转存。", [[planning.token_button(owner, actor, "打开待确认列表", ("pending", 0))], [b("继续历史预览", "history", preview["source"])]])
+            rows = [[planning.token_button(owner, actor, "打开待确认列表", ("pending", 0))]]
+            if preview["remaining"]:
+                rows.append([b("查看下一批", "history-batch", preview)])
+            elif preview["more"]:
+                rows.append([b("扫描下一页", "history-preview", preview["source"], preview["hours"], preview["more"])])
+            rows.append([b("继续历史预览", "history", preview["source"])])
+            await planning.output(event, f"已登记 {count} 个待确认计划；没有推进正常监听进度。\n请在待确认列表核对名称、目录并确认转存。", rows)
         else:
             raise PlanningError("监听操作无效，请刷新。")
     except Exception as exc:  # noqa: BLE001 - never expose remote exceptions/credentials

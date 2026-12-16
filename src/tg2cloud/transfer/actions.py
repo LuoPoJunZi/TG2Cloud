@@ -67,11 +67,30 @@ async def _find_orphan_staging(self) -> list[tuple[int, str]]:
     self._last_staging_scan = scan
     if not scan.complete:
         raise RuntimeError("扫描未完成；禁止生成或执行清理计划")
-    return [
-        (task_id, remote_path)
-        for task_id, remote_path in objects
-        if self._is_orphan_staging(task_id, remote_path)
-    ]
+    scan.groups.clear()
+    candidates = []
+    for task_id, path in scan.objects:
+        size = scan.sizes.get(path)
+        if self._is_orphan_staging(task_id, path):
+            label = "疑似遗留"
+            candidates.append((task_id, path))
+        elif self.db.protected_remote(path):
+            label = "已保护"
+        else:
+            task = self.db.get(task_id)
+            if not task or task["state"] not in {"download_failed", *RETAINED_FAILED_STATES}:
+                label = "任务占用或待核对"
+            elif size is None or path != task.get("remote_temp_path"):
+                label = "失败待核对"
+            elif size == task["file_size"]:
+                label = "失败等大"
+            elif size < task["file_size"]:
+                label = "失败未传完"
+            else:
+                label = "失败超出预期"
+        count, total, unknown = scan.groups.get(label, (0, 0, 0))
+        scan.groups[label] = (count + 1, total + (size or 0), unknown + int(size is None))
+    return candidates
 
 async def _confirm_orphan_cleanup(
     self, event: ReplySink, token: str
@@ -97,7 +116,7 @@ async def _confirm_orphan_cleanup(
     try:
         current = set(await self._find_orphan_staging())
     except Exception as exc:  # noqa: BLE001 - fail closed on rescan
-        self.log.warning("清理前重新巡检远端临时文件失败：%s", exc)
+        self.log.warning("清理前重新巡检远端临时文件失败：%s", type(exc).__name__)
         await event.reply(
             "清理结果\n\n执行状态：清理中止\n"
             "失败原因：清理前重新巡检失败\n"
@@ -107,9 +126,9 @@ async def _confirm_orphan_cleanup(
     deleted = 0
     protected = 0
     for task_id, remote_path in plan["objects"]:
-        if (task_id, remote_path) not in current or not self._is_orphan_staging(
-            task_id, remote_path
-        ):
+        if ((task_id, remote_path) not in current or not self._is_orphan_staging(task_id, remote_path)
+                or self.db.remote_claimed(remote_path, task_id)
+                or plan["sizes"].get(remote_path) != self._last_staging_scan.sizes.get(remote_path)):
             protected += 1
             continue
         try:
@@ -117,7 +136,7 @@ async def _confirm_orphan_cleanup(
             if await asyncio.wait_for(self.rclone.exists(remote_path), timeout=45):
                 raise RuntimeError("远端文件删除后仍然存在")
         except Exception as exc:  # noqa: BLE001 - fail closed on remote cleanup
-            self.log.warning("远端遗留临时文件清理失败：%s", exc)
+            self.log.warning("远端遗留临时文件清理失败：%s", type(exc).__name__)
             await event.reply(
                 "清理结果\n\n"
                 f"执行状态：清理在删除 {deleted} 个后停止\n"
@@ -166,20 +185,27 @@ async def _offer_drop_local(
         or task["state"] not in RETAINED_FAILED_STATES
         or task.get("transfer_mode") == "stream"
         or task.get("cancel_requested")
+        or (task.get("next_retry_at") or 0) > time.time()
+        or self.db.retention.pinned(task_id)
         or task_id in getattr(self, "_cancelling", set())
         or task_id in self.download_tasks
         or task_id in self.upload_tasks
     ):
-        text = "当前任务状态不支持仅清理本地保留副本；正在取消处理中请等待结果。"
+        text = "当前任务不支持清理。永久保留须先解除，处理中或等待重试的任务请稍后再试。"
         buttons = self._task_buttons(task) if edit else None
         await _reply_or_edit(self, event, text, buttons=buttons, edit=edit)
         return
     token = secrets.token_hex(6)
     plans = getattr(self, "_drop_local_confirmations", {})
+    try:
+        identity = _local_snapshot(self, task)
+    except OSError:
+        identity = None  # An unsafe preview can never authorize a later replacement.
     plans[task_id] = {
         "token": token,
         "expires": time.monotonic() + ACTION_CONFIRM_TTL_SECONDS,
         "revision": task["updated_at"],
+        "identity": identity,
         "actor": actor,
     }
     self._drop_local_confirmations = plans
@@ -195,6 +221,27 @@ async def _offer_drop_local(
         Button.inline("返回详情", data=f"task:view:{task_id}".encode()),
     ]]
     await _reply_or_edit(self, event, text, buttons=buttons, edit=edit)
+
+
+def _local_snapshot(owner, task):
+    base = owner.settings.download_dir
+    if base.is_symlink():
+        raise OSError("下载目录为符号链接，拒绝删除")
+    paths = [base / f"{task['id']}.part"]
+    if task.get("local_path"):
+        paths.append(Path(task["local_path"]))
+    result = {}
+    for raw in paths:
+        path = _validate_download_candidate(raw, base, "本地文件")
+        if path is None:
+            continue
+        if owner.db.local_path_shared(str(raw), task["id"]):
+            raise OSError("其他任务仍在使用此文件")
+        stat = path.stat()
+        if stat.st_nlink != 1:
+            raise OSError("文件存在多个链接")
+        result[path] = (stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)
+    return result
 
 
 def _validate_download_candidate(path: Path, download_dir: Path, label: str) -> Path | None:
@@ -288,6 +335,8 @@ async def _confirm_drop_local(
             )
             return
         try:
+            if _local_snapshot(self, claimed) != plan.get("identity"):
+                raise OSError("预览后的文件已经变化，请重新确认")
             local_raw = claimed.get("local_path")
             if local_raw:
                 local_shared = getattr(self.db, "local_path_shared", None)
@@ -516,7 +565,7 @@ async def _command_cancel(
             task_id = int(parts[1].lstrip("#"))
         except ValueError:
             task_id = None
-        if task_id is None or task_id <= 0:
+        if task_id is None or not 0 < task_id < 2**63:
             await event.reply("使用说明\n\n仅清失败本地：/cancel <任务编号> local")
             return
         if len(parts) == 3:
@@ -560,6 +609,15 @@ async def _cancel_task_command(
         return
     if drop_in_progress(task):
         await event.reply("本地副本正在归档。若清理中断，请重启 Bot 完成归档后重新查看任务。")
+        return
+    if task["sender_id"] != current_user(self.settings.allowed_user_id):
+        await event.reply("没有找到这个任务。")
+        return
+    if task.get("remote_temp_path") and self.db.staging_resume(task_id) and not needs_review(task):
+        await event.reply("暂存复验涉及已有远端文件，已保留原文件，请刷新任务详情核对。")
+        return
+    if task["state"] in RETAINED_FAILED_STATES and self.db.retention.pinned(task_id):
+        await event.reply("本地副本已设为永久保留，请先在任务详情中取消永久保留。")
         return
     if needs_review(task):
         extra = (
@@ -627,6 +685,14 @@ async def _cancel_task_command(
         )
         self.db.update(task_id, cancel_requested=0)
         return
+    from tg2cloud.domain.classification import check_scope
+    try:
+        check_scope(task, self.settings)
+        before = _local_snapshot(self, task)
+    except (ValueError, OSError):
+        _hold_cancel_conflict(self.db, task)
+        await event.reply("取消中止，保存目录已变化或本地文件不安全，未删除文件。")
+        return
     remote_paths = dict.fromkeys(
         str(task.get(key) or "")
         for key in ("remote_temp_path", "remote_final_path", "remote_path")
@@ -645,8 +711,8 @@ async def _cancel_task_command(
                 )
             )
             return
-        staging = STAGING_PATTERN.fullmatch(remote_path.rsplit("/", 1)[-1])
-        if not staging or int(staging[1]) != task_id:
+        staging = STAGING_PATTERN.fullmatch(remote_path)
+        if not staging or int(staging[1]) != task_id or remote_path == task.get("remote_final_path"):
             try:
                 exists = await self.rclone.exists(remote_path)
             except Exception as exc:  # noqa: BLE001 - fail closed on remote cleanup
@@ -688,34 +754,14 @@ async def _cancel_task_command(
                 )
             )
             return
-    local_path = Path(task["local_path"]) if task.get("local_path") else None
-    if local_path and local_path.exists():
-        try:
-            local_path.unlink()
-        except OSError as exc:
-            await event.reply(
-                self._format_operation_result(
-                    status="取消中止",
-                    operation="取消任务",
-                    note=f"无法安全删除本地文件：{exc}",
-                    task=task,
-                )
-            )
-            return
-    part = self.settings.download_dir / f"{task_id}.part"
-    if part.exists():
-        try:
-            part.unlink()
-        except OSError as exc:
-            await event.reply(
-                self._format_operation_result(
-                    status="取消中止",
-                    operation="取消任务",
-                    note=f"无法安全删除下载临时文件：{exc}",
-                    task=task,
-                )
-            )
-            return
+    try:
+        if _local_snapshot(self, task) != before:
+            raise OSError("本地文件已变化")
+        for path in before:
+            path.unlink()
+    except OSError:
+        await event.reply("取消中止，本地文件已变化或无法安全清理，请刷新任务详情。")
+        return
     self.db.transition(
         task_id,
         "cancelled",

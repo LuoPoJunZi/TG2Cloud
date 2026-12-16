@@ -202,11 +202,12 @@ async def callback(owner, event, actor, action, members, value):
     if receipt and receipt.message is not None and getattr(receipt.message, "id", None) == getattr(event, "message_id", None):
         receipt.message = None
     if action == "receipt-retry":
+        from tg2cloud.listening.management import batch_retry_blocker
         count = 0
         for tid, revision in value:
             task = owner.db.get(tid)
             if (tid in ids and task and task["sender_id"] == actor and task["state"] in FAILED_STATES
-                    and task["updated_at"] == revision and not task["cancel_requested"] and not needs_review(task)):
+                    and task["updated_at"] == revision and not batch_retry_blocker(owner, actor, task)):
                 count += int(owner._retry_task(task))
         await output(event, f"已重新排队 {count} 项，状态变化或不可重试的任务保持原样。",
                      [[token_button(owner, actor, "查看结果", ("receipt", members, 0))]])

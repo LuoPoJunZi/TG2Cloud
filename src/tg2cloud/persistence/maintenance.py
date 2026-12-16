@@ -67,7 +67,8 @@ def handle(connection, admin, request):
     policy = store.policy(admin)
     if action == "retention-save":
         return {"changed": store.save(admin, request["revision"], mode=request["mode"],
-                                      hours=request["hours"], notify=request["notify"])}
+                                      hours=request["hours"], notify=request["notify"],
+                                      review_auto=request.get("review_auto", False))}
     if action == "retention-history":
         return {"history": store.history(admin)}
     # Only persisted terminal failures are candidates. The worker and this process
@@ -78,9 +79,7 @@ def handle(connection, admin, request):
     copies = list(retention.copies(owner, now))
     if action == "retention-summary":
         level = retention.pressure(settings) if policy.mode == "smart" else ""
-        return {"policy": asdict(policy), "count": len(copies), "size": sum(c.size for c in copies),
-                "pinned": sum(c.blocked == "永久保留" for c in copies),
-                "due": sum(c.size for c in copies if retention.due(c, policy, level, now))}
+        return {"policy": asdict(policy), **retention.summary(copies, policy, level, now)}
     if action == "retention-files":
         offset = request["offset"]
         if type(offset) is not int or offset < 0:
@@ -96,14 +95,16 @@ def handle(connection, admin, request):
         return {"changed": store.protect(admin, request["id"], request["revision"], enabled)}
     if action not in ("retention-preview", "retention-clean"):
         raise ValueError("未知保留操作")
-    batch = [c for c in copies if not c.blocked][:retention.BATCH]
+    scope = request.get("scope", "normal")
+    batch = retention.preview(copies, scope)
     # Only the digest crosses the command line. Rebuild exact file identities
     # on confirmation; a changed preview cannot authorize replacement files.
-    token = hashlib.sha256(json.dumps([admin, policy.revision, [asdict(c) for c in batch]],
+    token = hashlib.sha256(json.dumps([admin, policy.revision, scope, [asdict(c) for c in batch]],
                                       sort_keys=True).encode()).hexdigest()
     if action == "retention-preview":
-        return {"token": token, "ids": [c.task_id for c in batch], "size": sum(c.size for c in batch)}
+        return {"token": token, "scope": scope, "ids": [c.task_id for c in batch],
+                "review": sum(c.category == "review" for c in batch), "size": sum(c.size for c in batch)}
     if not batch or token != request["token"]:
         return {"changed": False}
-    result = asyncio.run(retention.clean(owner, policy, confirmed=batch))
+    result = asyncio.run(retention.clean(owner, policy, confirmed=batch, scope=scope))
     return {"changed": True, "count": result.count, "size": result.size, "skipped": result.skipped}

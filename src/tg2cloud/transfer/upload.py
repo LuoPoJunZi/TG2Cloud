@@ -9,6 +9,7 @@ from tg2cloud.domain.actors import task_actor
 from tg2cloud.domain.errors import (
     STAGING_PATTERN,
     RemoteReviewRequired,
+    StagingReview,
     failure_kind,
     needs_review,
     safe_failure,
@@ -83,12 +84,12 @@ async def _select_staging_temp(
     base_temp: str,
     safe_name: str,
     recorded_temp: str,
+    *,
+    stream: bool = False,
 ) -> str:
-    if policy_for(service.settings).direct_final or not recorded_temp:
+    if policy_for(service.settings).direct_final:
         return base_temp
-    recorded_exists = await service.rclone.exists(recorded_temp)
-    if not recorded_exists and recorded_temp == base_temp:
-        return base_temp
+    recorded_exists = bool(recorded_temp) and (stream or await service.rclone.exists(recorded_temp))
     prefix = (
         base_temp[: -len(safe_name)]
         if base_temp.startswith(f".uploading-{task_id}-") and base_temp.endswith(safe_name)
@@ -105,6 +106,23 @@ async def _select_staging_temp(
     raise RemoteReviewRequired("远端同名暂存文件过多；保留现场等待核对")
 
 
+async def _written_size(service, path: str, expected: int, *, final: bool = False) -> int:
+    """Only replay metadata reads after a successful write, never PUT/MOVE."""
+    size = await service.rclone.remote_size(path)
+    if policy_for(service.settings).direct_final:
+        return size
+    for delay in (2, 5, 10):
+        if size == expected:
+            return size
+        if not 0 <= size < expected:
+            break
+        await asyncio.sleep(delay)
+        size = await service.rclone.remote_size(path)
+    if size != expected:
+        raise StagingReview("final" if final else "staging")
+    return size
+
+
 async def _hold_transfer_failure(self, task_id: int, exc: Exception, *, stream: bool = False) -> bool:
     kind = failure_kind(exc)
     if kind not in {"remote_conflict", "authentication", "permission", "rate_limited"}:
@@ -117,6 +135,14 @@ async def _hold_transfer_failure(self, task_id: int, exc: Exception, *, stream: 
     )
     await self._notify(f"⚠️ 任务 #{task_id} 需要处理\n{safe_failure(exc)}\n使用 /task {task_id} 查看详情。")
     return True
+
+
+def _local_identity(path):
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return None
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
 
 
 def _log_cleanup_failure(service, task_id: int, exc: OSError) -> None:
@@ -136,9 +162,23 @@ async def _complete_cloud_receive(
     current = self.db.get(task_id) or task
     temp = str(current.get("remote_temp_path") or "")
     if temp and temp != final_remote and await self.rclone.exists(temp):
+        if (not _owned_unprotected_staging(self, task_id, temp)
+                or await self.rclone.remote_size(temp) != int(task["file_size"])):
+            raise RemoteReviewRequired("改名后仍有状态异常的暂存文件")
         await self.rclone.remove(temp)
         if await self.rclone.exists(temp):
             raise RuntimeError("改名后临时文件仍存在；保留本地副本等待安全清理")
+    if local_path is not None and "_upload_identity" in task:
+        identity = _local_identity(local_path)
+        if identity is not None and (
+            identity != task["_upload_identity"] or identity[2] != task["file_size"]
+            or self.db.local_path_shared(str(local_path), task_id)
+        ):
+            self.db.transition(task_id, "verification_failed_retained", failure_kind="remote_conflict",
+                               error="REMOTE_REVIEW: 远端文件归属待核对；保留本地与远端文件",
+                               wait_reason="上传期间本地文件发生变化，未删除，请核对本地与远端副本",
+                               verification_method=None, verified_at=None)
+            return
     # Persist the verified remote result before deleting the local copy.
     # A restart between these operations can then resume cleanup without
     # re-uploading or creating a duplicate remote file.
@@ -210,11 +250,24 @@ async def _execute_upload_one(self, task_id: int) -> None:
                            wait_reason="需要人工核对原任务目标目录", verification_method=None, verified_at=None)
         return
     local_path = Path(task["local_path"]) if task.get("local_path") else None
+    if local_path and (self.settings.download_dir.is_symlink() or local_path.is_symlink()
+                       or local_path.parent.resolve() != self.settings.download_dir.resolve()
+                       or self.db.local_path_shared(str(local_path), task_id)):
+        failed = "verification_failed_retained" if task["state"] == "cleanup_pending" else "upload_failed_retained"
+        if not can_transition(task["state"], failed):
+            failed = "download_failed"
+        self.db.transition(task_id, failed, failure_kind="remote_conflict",
+                           error="REMOTE_REVIEW: 远端文件归属待核对；保留本地与远端文件",
+                           wait_reason="本地副本位置异常或被其他任务引用，请核对下载目录",
+                           verification_method=None, verified_at=None)
+        return
+    if local_path:
+        task["_upload_identity"] = _local_identity(local_path)
     if task.get("state") == "cleanup_pending":
         recorded_remote = str(task.get("remote_path") or "")
         try:
-            if (recorded_remote and await self.rclone.exists(recorded_remote)
-                    and await self.rclone.remote_size(recorded_remote) != int(task["file_size"])):
+            present = recorded_remote and await self.rclone.exists(recorded_remote)
+            if present and await self.rclone.remote_size(recorded_remote) != int(task["file_size"]):
                 self.db.transition(
                     task_id, "verification_failed_retained",
                     error=safe_failure(RemoteReviewRequired("changed after verification")),
@@ -222,12 +275,7 @@ async def _execute_upload_one(self, task_id: int) -> None:
                     wait_reason=None,
                 )
                 return
-            if (
-                recorded_remote
-                and await self.rclone.exists(recorded_remote)
-                and await self.rclone.remote_size(recorded_remote)
-                == int(task["file_size"])
-            ):
+            if present:
                 await self._complete_cloud_receive(
                     task_id, task, local_path, recorded_remote
                 )
@@ -277,7 +325,11 @@ async def _execute_upload_one(self, task_id: int) -> None:
             wait_reason=None,
             next_retry_at=0,
         )
-        task = self.db.get(task_id) or task
+        task = (self.db.get(task_id) or task) | {"_upload_identity": task["_upload_identity"]}
+    if (task.get("remote_temp_path") and self.db.staging_resume(task_id)
+            and (not self._local_complete(task) or self.settings.storage_backend != "clouddrive2")):
+        await self._hold_transfer_failure(task_id, RemoteReviewRequired("暂存复验条件已变化"))
+        return
     if local_path is None or not local_path.is_file():
         self.db.transition(
             task_id,
@@ -292,6 +344,9 @@ async def _execute_upload_one(self, task_id: int) -> None:
         )
         return
     actual_local_size = local_path.stat().st_size
+    if _local_identity(local_path) != task["_upload_identity"]:
+        await self._hold_transfer_failure(task_id, RemoteReviewRequired("本地副本已替换"))
+        return
     if actual_local_size != int(task["file_size"]):
         error = (
             f"本地文件大小错误：{actual_local_size} != {task['file_size']}"
@@ -334,6 +389,8 @@ async def _execute_upload_one(self, task_id: int) -> None:
                 wait_reason=None,
             )
             try:
+                if _local_identity(local_path) != task["_upload_identity"]:
+                    raise RemoteReviewRequired("本地副本发生变化")
                 if await self._resume_remote(task_id, task, local_path, safe_name):
                     return
                 current = self.db.get(task_id) or task
@@ -364,7 +421,7 @@ async def _execute_upload_one(self, task_id: int) -> None:
 
                 await self.rclone.upload(local_path, remote_write, progress=progress)
                 self.db.transition(task_id, "verifying")
-                remote_size = await self.rclone.remote_size(remote_write)
+                remote_size = await _written_size(self, remote_write, int(task["file_size"]))
                 if remote_size != int(task["file_size"]):
                     raise RemoteReviewRequired(
                         f"远端大小错误：{remote_size} != {task['file_size']}"

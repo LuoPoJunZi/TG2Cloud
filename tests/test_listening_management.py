@@ -91,6 +91,84 @@ class ManagementTests(unittest.IsolatedAsyncioTestCase):
         self.repo.change_source(self.admin, source["id"], source["revision"], enabled=True)
         return self.repo.source(self.admin, source["id"])
 
+    async def test_gap_center_legacy_status_and_paging(self):
+        for i in range(2, 10):
+            self.add_source(-1000-i)
+        self.repo.c.execute("UPDATE listener_sources SET gap=1")
+        e = self.e()
+        await planning.listening(self.owner, e)
+        self.capture(e)
+        self.assertIn("历史缺口 9", self.text)
+        self.assertIn("合成频道1001 · 启用", [b.text for row in self.rows for b in row])
+        await self.click("历史缺口")
+        await self.click("下一页")
+        await self.click("#9 合成频道1009")
+        self.assertIn("旧记录", self.text)
+        await self.click("已核对，清除提醒")
+        self.assertEqual(sum(s["gap"] for s in self.repo.sources(self.admin)), 8)
+        self.assertEqual(self.db.counts(), {})
+
+    def test_current_status_is_independent_of_gap(self):
+        now = time.time()
+        state = account.state(self.db)
+        for changes, label in [
+            ({"next_retry": now+30}, "重试中"),
+            ({"enabled": False, "status": "目录创建未完成"}, "待修复"),
+            ({"enabled": False, "status": "来源或附件读取被拒绝，已暂停"}, "权限异常"),
+            ({"enabled": False}, "暂停"), ({"polled_at": now-181}, "轮询延迟"),
+        ]:
+            self.assertEqual(planning.source_status(self.source | {"gap": 1} | changes, state, now), label)
+
+    async def test_resume_options_preserve_or_skip_cursor_without_dismissing_gap(self):
+        sid = self.source["id"]
+        for label, expected in (("接续上次进度", 10), ("从现在开始", 50)):
+            self.repo.c.execute("UPDATE listener_sources SET gap=1, cursor=10, enabled=0 WHERE id=?", (sid,))
+            self.listener.client.get_messages.return_value = [message(50)]
+            self.owner.rclone = NS(ensure_directory=AsyncMock())
+            e = self.e()
+            await planning.source_card(self.owner, e, sid)
+            self.capture(e)
+            await self.click("启用")
+            self.assertIn("跳过", self.text)
+            self.assertFalse(self.repo.source(self.admin, sid)["enabled"])
+            with patch("tg2cloud.listening.service.verified_chat", new=AsyncMock()):
+                await self.click(label)
+            row = self.repo.source(self.admin, sid)
+            self.assertEqual((row["enabled"], row["gap"], row["cursor"]), (1, 1, expected))
+
+    async def test_history_pages_continue_across_album_and_reject_stale_rules(self):
+        self.messages = [message(i, group=42 if 99 <= i <= 101 else None) for i in range(1, 104)]
+        sid = self.source["id"]
+        first = await management.history_preview(self.owner, self.admin, sid, 24)
+        self.assertEqual(first["checked"], 98)
+        second = await management.history_preview(self.owner, self.admin, sid, 24, first["more"])
+        self.assertEqual([c["item"]["message_id"] for c in second["candidates"]], list(range(99, 104)))
+        self.assertIsNone(second["more"])
+        self.assertEqual(self.repo.source(self.admin, sid)["cursor"], 0)
+        self.repo.change_source(self.admin, sid, self.source["revision"], enabled=True)
+        with self.assertRaises(PlanningError):
+            await management.history_preview(self.owner, self.admin, sid, 24, first["more"])
+
+    async def test_ack_history_gap_never_moves_or_clears_newer_cursor(self):
+        sid = self.source["id"]
+        rev = self.source["revision"]
+        self.repo.c.execute("UPDATE listener_sources SET gap=1, cursor=9 WHERE id=?", (sid,))
+        await listening_tools.callback(self.owner, self.e(), ("ack-gap", sid, rev, 8))
+        self.assertTrue(self.repo.source(self.admin, sid)["gap"])
+        await listening_tools.callback(self.owner, self.e(), ("ack-gap", sid, rev, 9))
+        current = self.repo.source(self.admin, sid)
+        self.assertFalse(current["gap"])
+        self.assertEqual(current["cursor"], 9)
+
+    async def test_bulk_retry_checks_account_and_enabled_without_network(self):
+        task = {"sender_id": self.admin, "read_identity": "listener:42", "source_id": self.source["id"],
+                "target_base": self.settings.cd2_target, "chat_id": self.source["chat"]}
+        self.assertFalse(management.batch_retry_blocker(self.owner, self.admin, task))
+        self.assertTrue(management.batch_retry_blocker(self.owner, self.admin, task | {"read_identity": "listener:9"}))
+        self.repo.change_source(self.admin, self.source["id"], self.source["revision"], enabled=False)
+        self.assertTrue(management.batch_retry_blocker(self.owner, self.admin, task))
+        self.listener.client.get_messages.assert_not_called()
+
     def e(self, button=None):
         e = event(self.admin)
         e.edit, e.respond, e.answer = AsyncMock(), AsyncMock(), AsyncMock()
@@ -176,6 +254,8 @@ class ManagementTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.repo.pending(self.admin), [])
         confirmation = await self.click("确认登记本页待确认计划")
         self.assertEqual(len(self.repo.pending(self.admin)), 5)
+        await self.click("查看下一批")
+        self.assertIn("#6 ", self.text)
         self.assertEqual(self.db.counts(), {})
         replay = self.e(confirmation)
         await planning.callback(self.owner, replay)

@@ -1238,6 +1238,12 @@ class UploadRecoveryTests(unittest.TestCase):
         def __init__(self, task: dict[str, object]):
             self.task = task
 
+        def local_path_shared(self, path, task_id):
+            return False  # This fixture contains exactly one task.
+
+        def remote_claimed(self, path, task_id):
+            return False
+
         def get(self, _: int) -> dict[str, object]:
             return dict(self.task)
 
@@ -1252,7 +1258,7 @@ class UploadRecoveryTests(unittest.TestCase):
         service = TransferService.__new__(TransferService)
         # Production task rows always include immutable sender ownership.
         task.setdefault("sender_id", 123)
-        service.settings = SimpleNamespace(max_retries=1)
+        service.settings = SimpleNamespace(max_retries=1, download_dir=Path(str(task["local_path"])).parent)
         service.db = UploadRecoveryTests.FakeDB(task)  # type: ignore[assignment]
         service.db.staging_name = lambda task_id, name: f".uploading-{task_id}-{name}"
         service._finalize_lock = asyncio.Lock()
@@ -1390,8 +1396,13 @@ class UploadRecoveryTests(unittest.TestCase):
             class FakeRclone:
                 def __init__(self) -> None:
                     self.removed: list[str] = []
+                    self.uploads = 0
+
+                async def exists(self, path: str) -> bool:
+                    return False
 
                 async def upload(self, *_: object, **__: object) -> None:
+                    self.uploads += 1
                     raise RuntimeError("simulated upload failure")
 
                 async def remove(self, remote: str) -> None:
@@ -1401,6 +1412,7 @@ class UploadRecoveryTests(unittest.TestCase):
             service.rclone = fake  # type: ignore[assignment]
             asyncio.run(service._upload_one(1))
             self.assertEqual(service.db.task["state"], "upload_failed_retained")
+            self.assertEqual(fake.uploads, 1)
             self.assertEqual(fake.removed, [])
             self.assertTrue(local.exists())
 

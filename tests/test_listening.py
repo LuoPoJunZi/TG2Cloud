@@ -1848,6 +1848,20 @@ class ListenerTests(unittest.IsolatedAsyncioTestCase):
             await self.listener._resolve(f"https://t.me/c/{channel}/15")
             self.assertEqual(self.checked.await_args.args[1], -(10**12 + channel))
 
+    async def test_limited_round_still_rotates_all_sources(self):
+        for n in range(2, 11):
+            self.another_source(-1000-n)
+        self.listener.download_limited()
+        with patch.object(self.listener, "poll", new=AsyncMock()) as poll:
+            for count in (4, 8, 12):
+                await self.listener._poll_sources()
+                self.assertEqual(poll.await_count, count)
+        self.assertEqual(len({c.args[0]["id"] for c in poll.await_args_list}), 10)
+        self.listener._slow_poll_until = 0
+        with patch.object(self.listener, "poll", new=AsyncMock()) as poll:
+            await self.listener._poll_sources()
+        self.assertEqual(poll.await_count, 8)
+
     async def test_gap_seeks_once_and_keeps_window_boundary_without_journaling_old_media(self):
         self.db._conn.execute("UPDATE listener_sources SET cursor=10,polled_at=?", (time.time() - 8 * 3600,))
         self.listener.client.get_messages.return_value = [message(500)]
@@ -1880,6 +1894,15 @@ class ListenerTests(unittest.IsolatedAsyncioTestCase):
         row = self.repo.source(self.admin, self.source["id"])
         self.assertTrue(row["gap"])
         self.assertIn("缺口", row["status"])
+        record = self.listener.inbox.gap_record(row["id"])
+        self.assertEqual(record["count"], 1)
+        self.assertGreaterEqual(record["recovered"], record["detected"])
+        self.assertGreater(record["detected"] - record["last"], 6 * 3600)
+        await self.listener.poll(row)
+        self.assertEqual(self.listener.inbox.gap_record(row["id"]), record)
+        self.db._conn.execute("UPDATE listener_sources SET polled_at=?", (time.time() - 8 * 3600,))
+        await self.listener.poll(self.repo.source(self.admin, row["id"]))
+        self.assertEqual(self.listener.inbox.gap_record(row["id"])["count"], 2)
 
     async def test_declared_batch_name_and_directory_edits(self):
         self.repo.set_directory(self.admin, "课程", "课程/光学", [])

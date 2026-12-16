@@ -110,11 +110,11 @@ def listener_line(value):
         "healthy": "正常",
         "cooldown": "冷却中",
         "stale": "循环或来源轮询未及时更新",
-        "partial": "部分来源待重试或存在补拉缺口",
+        "partial": "部分来源待重试" if value["retrying_sources"] else "当前轮询正常",
     }
     line = "个人监听：" + labels[value["state"]]
     if value["enabled"]:
-        line += f"；启用来源 {value['sources']}，轮询过期 {value['stale_sources']}，缺口 {value['gap_sources']}"
+        line += f"；启用来源 {value['sources']}，轮询过期 {value['stale_sources']}，历史缺口 {value['gap_sources']}"
         if value["cooldown_seconds"]:
             line += f"；冷却剩余 {value['cooldown_seconds']} 秒"
     return line

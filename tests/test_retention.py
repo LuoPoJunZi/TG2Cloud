@@ -59,6 +59,169 @@ class RetentionTests(unittest.IsolatedAsyncioTestCase):
     def disk(self, free):
         return NS(free=free, total=1000)
 
+    def review_policy(self, hours=24):
+        store = self.db.retention
+        self.assertTrue(store.save(self.actor, store.policy(self.actor).revision, mode="smart", hours=hours,
+                                   notify=True, review_auto=True))
+        return store.policy(self.actor)
+
+    async def test_review_opt_in_is_separate_persistent_and_legacy_readable(self):
+        import json
+        policy = self.configure("smart")
+        self.assertFalse(policy.review_auto)
+        policy = self.review_policy()
+        with self.assertRaises(ValueError):
+            self.db.retention.save(self.actor, policy.revision, mode="timed", hours=24, notify=True, review_auto=True)
+        reopened = TaskDB(self.db.path)
+        self.addCleanup(reopened.close)
+        self.assertEqual(reopened.retention.policy(self.actor), policy)
+        self.assertFalse(reopened.retention.policy(321).review_auto)
+        key = f"retention.v1:{self.actor}"
+        row = self.db._conn.execute("SELECT value FROM service_meta WHERE key=?", (key,)).fetchone()
+        settings = json.loads(row[0])
+        self.assertEqual(set(settings), {"mode", "revision", "hours", "notify"})
+        settings["revision"] = "legacy"
+        self.db._conn.execute("UPDATE service_meta SET value=? WHERE key=?", (json.dumps(settings), key))
+        self.assertFalse(reopened.retention.policy(self.actor).review_auto)
+
+    async def test_review_age_not_shortened_by_low_space_or_normal_deadline(self):
+        for hours, threshold in ((24, 72), (108, 108)):
+            policy = self.review_policy(hours)
+            _, old = self.add(threshold, failure_kind="remote_conflict")
+            _, young = self.add(threshold - 1, error="MOVE_UNCERTAIN: fixture")
+            _, normal = self.add(2)
+            with patch.object(retention.shutil, "disk_usage", return_value=self.disk(10)):
+                result = await retention.clean(self.owner, policy, now=self.now)
+            self.assertEqual(result.count, 2)
+            self.assertFalse(old.exists())
+            self.assertTrue(young.exists())
+            self.assertFalse(normal.exists())
+            self.assertIn("review_due", result.reasons)
+        self.owner.rclone.remove.assert_not_awaited()
+        self.owner.rclone.exists.assert_not_awaited()
+
+    async def test_force_requires_correct_scope_and_keeps_remote_references(self):
+        policy = self.configure("manual")
+        tid, path = self.add(1, failure_kind="remote_conflict", remote_final_path="target.bin",
+                             remote_temp_path=".uploading-1-temp.bin", remote_path="legacy.bin")
+        _, verification = self.add(1, state="verification_failed_retained")
+        _, normal = self.add(1)
+        copies = list(retention.copies(self.owner, self.now))
+        review = retention.preview(copies, "review")
+        self.assertEqual(len(review), 2)
+        self.assertEqual((await retention.clean(self.owner, policy, confirmed=review)).count, 0)
+        result = await retention.clean(self.owner, policy, confirmed=review, scope="review")
+        self.assertEqual((result.count, result.size), (2, 8))
+        self.assertTrue(normal.exists())
+        self.assertFalse(path.exists() or verification.exists())
+        self.assertEqual(self.db.get(tid)["state"], "cancelled")
+        for remote in ("target.bin", ".uploading-1-temp.bin", "legacy.bin"):
+            self.assertTrue(self.db.protected_remote(remote))
+        self.assertEqual(self.db.retention.history(self.actor)[0][2]["reason"], "review_now")
+        self.owner.rclone.remove.assert_not_awaited()
+        self.owner.rclone.exists.assert_not_awaited()
+
+    async def test_review_claim_rechecks_age_opt_in_and_policy_revision(self):
+        tid, path = self.add(2, failure_kind="remote_conflict")
+        def claim(policy, reason):
+            return self.db.claim_drop_retained_local(tid, sender_id=self.actor,
+                expected_updated_at=self.db.get(tid)["updated_at"], cleanup_reason=reason, policy_revision=policy.revision)
+        self.assertIsNone(claim(self.configure(), "review_due"))
+        enabled = self.review_policy()
+        self.assertIsNone(claim(enabled, "now"))
+        self.assertIsNone(claim(enabled, "review_due"))
+        self.configure("manual")
+        self.assertIsNone(claim(enabled, "review_now"))
+        self.assertTrue(path.exists())
+
+    async def test_protected_copies_never_enter_all_including_changed_pin_and_replacement(self):
+        policy = self.review_policy()
+        tid, pinned = self.add(100, failure_kind="remote_conflict")
+        busy, active = self.add(100, failure_kind="remote_conflict")
+        self.owner.upload_tasks[busy] = object()
+        _, retry = self.add(100, failure_kind="remote_conflict", next_retry_at=self.now + 1000)
+        _, member = self.add(100, sender=99, failure_kind="remote_conflict")
+        _, replaced = self.add(100, failure_kind="remote_conflict")
+        _, cancel = self.add(100, cancel_requested=1)
+        items = retention.preview(retention.copies(self.owner, self.now), "all")
+        self.assertEqual(len(items), 2)
+        self.assertTrue(self.db.retention.protect(self.actor, tid, self.db.get(tid)["updated_at"], True))
+        replaced.write_bytes(b"replacement")
+        result = await retention.clean(self.owner, policy, confirmed=items, scope="all")
+        self.assertEqual(result.count, 0)
+        self.assertTrue(all(p.exists() for p in (pinned, active, retry, member, replaced, cancel)))
+        self.assertIsNone(self.db.claim_drop_retained_local(tid, sender_id=self.actor,
+                          expected_updated_at=self.db.get(tid)["updated_at"]))
+
+    async def test_review_interrupted_after_unlink_preserves_history_on_restart(self):
+        policy = self.review_policy()
+        tid, path = self.add(80, remote_final_path="keep.bin")
+        with patch.object(self.db, "finish_drop_retained_local", side_effect=sqlite3.OperationalError("fixture")):
+            result = await retention.clean(self.owner, policy, now=self.now)
+        self.assertEqual(result.skipped, 1)
+        self.assertFalse(path.exists())
+        self.assertTrue(self.db.get(tid)["cancel_requested"])
+        self.db.recover(self.settings.download_dir)
+        self.assertEqual(self.db.get(tid)["state"], "cancelled")
+        self.assertTrue(self.db.protected_remote("keep.bin"))
+        self.assertEqual(self.db.retention.history(self.actor)[0][2]["reason"], "review_due")
+
+    async def test_bot_explicit_confirmation_for_review_and_one_use(self):
+        _, pending = self.add(1, failure_kind="remote_conflict")
+        _, normal = self.add(1)
+        e = NS(reply=AsyncMock())
+        await ui.home(self.owner, e)
+        self.assertIn("待核对：1 项", e.reply.await_args.args[0])
+        scopes = await self.click(e.reply.await_args.kwargs["buttons"], "立即清理")
+        preview = await self.click(scopes.edit.await_args.kwargs["buttons"], "待核对副本")
+        self.assertIn("唯一副本", preview.edit.await_args.args[0])
+        self.assertNotIn("example.bin", preview.edit.await_args.args[0])
+        buttons = preview.edit.await_args.kwargs["buttons"]
+        denied = await self.click(buttons, "确认放弃本地副本", actor=99)
+        self.assertTrue(denied.answer.await_args.kwargs["alert"])
+        self.assertTrue(pending.exists())
+        await self.click(buttons, "确认放弃本地副本")
+        self.assertFalse(pending.exists())
+        self.assertTrue(normal.exists())
+        repeated = await self.click(buttons, "确认放弃本地副本")
+        self.assertTrue(repeated.answer.await_args.kwargs["alert"])
+
+    async def test_bot_switch_to_timed_revokes_review_opt_in(self):
+        self.configure()
+        e = NS(reply=AsyncMock())
+        await ui.home(self.owner, e)
+        rows = e.reply.await_args.kwargs["buttons"]
+
+        async def choose(label):
+            nonlocal rows
+            reply = await self.click(rows, label)
+            rows = reply.edit.await_args.kwargs["buttons"]
+            return reply.edit.await_args.args[0]
+
+        await choose("清理模式")
+        self.assertIn("72 小时", await choose("开启待核对副本自动清理"))
+        self.assertFalse(self.db.retention.policy(self.actor).review_auto)
+        await choose("确认启用")
+        self.assertTrue(self.db.retention.policy(self.actor).review_auto)
+        await choose("清理模式")
+        await choose("定时清理")
+        await choose("确认启用")
+        self.assertFalse(self.db.retention.policy(self.actor).review_auto)
+
+    async def test_pinned_copy_cannot_be_dropped_via_task_or_legacy_cancel(self):
+        tid, path = self.add()
+        self.assertTrue(self.db.retention.protect(self.actor, tid, self.db.get(tid)["updated_at"], True))
+        labels = [btn.text for row in self.owner._task_buttons(self.db.get(tid)) for btn in row]
+        self.assertIn("取消永久保留", labels)
+        self.assertNotIn("放弃本地副本", labels)
+        self.assertNotIn("取消任务", labels)
+        for args in (["/cancel", str(tid)], ["/cancel", str(tid), "local"]):
+            reply = AsyncMock()
+            await self.owner._command_cancel(NS(reply=reply), args)
+            self.assertIn("永久保留", reply.await_args.args[0])
+            self.assertTrue(path.exists())
+            self.assertFalse(self.db.get(tid)["cancel_requested"])
+
     async def test_default_manual_and_policy_survive_restart(self):
         _, path = self.add(hours=100)
         self.assertEqual(self.db.retention.policy(self.actor), Policy())
@@ -153,6 +316,18 @@ class RetentionTests(unittest.IsolatedAsyncioTestCase):
         result = await retention.clean(self.owner, policy, now=self.now)
         self.assertEqual((result.count, result.size), (1, 2))
         self.assertFalse(path.exists())
+
+    async def test_manual_batch_reports_remaining_when_interrupted(self):
+        items = [self.add() for _ in range(12)]
+        policy = self.configure("manual")
+        batch = retention.preview(retention.copies(self.owner, self.now), "normal")
+        with patch.object(self.db, "claim_drop_retained_local", side_effect=sqlite3.OperationalError()):
+            result = await retention.clean(self.owner, policy, confirmed=batch)
+        self.assertEqual((result.count, result.skipped), (0, 12))
+        with patch("tg2cloud.transfer.retention.asyncio.sleep", new=AsyncMock(side_effect=lambda _: self.configure("smart"))):
+            result = await retention.clean(self.owner, policy, confirmed=batch)
+        self.assertEqual((result.count, result.skipped), (10, 2))
+        self.assertEqual(sum(path.exists() for _, path in items), 2)
 
     async def test_changed_revision_replacement_and_shared_paths_are_skipped(self):
         policy = self.configure("timed")

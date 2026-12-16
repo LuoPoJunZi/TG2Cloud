@@ -4,7 +4,14 @@ from pathlib import Path
 from typing import Any
 
 from tg2cloud.domain.actors import current_user
-from tg2cloud.domain.errors import STAGING_PATTERN, RemoteReviewRequired, needs_review
+from tg2cloud.domain.errors import (
+    STAGING_PATTERN,
+    DownloadStalledError,
+    RemoteReviewRequired,
+    SourceTemporaryError,
+    StagingReview,
+    needs_review,
+)
 from tg2cloud.domain.states import FAILED_STATES
 from tg2cloud.persistence.retention import drop_in_progress
 from tg2cloud.storage.policies import policy_for
@@ -37,27 +44,42 @@ async def _resume_remote(
     temp = str(current.get("remote_temp_path") or
                (legacy if legacy.startswith(".uploading-") else ""))
     if final and await self.rclone.exists(final):
+        if self.db.remote_claimed(final, task_id):
+            raise RemoteReviewRequired("正式路径受保护或已被其他任务占用")
         if await self.rclone.remote_size(final) != int(task["file_size"]):
             raise RemoteReviewRequired("记录的正式文件大小不符；停止覆盖并保留本地数据")
         await self._complete_cloud_receive(task_id, task, local_path, final)
         return True
+    resume_only = bool(temp and self.db.staging_resume(task_id))
     if temp and await self.rclone.exists(temp):
         policy = policy_for(self.settings)
         if not policy.allow_legacy_temp_resume:
             raise RemoteReviewRequired(
                 "检测到旧版 OpenList 临时文件；不会自动改名或覆盖，请先人工核对"
             )
-        if await self.rclone.remote_size(temp) == int(task["file_size"]):
+        if not _owned_unprotected_staging(self, task_id, temp):
+            raise RemoteReviewRequired("临时文件归属待核对")
+        size = await self.rclone.remote_size(temp)
+        if size == int(task["file_size"]):
+            if current["state"] == "streaming" and current.get("error"):
+                raise RemoteReviewRequired("中断后暂存等大，需确认后继续")
             await self._finalize_stream_remote(task_id, task, temp, safe_name, local_path)
             return True
+        if resume_only:
+            raise StagingReview("staging")
         if (
-            local_path is not None
+            (local_path is not None or (
+                current.get("state") == "streaming" and current.get("remote_temp_path") == temp
+                and current.get("error") in (str(DownloadStalledError()), *SourceTemporaryError.MESSAGES.values())
+                and 0 <= size < int(task["file_size"])
+            ))
             and not final
             and not policy.direct_final
-            and _owned_unprotected_staging(self, task_id, temp)
         ):
             return False
         raise RemoteReviewRequired("远端临时文件不完整；保留现场，请确认换名重传")
+    if resume_only:
+        raise RemoteReviewRequired("待复验的临时文件已变化，停止恢复")
     return False
 
 def _local_complete(self, task: dict[str, Any]) -> bool:
@@ -65,7 +87,7 @@ def _local_complete(self, task: dict[str, Any]) -> bool:
         return False
     path = Path(task["local_path"])
     try:
-        return (path.resolve().is_relative_to(self.settings.download_dir.resolve())
+        return (not self.settings.download_dir.is_symlink() and path.parent.resolve() == self.settings.download_dir.resolve()
                 and not path.is_symlink() and path.is_file()
                 and not path.name.endswith(".part") and path.stat().st_size == task["file_size"])
     except OSError:

@@ -8,13 +8,13 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from tg2cloud.domain.errors import STAGING_PATTERN, needs_review
 from tg2cloud.domain.naming import safe_file_name
-from tg2cloud.persistence.retention import Policy
+from tg2cloud.persistence.retention import REVIEW_REASONS, Policy, review_reason
 from tg2cloud.transfer.actions import _validate_download_candidate
 
 INTERVAL = 30 * 60
 BATCH = 50
+SCOPES = {"normal": "普通失败副本", "review": "待核对副本", "all": "全部可释放副本"}
 
 
 @dataclass(frozen=True)
@@ -27,6 +27,43 @@ class Copy:
     identity: tuple
     blocked: str
 
+    @property
+    def category(self):
+        if not self.blocked:
+            return "normal"
+        if self.blocked in REVIEW_REASONS:
+            return "review"
+        return "pinned" if self.blocked == "永久保留" else "busy"
+
+
+def selected(item, scope):
+    return item.category in {"normal", "review"} and (scope == "all" or item.category == scope)
+
+
+def preview(items, scope):
+    if scope not in SCOPES:
+        raise ValueError("清理范围无效")
+    batch = []
+    for item in items:
+        if selected(item, scope):
+            batch.append(item)
+            if len(batch) >= BATCH:
+                break
+    return tuple(batch)
+
+
+def summary(items, policy, level, now):
+    groups = {key: {"count": 0, "size": 0} for key in ("normal", "review", "busy", "pinned")}
+    expired = 0
+    for item in items:
+        group = groups[item.category]
+        group["count"] += 1
+        group["size"] += item.size
+        if due(item, policy, level, now):
+            expired += item.size
+    return {"count": sum(g["count"] for g in groups.values()), "size": sum(g["size"] for g in groups.values()),
+            "due": expired, "groups": groups, "pinned": groups["pinned"]["count"]}
+
 
 def pressure(settings):
     usage = shutil.disk_usage(settings.download_dir)
@@ -38,9 +75,13 @@ def pressure(settings):
 
 
 def due(copy: Copy, policy: Policy, level: str, now: float) -> str:
-    if copy.blocked or policy.mode == "manual":
+    if policy.mode == "manual":
         return ""
     age = now - copy.failed_at
+    if copy.category == "review":
+        return "review_due" if policy.review_auto and age >= policy.review_hours * 3600 else ""
+    if copy.blocked:
+        return ""
     if age >= policy.hours * 3600:
         return "expired"
     if policy.mode == "smart":
@@ -61,19 +102,7 @@ def _blocked(owner, task, size, now):
         return "永久保留"
     if task["cancel_requested"] or task["next_retry_at"] > now or _busy(owner, task["id"]):
         return "处理中或等待重试"
-    if needs_review(task) or task["remote_final_path"]:
-        return "远端待核对"
-    for key in ("remote_path", "remote_temp_path"):
-        path = task[key]
-        if path:
-            match = STAGING_PATTERN.fullmatch(path)
-            if not match or int(match[1]) != task["id"]:
-                return "远端待核对"
-    if task["state"] == "verification_failed_retained" and (
-        size == task["file_size"] or not (task["error"] or "").startswith("本地文件大小错误：")
-    ):
-        return "校验结果待核对"
-    return ""
+    return review_reason(task, size)
 
 
 def _file(owner, task):
@@ -113,6 +142,7 @@ def _remove(owner, copy, policy, reason):
     task = db.claim_drop_retained_local(
         copy.task_id, sender_id=actor, expected_updated_at=copy.revision,
         cleanup_reason=reason, policy_revision=policy.revision,
+        local_size=copy.size,
     )
     if not task:
         return False
@@ -138,7 +168,7 @@ class Result:
     reasons: tuple[str, ...] = ()
 
 
-async def clean(owner, policy: Policy, *, confirmed=None, now=None) -> Result:
+async def clean(owner, policy: Policy, *, confirmed=None, scope="normal", now=None) -> Result:
     """A manual run may only consume the exact copies in the confirmed preview."""
     result = Result()
     if confirmed is None and policy.mode == "manual":
@@ -151,16 +181,23 @@ async def clean(owner, policy: Policy, *, confirmed=None, now=None) -> Result:
         if index and index % 10 == 0:
             await asyncio.sleep(0)
             if owner.db.retention.policy(owner.settings.allowed_user_id) != policy:
+                if confirmed is not None:
+                    result.skipped += len(confirmed) - index
                 break
-        if copy.blocked:
-            continue
         if confirmed is not None:
-            reason = "now"
+            if scope not in SCOPES or not selected(copy, scope):
+                continue
+            reason = "review_now" if copy.category == "review" else "now"
+        elif copy.blocked:
+            # A protected or not-yet-due review must not hide younger ordinary failures.
+            reason = due(copy, policy, "", now)
+            if not reason:
+                continue
         else:
             level = pressure(owner.settings) if policy.mode == "smart" else ""
             reason = due(copy, policy, level, now)
             if not reason:
-                # The remaining copies are younger. No need to scan them after recovery.
+                # Review copies never have a shorter deadline than ordinary ones.
                 break
         try:
             if not _remove(owner, copy, policy, reason):
@@ -172,7 +209,7 @@ async def clean(owner, policy: Policy, *, confirmed=None, now=None) -> Result:
             continue
         except sqlite3.Error:
             owner.log.warning("保留清理 #%s 数据库写入未完成，请检查磁盘和任务状态", copy.task_id)
-            result.skipped += 1
+            result.skipped += len(confirmed) - index if confirmed is not None else 1
             break
         result.count += 1
         result.size += copy.size

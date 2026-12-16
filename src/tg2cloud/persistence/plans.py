@@ -388,10 +388,11 @@ class Plans:
                 if type(cursor) is not int or cursor < 0:
                     raise PlanningError("接收进度无效")
                 self.c.execute(
-                    "UPDATE listener_sources SET cursor=?,gap=0,polled_at=? WHERE id=?",
+                    "UPDATE listener_sources SET cursor=?,polled_at=? WHERE id=?",
                     (cursor, time.time(), source_id),
                 )
             if delete:
+                self.c.execute("DELETE FROM service_meta WHERE key=?", (f"listener.gap:{source_id}",))
                 self.c.execute("DELETE FROM service_meta WHERE key=?", (f"source.note:{source_id}",))
                 enabled = False
                 self.c.execute(

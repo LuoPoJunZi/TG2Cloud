@@ -261,11 +261,63 @@ async def task_filter(owner, event, actor, page, label="", cursors=()):
         nav.append(token_button(owner, actor, "下一页", ("task-filter", page, label, (*cursors, tasks[-1]["id"]))))
     if nav:
         rows.append(nav)
+    if label in {"转存失败", "下载失败"} and tasks:
+        rows.append([token_button(owner, actor, "预览归档来源不可读任务", ("source-archive", page))])
     rows.append([token_button(owner, actor, "重新筛选", ("task-filter", page)),
                  Button.inline("返回最近任务", data=f"queue:{page}".encode())])
     context = owner._wait_context(tasks)
     body = "\n\n".join(owner._format_queue_task(t, context=context) for t in tasks)
     await output(event, f"{label} · 第 {len(cursors) + 1} 页\n\n" + (body or "暂无匹配任务。"), rows)
+
+
+async def check_staging(owner, event, actor, tid, revision, confirm=False):
+    from tg2cloud.domain.classification import check_scope
+    from tg2cloud.domain.errors import needs_review
+    from tg2cloud.domain.states import FAILED_STATES
+    from tg2cloud.transfer.recovery import _owned_unprotected_staging
+
+    task = owner.db.get(tid)
+    if (not task or task["sender_id"] != actor or task["updated_at"] != revision
+            or owner.settings.storage_backend != "clouddrive2" or not needs_review(task)
+            or task["state"] not in FAILED_STATES or task["cancel_requested"]
+            or task.get("remote_final_path") or task.get("target_base") != owner.settings.cd2_target):
+        raise PlanningError("暂存记录或保存目录已变化，请重新打开任务。")
+    path = task.get("remote_temp_path") or ""
+    if task.get("read_identity", "bot") != "bot":
+        from tg2cloud.listening.management import live
+        source = live(owner, actor, task["source_id"])
+        client = owner.listener.client
+        if task["read_identity"] != f"listener:{source['account']}" or task["chat_id"] != source["chat"]:
+            raise PlanningError("监听账号或来源已变化。")
+    if not _owned_unprotected_staging(owner, tid, path) or task.get("remote_path") not in (None, "", path):
+        raise PlanningError("暂存归属无法确认，请手动核对。")
+    try:
+        check_scope(task, owner.settings)
+        size = await owner.rclone.remote_size(path) if await owner.rclone.exists(path) else None
+    except (RuntimeError, OSError, ValueError):
+        raise PlanningError("暂存大小查询失败，请检查网关后重试。") from None
+    if task.get("read_identity", "bot") != "bot":
+        live(owner, actor, task["source_id"], source["revision"], client)
+    if (owner.db.get(tid) or {}).get("updated_at") != revision:
+        raise PlanningError("查询期间任务已变化，请刷新详情。")
+    buttons = [[Button.inline("返回详情", data=f"task:view:{tid}".encode())]]
+    if size is None:
+        text = "未找到原暂存文件。若已手动移动，请先核对目标目录，避免重复转存。"
+    elif size != task["file_size"] or size <= 0:
+        text = f"暂存 {format_bytes(size)}，预期 {format_bytes(task['file_size'])}。大小不符，不移动。"
+    elif not owner._local_complete(task) and (task.get("local_path") or task["transfer_mode"] != "stream"):
+        text = "本地副本状态异常，请单独核对。"
+    elif not confirm:
+        text = (f"任务 #{tid} 暂存与预期等大（{size} 字节），未校验内容。\n"
+                "确认后将复验并移至原计划目录，遇到同名文件会另取名称。请先排除手动移动或重复保存。")
+        buttons.insert(0, [token_button(owner, actor, "确认复验并归档", ("check-staging", tid, revision, True))])
+    else:
+        if (tid in owner.download_tasks or tid in owner.upload_tasks or tid in getattr(owner, "_cancelling", set())
+                or not owner.db.requeue(tid, sender_id=actor, expected_updated_at=revision,
+                                        local_complete=owner._local_complete(task), reuse_staging=path)):
+            raise PlanningError("任务或配额已变化，请刷新详情。")
+        text = "已加入暂存复验队列，结果以任务详情为准。"
+    await output(event, text, buttons)
 
 
 async def settings(owner, event, notice=""):
@@ -308,6 +360,21 @@ async def settings(owner, event, notice=""):
 SOURCE_PAGE_SIZE = 8
 
 
+def source_status(source, account_state, now):
+    detail = source["status"]
+    if "目录创建未完成" in detail or "配置无效" in detail:
+        return "待修复"
+    if not source["enabled"]:
+        return "权限异常" if "拒绝" in detail or "无法解析" in detail else "暂停"
+    if not account_state["enabled"] or source["account"] != account_state.get("account"):
+        return "账号不可用"
+    if source["next_retry"] > now:
+        return "重试中"
+    if source["polled_at"] and now - source["polled_at"] > 180:
+        return "轮询延迟"
+    return "启用"
+
+
 async def listening(owner, event, page=None, query=None):
     actor = current_user(owner.settings.allowed_user_id)
     owner.listener.require_admin(actor)
@@ -317,6 +384,8 @@ async def listening(owner, event, page=None, query=None):
     notes = repo.source_notes(actor)
     query = _navigation.get().source_query if query is None else query
     total = len(sources)
+    gaps = sum(bool(s["gap"]) for s in sources)
+    now = time.time()
     if query:
         keyword = rules.norm(query)
         sources = [s for s in sources if any(keyword in rules.norm(field) for field in
@@ -325,6 +394,10 @@ async def listening(owner, event, page=None, query=None):
     page = min(_navigation.get().source_page if page is None else page, pages - 1)
     active = sum(bool(s["enabled"]) for s in sources)
     text = "监听管理（仅管理员）\n\n账号：" + value["status"]
+    if value.get("cooldown_until", 0) > now:
+        text += f"（约 {int(value['cooldown_until'] - now) + 1} 秒后自动重试）"
+    if gaps:
+        text += f"\n历史缺口 {gaps} 个来源，可能有遗漏"
     rows = []
     if value.get("account"):
         enabled = value["enabled"]
@@ -343,14 +416,15 @@ async def listening(owner, event, page=None, query=None):
                      token_button(owner, actor, "全部来源", ("listen", 0, ""), source_query="")])
     elif total:
         rows[-1].append(token_button(owner, actor, "搜索来源", ("search-source",), source_page=page))
+    if gaps:
+        rows.append([token_button(owner, actor, "历史缺口", ("listen-tool", "gaps", 0), source_page=page)])
     if sources:
         text += f"\n来源 {len(sources)} 个 · 启用 {active} · 暂停 {len(sources) - active}"
         if pages > 1:
             text += f"\n第 {page + 1} / {pages} 页"
         start = page * SOURCE_PAGE_SIZE
         for source in sources[start:start + SOURCE_PAGE_SIZE]:
-            issue = source["gap"] or source["next_retry"] > time.time() or "目录创建未完成" in source["status"]
-            status = "待检查" if issue else "启用" if source["enabled"] else "暂停"
+            status = source_status(source, value, now)
             rows.append([token_button(owner, actor, notes.get(source["id"], source["title"])[:30] + " · " + status,
                                       ("source", source["id"]), source_page=page, source_query=query)])
         nav = []
@@ -397,7 +471,7 @@ async def source_card(owner, event, source_id, notice=""):
                 owner,
                 actor,
                 "暂停" if s["enabled"] else "启用",
-                ("source-enable", sid, rev, not s["enabled"]),
+                ("source-enable", sid, rev, False) if s["enabled"] else ("resume-options", sid, rev),
             ),
             token_button(owner, actor, "测试规则", ("test", sid)),
         ],
@@ -414,6 +488,8 @@ async def source_card(owner, event, source_id, notice=""):
                  token_button(owner, actor, "失败恢复", ("listen-tool", "failures", sid))],
                 [token_button(owner, actor, "历史补拉", ("listen-tool", "history", sid)),
                  token_button(owner, actor, "修改备注" if note else "设置备注", ("note-source", sid, rev, note))]]
+    if s["gap"]:
+        buttons.append([token_button(owner, actor, "核对历史缺口", ("listen-tool", "gap", sid))])
     if "目录创建未完成" in s["status"]:
         buttons.append([token_button(owner, actor, "重试创建目录", ("source-directory-retry", sid, rev))])
     buttons.append([token_button(owner, actor, "命名规则历史与撤销", ("history", sid))])
@@ -434,7 +510,10 @@ async def source_card(owner, event, source_id, notice=""):
     await output(
         event,
         (notice + "\n\n" if notice else "") + f"来源 #{sid}：{s['title']}" + (f"\n备注：{note}" if note else "")
-        + f"\n启用从当前时点开始，暂停期间不补抓；重启补拉最多 6 小时。\n状态：{s['status']}\n规则版本：{rev}\n模式：{'确认后转存' if s['config']['confirmation'] else '自动转存'}"
+        + f"\n状态：{source_status(s, account.state(owner.db), time.time())}"
+        + (" · 历史缺口待核对" if s["gap"] else "")
+        + ("\n" + s["status"] if "缺口" not in s["status"] and s["status"] not in {"正常监听", "暂停"} else "")
+        + f"\n规则版本：{rev}\n模式：{'确认后转存' if s['config']['confirmation'] else '自动转存'}"
         f"\n目录：{description(s['config'])}\n视频保存预览：{directory_preview}\n"
         + rule_summary(s['config']['rules'], compact=True) + "\n命名：" + MODES[s['config']['profile']['mode']]
         + ("\n" + wait_summary if wait_summary else "")
@@ -530,6 +609,7 @@ async def _dispatch(owner, event, actor, command):
             "account",
             "source",
             "source-enable",
+            "resume-options", "resume-cursor",
             "bulk-enable", "note-source", "search-source",
             "test",
             "test-results",
@@ -549,6 +629,25 @@ async def _dispatch(owner, event, actor, command):
             interactions(owner).pop(actor, None)
         if action == "task-filter":
             await task_filter(owner, event, actor, *args)
+        elif action == "check-staging":
+            await check_staging(owner, event, actor, *args)
+        elif action == "source-archive":
+            candidates = owner.db.list_cleanable_download_failures(sender_id=actor, source_only=True)
+            snapshots = [(t["id"], t["updated_at"]) for t in candidates]
+            rows = [[token_button(owner, actor, "返回筛选", ("task-filter", args[0]))]]
+            if snapshots:
+                rows.insert(0, [token_button(owner, actor, "确认归档", ("source-archive-confirm", snapshots))])
+            await output(event, f"可归档来源不可读任务 {len(snapshots)} 项（所有来源，最多 100 项）。"
+                         "\n仅归档无本地副本及远端记录的失败任务，保留历史，不删除文件。\n"
+                         + "、".join(f"#{tid}" for tid, _ in snapshots), rows)
+        elif action == "source-archive-confirm":
+            count = 0
+            for tid, updated in args[0]:
+                if tid in owner.download_tasks or tid in owner.upload_tasks or tid in getattr(owner, "_cancelling", set()):
+                    continue
+                count += int(owner.db.cancel_clean_download_failure(tid, sender_id=actor, expected_updated_at=updated))
+            await output(event, f"已归档 {count} 项，跳过 {len(args[0]) - count} 项，文件未改动。",
+                         [[token_button(owner, actor, "返回筛选", ("task-filter", 1))]])
         elif action in {"receipt", "receipt-retry"}:
             from tg2cloud.telegram import notices
             await notices.callback(owner, event, actor, action, *args)
@@ -616,6 +715,17 @@ async def _dispatch(owner, event, actor, command):
                 raise PlanningError("来源已变化，请刷新")
             await owner.listener.prepare_directory(actor, source)
             await source_card(owner, event, args[0])
+        elif action == "resume-options":
+            sid, rev = args
+            await output(event, "请选择监听起点。接续最多回看 6 小时，按当前规则处理，自动模式可能直接入队。"
+                         "\n从现在开始会跳过暂停期间的消息。两种方式均保留历史缺口提醒。",
+                         [[token_button(owner, actor, "接续上次进度", ("resume-cursor", sid, rev))],
+                          [token_button(owner, actor, "从现在开始", ("source-enable", sid, rev, True))],
+                          [token_button(owner, actor, "取消返回", ("source", sid))]])
+        elif action == "resume-cursor":
+            from tg2cloud.telegram.sources import enable
+            await enable(owner, actor, *args, resume=True)
+            await source_card(owner, event, args[0], "已启用，按上次进度接续，最多回看 6 小时。")
         elif action in {"source-enable", "delete"}:
             sid, rev = args[:2]
             s = repo.source(actor, sid)
@@ -871,7 +981,10 @@ async def _dispatch(owner, event, actor, command):
             if isinstance(exc, (PlanningError, ListenerReadError, QuotaExceeded))
             else "设置、权限或记录版本不可确认；请刷新对应页面核对后重试。"
         )
-        back = ("source", args[0]) if action in {"source-enable", "source-directory-retry", "test", "test-results"} else ("settings",)
+        if action == "check-staging":
+            await output(event, message[:300], [[Button.inline("返回详情", data=f"task:view:{args[0]}".encode())]])
+            return True
+        back = ("source", args[0]) if action in {"source-enable", "resume-cursor", "source-directory-retry", "test", "test-results"} else ("settings",)
         await output(event, message[:300], [[token_button(owner, actor, "返回来源" if back[0] == "source" else "返回设置", back)]])
     except Exception:  # noqa: BLE001 - private boundary must not expose credentials
         await output(

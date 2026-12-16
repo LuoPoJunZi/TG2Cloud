@@ -20,7 +20,7 @@ def check_connection(owner, actor, client, identity):
         raise PlanningError("监听账号冷却中，请稍后重试。")
 
 
-async def enable(owner, actor, sid, revision, confirmation=None):
+async def enable(owner, actor, sid, revision, confirmation=None, *, resume=False):
     from tg2cloud.listening.service import verified_chat
     listener = owner.listener
     repo = listener.plans
@@ -35,7 +35,7 @@ async def enable(owner, actor, sid, revision, confirmation=None):
         check_connection(*guard)
         await listener.prepare_directory(actor, source)
         check_connection(*guard)
-        latest = await client.get_messages(source["chat"], limit=1)
+        latest = [] if resume else await client.get_messages(source["chat"], limit=1)
         check_connection(*guard)
     except FLOOD_WAITS as exc:
         await listener.source_failure(None, exc)
@@ -48,7 +48,7 @@ async def enable(owner, actor, sid, revision, confirmation=None):
         raise ListenerReadError(source_error(exc)) from None
     config = source["config"] | {"confirmation": confirmation} if confirmation is not None else None
     repo.change_source(actor, sid, revision, config=config, enabled=True,
-                       cursor=latest[0].id if latest else 0, target_base=owner.settings.cd2_target)
+                       cursor=None if resume else (latest[0].id if latest else 0), target_base=owner.settings.cd2_target)
 
 
 async def bulk(owner, event, actor, items, *, confirmation=None):

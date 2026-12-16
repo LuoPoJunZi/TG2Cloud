@@ -12,6 +12,8 @@ class StagingScan:
     found: int = 0
     complete: bool = True
     reason: str = ""
+    sizes: dict[str, int] = field(default_factory=dict)
+    groups: dict[str, tuple[int, int, int]] = field(default_factory=dict)
 
     def __iter__(self):
         return iter(self.objects)

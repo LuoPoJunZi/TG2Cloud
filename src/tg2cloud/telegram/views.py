@@ -178,6 +178,9 @@ class TaskViews:
         ]
         if task.get("cancel_requested") and drop_in_progress(task):
             return rows + [[Button.inline("返回菜单", data=b"menu:home")]]
+        if (task.get("remote_temp_path") and task["state"] not in FAILED_STATES
+                and self.db.staging_resume(task_id)):
+            return rows + [[Button.inline("返回菜单", data=b"menu:home")]]
         actions: list[Any] = []
         if task["state"] == "cancelled":
             actions.append(Button.inline("重新转存", data=f"task:restart:{task_id}".encode()))
@@ -193,35 +196,39 @@ class TaskViews:
             else:
                 retry = "重新下载"
             actions.append(Button.inline(retry, data=f"task:retry:{task_id}".encode()))
-        if (
-            task["state"] in {"upload_failed_retained", "verification_failed_retained"}
-            and task.get("transfer_mode") != "stream"
-            and not task.get("cancel_requested")
-        ):
+        retained = (task["state"] in {"upload_failed_retained", "verification_failed_retained"}
+                    and task.get("transfer_mode") != "stream" and not task.get("cancel_requested"))
+        pinned = retained and self.db.retention.pinned(task_id)
+        if retained and not pinned and (task.get("next_retry_at") or 0) <= time.time():
             actions.append(Button.inline("放弃本地副本", data=f"task:drop_local:{task_id}".encode()))
         if (
             task["state"] in {"queued", "download_failed"}
             and not task.get("local_path")
             and task.get("transfer_mode") != "stream"
             and not task.get("cancel_requested")
+            and not needs_review(task)
         ):
             actions.append(
                 Button.inline("切换流式", data=f"task:stream:{task_id}".encode())
             )
         if actions:
             rows.append(actions)
-        if (
-            task["state"] in {"upload_failed_retained", "verification_failed_retained"}
-            and task.get("local_path") and task.get("transfer_mode") != "stream"
-            and not task.get("cancel_requested") and task.get("sender_id") == self.settings.allowed_user_id
-        ):
+        if (needs_review(task) and task.get("remote_temp_path") and not task.get("remote_final_path")
+                and task.get("target_base") == self.settings.cd2_target
+                and task["state"] in FAILED_STATES and not task.get("cancel_requested")
+                and self.settings.storage_backend == "clouddrive2"):
+            from tg2cloud.telegram.planning import token_button
+            rows.append([token_button(self, task["sender_id"], "核对远端暂存",
+                                      ("check-staging", task_id, task["updated_at"]))])
+        if retained and task.get("local_path") and task.get("sender_id") == self.settings.allowed_user_id:
             from tg2cloud.telegram.retention import button
-            pinned = self.db.retention.pinned(task_id)
             rows.append([
                 button(self, "取消永久保留" if pinned else "永久保留", "pin", task_id, task["updated_at"], not pinned),
                 button(self, "失败保留管理", "home"),
             ])
-        if not needs_review(task) and task["state"] not in {
+        if not pinned and not needs_review(task) and not (
+            task.get("remote_temp_path") and self.db.staging_resume(task_id)
+        ) and task["state"] not in {
             "completed",
             "confirmed",
             "cleanup_pending",
@@ -293,8 +300,13 @@ class TaskViews:
         scan = getattr(self, "_last_staging_scan", None)
         if scan is None:
             return ""
-        return (f"扫描范围：配置目标目录第一层；已检查 {scan.checked} 项，"
+        text = (f"扫描范围：配置目标目录第一层；已检查 {scan.checked} 项，"
                 f"发现 {scan.found} 项临时文件；{'完整' if scan.complete else '未完成'}\n")
+        if scan.complete and scan.groups:
+            for label, (count, total, unknown) in scan.groups.items():
+                text += f"{label}：{count} 项，{format_bytes(total)}" + (f"（另有 {unknown} 项大小未知）" if unknown else "") + "\n"
+            text += "等大不代表内容完整。仅疑似遗留项可进入清理预览。\n"
+        return text
 
     def _resource_block(self):
         snapshot = self.snapshot
@@ -342,7 +354,7 @@ class TaskViews:
         state = task["state"]
         if saved == CLEANED or task.get("cancel_requested"):
             return "" if saved == CLEANED else saved
-        if state == "downloading" and task.get("source_id"):
+        if state in {"downloading", "streaming"} and task.get("source_id"):
             records = getattr(getattr(self, "listener", None), "wait_records", {})
             remaining = math.ceil(records.get(task["id"], {}).get("until", 0) - time.monotonic())
             if remaining > 0:
@@ -518,6 +530,8 @@ class TaskViews:
             local = f"{used:.2f} / {budget:.2f} GB"
             if usage.retained_bytes > 0:
                 retained_line = f"失败保留　{usage.retained_bytes / 1024**3:.2f} GB（{usage.retained_count} 项）\n"
+                if usage.retained_bytes >= self.settings.local_budget_bytes * 0.8:
+                    retained_line += "失败副本已占暂存额度八成以上，部分任务会改走流式。请查看失败保留管理。\n"
         except Exception:
             local = "--"
             self.log.exception("读取 TG2Cloud 本地额度失败")
@@ -551,6 +565,7 @@ class TaskViews:
             )
         return (
             "运行诊断\n\n"
+            "首页失败数按本周统计，诊断报告按近 7 天更新统计，失败保留只统计本地副本。\n"
             f"资源采样：{'正常' if self._sample_fresh() else '过期或未就绪，停止放行'}\n"
             f"检查时间：{age}\n"
             f"目的目录：{'可以访问（只读检查）' if self._destination_ready() else '未就绪或检查已过期'}\n"

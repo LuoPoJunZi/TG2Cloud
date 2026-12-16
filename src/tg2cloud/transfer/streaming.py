@@ -7,7 +7,9 @@ from typing import Any
 
 from tg2cloud.domain.actors import task_actor
 from tg2cloud.domain.errors import (
+    DownloadStalledError,
     RemoteReviewRequired,
+    StagingReview,
     failure_kind,
     safe_failure,
 )
@@ -17,7 +19,11 @@ from tg2cloud.domain.naming import (
 from tg2cloud.domain.states import FAILED_STATES
 from tg2cloud.storage.policies import policy_for
 from tg2cloud.storage.rclone import MoveUncertainError
-from tg2cloud.transfer.upload import _reconcile_uncommitted_remote
+from tg2cloud.transfer.upload import (
+    _reconcile_uncommitted_remote,
+    _select_staging_temp,
+    _written_size,
+)
 from tg2cloud.transfer.watchdog import DownloadGuard
 
 
@@ -31,13 +37,16 @@ async def _finalize_stream_remote(
 ) -> None:
     final_remote = remote_path
     move_completed = False
-    if remote_path.startswith(".uploading-"):
+    if not policy_for(self.settings).direct_final and remote_path.startswith(".uploading-"):
         async with self._finalize_lock:
+            from tg2cloud.transfer.recovery import _owned_unprotected_staging
             current = self.db.get(task_id) or task
+            if not _owned_unprotected_staging(self, task_id, remote_path):
+                raise RemoteReviewRequired("暂存路径归属变化")
             final_remote = str(current.get("remote_final_path") or "")
             if not final_remote:
                 final_remote = await self._choose_remote_final(safe_name, task_id)
-            elif await self.rclone.exists(final_remote):
+            elif self.db.remote_claimed(final_remote, task_id) or await self.rclone.exists(final_remote):
                 raise RemoteReviewRequired("预留正式路径已经存在；保留数据，等待复核")
             self.db.transition(
                 task_id,
@@ -49,7 +58,8 @@ async def _finalize_stream_remote(
             await self.rclone.move(remote_path, final_remote)
             move_completed = True
     try:
-        final_size = await self.rclone.remote_size(final_remote)
+        final_size = (await _written_size(self, final_remote, int(task["file_size"]), final=True)
+                      if move_completed else await self.rclone.remote_size(final_remote))
     except Exception as exc:
         if move_completed and policy_for(self.settings).direct_final:
             raise MoveUncertainError(
@@ -111,8 +121,11 @@ async def _stream_one(self, task_id: int) -> None:
                 ))
                 if not message or not message.media:
                     raise RuntimeError("Telegram 消息或文件已经不可访问")
+                current = self.db.get(task_id) or task
+                recorded = str(current.get("remote_temp_path") or "")
+                candidate = await _select_staging_temp(self, task_id, remote_temp, safe_name, recorded, stream=True)
                 remote_write = await self._begin_remote_write(
-                    task_id, task, safe_name, "streaming", remote_temp,
+                    task_id, task, safe_name, "streaming", candidate,
                     transfer_mode="stream",
                     local_path=None,
                     downloaded_bytes=0,
@@ -154,7 +167,7 @@ async def _stream_one(self, task_id: int) -> None:
                     )
                 await stream.finish()
                 self.db.transition(task_id, "verifying")
-                remote_size = await self.rclone.remote_size(remote_write)
+                remote_size = await _written_size(self, remote_write, int(task["file_size"]))
                 if remote_size != int(task["file_size"]):
                     raise RemoteReviewRequired(
                         f"流式远端大小错误：{remote_size} "
@@ -196,6 +209,9 @@ async def _stream_one(self, task_id: int) -> None:
                 if stream is not None:
                     await stream.abort()
                     stream = None
+                if (isinstance(exc, RemoteReviewRequired) and last_failure and not isinstance(exc, StagingReview)
+                        and not policy_for(self.settings).direct_final):
+                    exc = StagingReview("stall" if last_failure == str(DownloadStalledError()) else "interrupted")
                 if await self._hold_transfer_failure(task_id, exc, stream=True):
                     return
                 # Unknown remote results are reconciled on the next attempt;
@@ -208,11 +224,11 @@ async def _stream_one(self, task_id: int) -> None:
                     attempt + 1,
                     safe_failure(exc),
                 )
-                last_failure = safe_failure(exc)
+                last_failure = last_failure or safe_failure(exc)
                 self.db.update(
                     task_id,
                     download_retries=attempt + 1,
-                    error=last_failure, failure_kind=failure_kind(exc),
+                    error=safe_failure(exc), failure_kind=failure_kind(exc),
                 )
                 if attempt + 1 < self.settings.max_retries:
                     await asyncio.sleep(min(120, 3 ** (attempt + 1)))

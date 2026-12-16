@@ -1,5 +1,9 @@
 # 更新日志
 
+## TG2Cloud v1.6.9
+
+2026-12-16，待发布。监听列表分开显示当前状态和历史缺口，支持接续进度、分页补拉。CloudDrive2 增加暂存复验和中断恢复。失败副本按风险分组清理，待核对副本自动清理默认关闭。见[本版记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/docs/development/V169-ACCEPTANCE.md)与[完整更新记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/CHANGELOG.md)。
+
 ## TG2Cloud v1.6.8
 
 2026-12-15，[v1.6.8 正式版](https://github.com/LuoPoJunZi/TG2Cloud/releases/tag/v1.6.8)已发布，源码、双架构镜像与两套 Compose 包已核验。Linux 管理菜单分组，卸载移至 99，新增失败副本管理、实时日志和调度控制。Bot 支持批量来源、备注搜索、复制规则、测试汇总、任务筛选、今日统计及合并回执。沿用 schema 3，加入 v1.6.7 双网关升级基线。见[本版记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/docs/development/V168-ACCEPTANCE.md)与[仓库完整更新记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/CHANGELOG.md)。
@@ -10,7 +14,7 @@
 
 ## TG2Cloud v1.6.6
 
-2026-12-12，[v1.6.6 正式版](https://github.com/LuoPoJunZi/TG2Cloud/releases/tag/v1.6.6)发布源码。2026-12-13 核验双架构镜像和两套 Compose 部署包。任务详情保留下载停滞、监听限流和重试耗尽的具体原因。清理失败时，日志和新增错误记录隐藏本地路径。独立 Compose 查询调度状态出错后也会恢复 SQLite 旁文件属主。加入 v1.6.5 双网关可信升级基线，数据库沿用 schema 3。见[本版记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/docs/development/V166-ACCEPTANCE.md)与[仓库完整更新记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/CHANGELOG.md)。
+2026-12-12，[v1.6.6 正式版](https://github.com/LuoPoJunZi/TG2Cloud/releases/tag/v1.6.6)发布源码。2026-12-13 核验双架构镜像和两套 Compose 部署包。任务详情保留下载停滞、监听限流和重试耗尽的具体原因。清理失败时，日志和新增错误记录隐藏本地路径。独立 Compose 查询调度状态出错后也会恢复 SQLite 旁文件属主。加入 v1.6.5 双网关可信升级基线，数据库沿用 schema 3。见[本版记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/b1c06902805ccb764c14df2a5e3168569635723c/docs/development/V166-ACCEPTANCE.md)与[仓库完整更新记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/CHANGELOG.md)。
 
 ## TG2Cloud v1.6.5
 
@@ -106,12 +110,13 @@
 
 v1.4.3 新增可选分类、管理员通知、家庭成员配额和白名单诊断报告。分类／通知默认关闭，成员默认不限额；涉及业务 schema 2，升级前备份。见[转存](/usage/first-transfer/)、[个人配额](/usage/commands/)、[维护](/operations/maintenance/)和[备份](/operations/backup/)。
 
-这里记录 TG2Cloud **全部历史版本**做了什么，而非仅列出目前还能下载的 Release。v1.0.0 至 v1.6.8 共 49 个版本，逐版说明如下；更细的修复与兼容记录见[仓库完整更新记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/CHANGELOG.md)。
+这里记录 TG2Cloud **全部历史版本**做了什么，而非仅列出目前还能下载的 Release。v1.0.0 至 v1.6.9 共 50 个版本，逐版说明如下；更细的修复与兼容记录见[仓库完整更新记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/CHANGELOG.md)。
 
 GitHub Releases 在完整正式发布后保留最近三个正式稳定版及其官方下载附件；主分支详细验收同样保留最近三个正式稳定版，更早版本保留历史变更说明、Git Tag 与镜像，其详细验收通过固定历史提交链接查阅。下面的测试结论按当时版本理解，不表示今日仍能下载，也不替代当前环境验收。当前安装与下载见[下载与校验](/download/)。
 
 | 版本 | 这一版主要做了什么 |
 | --- | --- |
+| [v1.6.9](#tg2cloud-v1-6-9) | 监听缺口与分页补拉、暂存复验、失败副本分组清理。 |
 | [v1.6.8](#tg2cloud-v1-6-8) | Linux 菜单、Bot 监听管理、任务筛选与合并通知。 |
 | [v1.6.7](#tg2cloud-v1-6-7) | 失败保留智能清理、任务调度和监听处理优化。 |
 | [v1.6.6](#tg2cloud-v1-6-6) | 任务失败提示、清理日志脱敏和 Compose 数据库旁文件属主修复。 |

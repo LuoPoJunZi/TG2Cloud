@@ -184,6 +184,33 @@ class LinuxMenuTests(unittest.TestCase):
             retention.clean(self.manager, self.instance)
         apply.assert_not_called()
 
+    def test_review_preview_needs_explicit_confirmation_and_matching_scope(self):
+        self.answers("2")
+        groups = {"normal": {"count": 0}, "review": {"count": 17}}
+        data = {"ids": list(range(1, 18)), "size": 1234, "token": "review-token", "scope": "review", "review": 17}
+        self.ui.confirm.return_value = False
+        with patch.object(retention, "request", return_value=data), patch.object(retention, "apply") as apply:
+            retention.choose_scope(self.manager, self.instance, groups)
+            apply.assert_not_called()
+            self.assertIn("唯一副本", "\n".join(self.lines))
+            self.ui.confirm.return_value = True
+            retention.clean(self.manager, self.instance, "review")
+            apply.assert_called_once_with(self.manager, self.instance, "clean", scope="review", token="review-token")
+        with patch.object(retention, "request", return_value={"ids": [1]}), self.assertRaises(ValueError):
+            retention.clean(self.manager, self.instance, "all")
+
+    def test_linux_smart_review_requires_separate_confirmation(self):
+        self.answers("4", "4")
+        policy = {"mode": "smart", "review_auto": False, "notify": True, "revision": "initial", "hours": 24}
+        with patch.object(retention, "apply") as apply:
+            self.ui.confirm.return_value = False
+            retention.configure(self.manager, self.instance, policy, "2")
+            apply.assert_not_called()
+            self.ui.confirm.return_value = True
+            retention.configure(self.manager, self.instance, policy, "2")
+            self.assertTrue(apply.call_args.kwargs["review_auto"])
+            self.assertIn("72 小时", "\n".join(self.lines))
+
 
 class LocalRetentionTests(unittest.TestCase):
     def setUp(self):
@@ -251,3 +278,39 @@ class LocalRetentionTests(unittest.TestCase):
         self.assertFalse(self.call("retention-clean", token=preview["token"])["changed"])
         self.assertTrue(first.exists() and second.exists())
         self.assertEqual(self.db._conn.execute("PRAGMA integrity_check").fetchone()[0], "ok")
+
+    def test_seventeen_remote_conflicts_are_visible_and_manual_only_by_default(self):
+        paths = [self.add(i, failure_kind="remote_conflict", remote_temp_path=f".uploading-{i}-test.bin")
+                 for i in range(1, 18)]
+        summary = self.call("retention-summary")
+        self.assertEqual(summary["groups"]["review"], {"count": 17, "size": 68})
+        self.assertEqual(summary["groups"]["normal"]["count"], 0)
+        self.assertEqual(summary["due"], 0)
+        self.assertFalse(self.call("retention-preview")["ids"])
+        preview = self.call("retention-preview", scope="review")
+        self.assertEqual(preview["review"], 17)
+        self.assertNotIn("test.bin", str(preview))
+        self.assertFalse(self.call("retention-clean", token=preview["token"], scope="all")["changed"])
+        self.assertTrue(all(p.is_file() for p in paths))
+        result = self.call("retention-clean", token=preview["token"], scope="review")
+        self.assertEqual((result["count"], result["size"]), (17, 68))
+        self.assertTrue(all(not p.exists() for p in paths))
+        self.assertTrue(all(self.db.protected_remote(f".uploading-{i}-test.bin") for i in range(1, 18)))
+        self.assertFalse(self.call("retention-clean", token=preview["token"], scope="review")["changed"])
+
+    def test_linux_all_skips_pins_and_retry_and_observes_batch_limit(self):
+        keep = self.add(1, failure_kind="remote_conflict")
+        self.db.retention.protect(123, 1, self.db.get(1)["updated_at"], True)
+        retry = self.add(2, next_retry_at=10**11)
+        paths = [self.add(i, failure_kind="remote_conflict" if i % 2 else None) for i in range(3, 55)]
+        data = self.call("retention-summary")
+        self.assertEqual(data["groups"]["busy"]["count"], 1)
+        self.assertEqual(data["groups"]["pinned"]["count"], 1)
+        preview = self.call("retention-preview", scope="all")
+        self.assertEqual(len(preview["ids"]), 50)
+        self.assertEqual(preview["review"], 25)
+        self.assertEqual(self.call("retention-clean", scope="all", token=preview["token"])["count"], 50)
+        self.assertEqual(sum(p.exists() for p in paths), 2)
+        self.assertTrue(keep.exists() and retry.exists())
+        with self.assertRaises(ValueError):
+            self.call("retention-preview", scope="unknown")

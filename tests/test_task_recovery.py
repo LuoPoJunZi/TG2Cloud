@@ -354,6 +354,137 @@ class RecoveryTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(list(fake.files.values()), [b"pa"])
             self.assertFalse(fake.removed)
 
+    async def test_cd2_stall_keeps_old_partial_and_finishes_with_a_distinct_temp(self):
+        from tg2cloud.domain.errors import DownloadStalledError
+        task = self.task(state="reserved", transfer_mode="stream")
+        tid = task["id"]
+        fake = self.service.rclone
+        original = self.db.staging_name(tid, task["file_name"])
+        opened = []
+        start = fake.open_upload_stream
+
+        async def begin(path, size):
+            opened.append(path)
+            return await start(path, size)
+
+        async def transfer(message, *, file, progress_callback):
+            if len(opened) == 1:
+                fake.files[original] = b"pa"
+                raise DownloadStalledError()
+            await file.write(b"test")
+
+        fake.open_upload_stream = begin
+        self.service._source = SimpleNamespace(get_messages=AsyncMock(return_value=SimpleNamespace(media=True)),
+                                               download_media=transfer)
+        with patch("tg2cloud.transfer.streaming.asyncio.sleep", new=AsyncMock()):
+            await self.service._stream_one(tid)
+        self.assertEqual(self.db.get(tid)["state"], "completed")
+        self.assertEqual(len(set(opened)), 2)
+        self.assertTrue(self.db.protected_remote(original))
+        self.assertEqual(fake.files, {original: b"pa", "example.bin": b"test"})
+        self.assertFalse(fake.removed)
+        self.assertFalse(await self.service._find_orphan_staging())
+
+    async def test_cd2_metadata_lag_rechecks_without_repeating_upload_or_move(self):
+        task = self.task(state="waiting_upload", local_path=str(self.local()))
+        fake = self.service.rclone
+        fake.upload = AsyncMock(wraps=fake.upload)
+        fake.move = AsyncMock(wraps=fake.move)
+        fake.remote_size = AsyncMock(side_effect=[0, 1, 3, 4, 2, 4])
+        with patch("tg2cloud.transfer.upload.asyncio.sleep", new=AsyncMock()) as sleep:
+            await self.service._upload_one(task["id"])
+        self.assertEqual([c.args[0] for c in sleep.await_args_list], [2, 5, 10, 2])
+        fake.upload.assert_awaited_once()
+        fake.move.assert_awaited_once()
+        self.assertEqual(self.db.get(task["id"])["state"], "completed")
+
+    async def test_staging_confirmation_revalidates_remote_and_never_reuploads(self):
+        from tg2cloud.domain.errors import safe_failure
+        from tg2cloud.telegram import planning
+        local = self.local()
+        task = self.task(state="waiting_upload", local_path=str(local))
+        tid, actor = task["id"], task["sender_id"]
+        self.db._conn.execute("UPDATE tasks SET target_base=? WHERE id=?", (self.settings.cd2_target, tid))
+        fake = self.service.rclone
+        fake.upload = AsyncMock(wraps=fake.upload)
+        with patch.object(fake, "remote_size", new=AsyncMock(return_value=2)), patch(
+                "tg2cloud.transfer.upload.asyncio.sleep", new=AsyncMock()):
+            await self.service._upload_one(tid)
+        saved = self.db.get(tid)
+        path = saved["remote_temp_path"]
+        self.assertIn("尚未改名", safe_failure(saved["error"]))
+        self.assertTrue(local.exists())
+        event = SimpleNamespace(edit=AsyncMock(), answer=AsyncMock(), data=b"")
+        await planning.check_staging(self.service, event, actor, tid, saved["updated_at"])
+        self.assertEqual(self.db.get(tid)["state"], "upload_failed_retained")
+        event.data = callback_data(event.edit.call_args.kwargs["buttons"][0][0])
+        await planning.callback(self.service, event)
+        self.assertTrue(self.db.staging_resume(tid))
+        fake.files[path] = b"pa"
+        await self.service._upload_one(tid)
+        self.assertEqual(self.db.get(tid)["state"], "upload_failed_retained")
+        self.assertTrue(local.exists())
+        fake.files[path] = b"test"
+        await planning.check_staging(self.service, event, actor, tid, self.db.get(tid)["updated_at"], True)
+        await self.service._upload_one(tid)
+        fake.upload.assert_awaited_once()
+        self.assertEqual(self.db.get(tid)["state"], "completed")
+        self.assertEqual(fake.files, {"example.bin": b"test"})
+
+    async def test_staging_resume_lost_object_never_starts_new_stream(self):
+        from tg2cloud.telegram import planning
+        task = self.task(state="download_failed", transfer_mode="stream", failure_kind="remote_conflict")
+        tid, actor = task["id"], task["sender_id"]
+        name = self.db.staging_name(tid, "example.bin")
+        self.db._conn.execute("UPDATE tasks SET target_base=? WHERE id=?", (self.settings.cd2_target, tid))
+        self.db.update(tid, remote_temp_path=name, remote_path=name)
+        revision = self.db.get(tid)["updated_at"]
+        self.service.rclone.files[name] = b"test"
+        event = SimpleNamespace(edit=AsyncMock(), answer=AsyncMock(), data=b"")
+        await planning.check_staging(self.service, event, actor, tid, revision, True)
+        self.assertEqual(self.db.get(tid)["state"], "queued")
+        self.service.rclone.files.clear()
+        self.service._source = SimpleNamespace(get_messages=AsyncMock())
+        self.db.transition(tid, "reserved")
+        await self.service._stream_one(tid)
+        self.service._source.get_messages.assert_not_called()
+        self.assertEqual(self.db.get(tid)["failure_kind"], "remote_conflict")
+        self.assertEqual(self.db.get(tid)["state"], "download_failed")
+
+    async def test_source_archive_preview_bound_to_revision_and_actor(self):
+        from tg2cloud.telegram import planning
+        task = self.task(state="download_failed", failure_kind="source_access")
+        actor, tid = task["sender_id"], task["id"]
+        event = SimpleNamespace(edit=AsyncMock(), answer=AsyncMock(), data=b"")
+        self.assertFalse(self.db.list_cleanable_download_failures(sender_id=actor+1, source_only=True))
+        for changed in (True, False):
+            await planning._dispatch(self.service, event, actor, ("source-archive", 1))
+            event.data = callback_data(event.edit.call_args.kwargs["buttons"][0][0])
+            if changed:
+                self.db.update(tid, error="changed")
+            await planning.callback(self.service, event)
+            self.assertEqual(self.db.get(tid)["state"], "download_failed" if changed else "cancelled")
+            await planning.callback(self.service, event)
+            self.assertIn("失效", event.answer.call_args.args[0])
+        self.assertFalse(self.service.rclone.removed)
+
+    async def test_remote_scan_separates_protected_partial_and_orphan_without_names(self):
+        task = self.task(state="download_failed", transfer_mode="stream")
+        tid = task["id"]
+        path = f".uploading-{tid}-secret"
+        self.db.update(tid, remote_temp_path=path)
+        self.db._conn.execute("INSERT INTO retained_objects(path,task_id) VALUES(?,?)", (path+"2", tid))
+        scan = StagingScan([(tid, path), (tid, path+"2"), (90, ".uploading-90-secret")], 3, 3,
+                           sizes={path: 1, path+"2": 4})
+        self.service.rclone.list_staging_objects = AsyncMock(return_value=scan)
+        event = SimpleNamespace(reply=AsyncMock())
+        await self.service._command_orphans(event, ["/orphans"])
+        text = event.reply.call_args.args[0]
+        for label in ("失败未传完", "已保护", "疑似遗留"):
+            self.assertIn(label, text)
+        self.assertNotIn("secret", text)
+        self.assertFalse(self.service.rclone.removed)
+
     async def test_cancel_checks_all_paths_before_deleting_any_staging_file(self):
         task = self.task(state="waiting_upload")
         own = f".uploading-{task['id']}-example"
@@ -631,7 +762,8 @@ class RecoveryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.db.get(prot_task["id"])["failure_kind"], "remote_conflict")
 
         # Final path already claimed, OpenList mode, and stream mode keep strict RemoteReviewRequired.
-        local2 = self.local()
+        local2 = self.settings.download_dir / "guarded.bin"
+        local2.write_bytes(b"test")
         guarded, _ = self.db.create_task(
             chat_id=self.settings.allowed_user_id, message_id=2,
             sender_id=self.settings.allowed_user_id, media_key="doc:2",
@@ -651,8 +783,10 @@ class RecoveryTests(unittest.IsolatedAsyncioTestCase):
             sender_id=self.settings.allowed_user_id, media_key="doc:3",
             file_name="ol.bin", file_size=4,
         )
+        ol_local = self.settings.download_dir / "ol.bin"
+        ol_local.write_bytes(b"test")
         self.db.update(
-            openlist_task["id"], state="waiting_upload", local_path=str(local2),
+            openlist_task["id"], state="waiting_upload", local_path=str(ol_local),
             remote_temp_path=f".uploading-{openlist_task['id']}-ol.bin",
         )
         self.service.rclone.files[f".uploading-{openlist_task['id']}-ol.bin"] = b"pa"
@@ -661,7 +795,8 @@ class RecoveryTests(unittest.IsolatedAsyncioTestCase):
 
         # Absent recorded_temp == base_temp must reuse base_temp without rotating to u2.
         self.service.settings = replace(self.settings, storage_backend="clouddrive2", max_retries=2)
-        local3 = self.local()
+        local3 = self.settings.download_dir / "absent.bin"
+        local3.write_bytes(b"test")
         absent_task, _ = self.db.create_task(
             chat_id=self.settings.allowed_user_id, message_id=4,
             sender_id=self.settings.allowed_user_id, media_key="doc:4",
@@ -794,13 +929,18 @@ class RecoveryTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(db.get(queued_truncated_ok["id"])["transfer_mode"], "local")
                 db.update(queued_truncated_ok["id"], state="completed")
 
-                # Full on-disk upload_failed_retained (5 * 1024B) drives backlog_pressure and stream fallback.
+                # Retained bytes drive streaming fallback, not active upload pressure.
                 real_local.write_bytes(b"y" * (5 * unit))
                 self.assertEqual(db.retained_failure_usage(download_dir=dl_dir), (5 * unit, 1))
                 self.assertEqual(db.effective_local_bytes(download_dir=dl_dir), 5 * unit)
                 self.assertIn("失败保留", service._format_vps_resources())
                 await run_one_resource_cycle()
+                self.assertFalse(service.download_window.update.call_args.kwargs["backlog_pressure"])
+                self.assertIn("八成", service._format_vps_resources())
+                db.update(retained["id"], state="waiting_upload")
+                await run_one_resource_cycle()
                 self.assertTrue(service.download_window.update.call_args.kwargs["backlog_pressure"])
+                db.update(retained["id"], state="upload_failed_retained")
                 readiness.publish(service, {"queued": 1})
                 direct_report = json.loads((data_dir / "readiness.json").read_text(encoding="utf-8"))
                 self.assertEqual(direct_report["checks"]["capacity"], "ok")
@@ -1131,6 +1271,109 @@ class RecoveryTests(unittest.IsolatedAsyncioTestCase):
 
         await self.service._command_retry(SimpleNamespace(reply=AsyncMock()), ["/retry", "all"])
         self.assertEqual(self.db.get(retained["id"])["state"], "waiting_upload")
+        self.assertEqual(self.db.get(stale["id"])["state"], "download_failed")
+
+    async def test_replaced_copy_during_move_is_not_unlinked(self):
+        local = self.local()
+        task = self.task(state="waiting_upload", local_path=str(local))
+        move = self.service.rclone.move
+
+        async def replace_file(source, destination):
+            await move(source, destination)
+            replacement = local.with_suffix(".new")
+            replacement.write_bytes(b"keep")
+            replacement.replace(local)
+
+        self.service.rclone.move = replace_file
+        await self.service._upload_one(task["id"])
+        self.assertEqual(local.read_bytes(), b"keep")
+        self.assertEqual(self.db.get(task["id"])["state"], "verification_failed_retained")
+        self.assertEqual(self.service.rclone.files, {"example.bin": b"test"})
+
+    async def test_large_task_numbers_rejected_before_sqlite(self):
+        event = SimpleNamespace(reply=AsyncMock(), answer=AsyncMock(), edit=AsyncMock())
+        huge = str(2**80)
+        for command in ("/task " + huge, "/cancel " + huge + " local", "/tasks failed " + huge):
+            await self.service._handle_command(event, command)
+        event.data = f"task:view:{huge}".encode()
+        await self.service._handle_callback(event)
+        self.assertTrue(event.answer.await_args.kwargs["alert"])
+        self.assertEqual(event.reply.await_count, 3)
+
+    async def test_shared_local_never_uploads_or_removes_either_copy(self):
+        local = self.local()
+        task = self.task(state="waiting_upload", local_path=str(local))
+        other, _ = self.db.create_task(chat_id=9, message_id=23, sender_id=9, file_name="other.bin", file_size=4)
+        self.db.update(other["id"], state="upload_failed_retained", local_path=str(local))
+        await self.service._upload_one(task["id"])
+        self.assertEqual(self.db.get(task["id"])["failure_kind"], "remote_conflict")
+        self.assertFalse(self.service.rclone.files)
+        self.assertEqual(local.read_bytes(), b"test")
+
+    async def test_confirm_local_rejects_same_size_replacement_and_new_part(self):
+        local = self.local()
+        task = self.task(state="upload_failed_retained", local_path=str(local))
+        tid = task["id"]
+        event = SimpleNamespace(reply=AsyncMock())
+        for path in (local, self.settings.download_dir / f"{tid}.part"):
+            await self.service._offer_drop_local(event, tid)
+            token = self.service._drop_local_confirmations[tid]["token"]
+            new = path.with_suffix(".new")
+            new.write_bytes(b"keep")
+            new.replace(path)
+            await self.service._confirm_drop_local(event, tid, token)
+            self.assertEqual(path.read_bytes(), b"keep")
+            self.assertTrue(local.exists())
+            self.assertFalse(self.db.get(tid)["cancel_requested"])
+            self.assertIn("清理中止", event.reply.call_args.args[0])
+
+    async def test_cancel_checks_scope_and_nested_staging_before_any_delete(self):
+        local = self.local()
+        task = self.task(state="waiting_upload", local_path=str(local))
+        tid = task["id"]
+        for base, path in (("changed", f".uploading-{tid}-x"), (self.settings.cd2_target, f"dir/.uploading-{tid}-x")):
+            self.db._conn.execute("UPDATE tasks SET target_base=? WHERE id=?", (base, tid))
+            self.db.update(tid, state="waiting_upload", failure_kind=None, error=None, remote_temp_path=path)
+            self.service.rclone.files[path] = b"keep"
+            await self.service._command_cancel(SimpleNamespace(reply=AsyncMock()), ["/cancel", str(tid)])
+            self.assertTrue(local.exists())
+            self.assertFalse(self.service.rclone.removed)
+            self.assertEqual(self.db.get(tid)["failure_kind"], "remote_conflict")
+
+    async def test_orphan_cleanup_rechecks_size_and_other_task_final(self):
+        event = SimpleNamespace(reply=AsyncMock())
+        fake = self.service.rclone
+        path = ".uploading-99-synthetic"
+        fake.files[path] = b"keep"
+        def scan(size):
+            return StagingScan([(99, path)], 1, 1, sizes={path:size})
+        fake.list_staging_objects = AsyncMock(side_effect=[scan(1), scan(4), scan(4), scan(4)])
+        for claimed in (False, True):
+            await self.service._command_orphans(event, ["/orphans", "clean"])
+            token = self.service._orphan_cleanup_plan["token"]
+            if claimed:
+                self.task(state="completed", remote_final_path=path)
+            await self.service._confirm_orphan_cleanup(event, token)
+            self.assertFalse(fake.removed)
+
+    async def test_new_upload_never_overwrites_existing_untracked_staging(self):
+        task = self.task(state="waiting_upload", local_path=str(self.local()))
+        temp = self.db.staging_name(task["id"], task["file_name"])
+        self.service.rclone.files[temp] = b"keep"
+        await self.service._upload_one(task["id"])
+        self.assertEqual(self.service.rclone.files, {temp: b"keep", "example.bin": b"test"})
+
+    async def test_stale_cancel_button_cannot_cancel_requeued_task(self):
+        task = self.task(state="queued")
+        tid = task["id"]
+        event = SimpleNamespace(answer=AsyncMock(), edit=AsyncMock(), data=f"task:cancel:{tid}".encode())
+        await self.service._handle_callback(event)
+        event.data = callback_data(event.edit.await_args.kwargs["buttons"][0][0])
+        self.db.transition(tid, "reserved")
+        self.db.transition(tid, "queued")
+        await self.service._handle_callback(event)
+        self.assertEqual(self.db.get(tid)["state"], "queued")
+        self.assertIn("过期", event.edit.await_args.args[0])
 
     async def test_drop_local_requires_confirmation_keeps_remote_protected_and_frees_budget(self):
         local = self.local()
@@ -1455,11 +1698,12 @@ class ScanTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_more_than_ten_thousand_and_path_scope(self):
         items = [{"Name": f"normal-{i}"} for i in range(10001)]
-        items += [{"Name": ".uploading-42-example"}, {"Name": ".uploading-43-../other"},
+        items += [{"Name": ".uploading-42-example", "Size": 42}, {"Name": ".uploading-43-../other"},
                   {"Name": ".uploading-44-file", "Path": "outside/.uploading-44-file"}]
         scan = await self.read(json.dumps(items).encode())
         self.assertEqual(scan.checked, 10004)
         self.assertEqual(scan.objects, [(42, ".uploading-42-example")])
+        self.assertEqual(scan.sizes, {".uploading-42-example": 42})
         self.assertTrue(scan.complete)
 
     async def test_truncated_invalid_large_and_failed_lists_rejected(self):
