@@ -152,8 +152,8 @@ class TaskViews:
     def _vps_resource_buttons() -> list[list[Any]]:
         return [
             [
-                Button.inline("🔄", data=b"refresh:vps_resources"),
-                Button.inline("↩️", data=b"menu:home"),
+                Button.inline("刷新资源", data=b"refresh:vps_resources"),
+                Button.inline("返回系统状态", data=b"menu:home"),
             ]
         ]
 
@@ -366,10 +366,22 @@ class TaskViews:
             return f"等待自动重试，剩余 {delay} 秒"
         if state == "cleanup_pending":
             return saved
+        if state == "queued" and task.get("source_id"):
+            listener = getattr(self, "listener", None)
+            seconds = math.ceil(getattr(listener, "chunk_until", 0) - time.time())
+            if seconds > 0 and (saved or "").startswith(("监听分块等待", "监听下载限速")):
+                return f"监听分块等待，剩余 {seconds} 秒"
+            if (saved or "").startswith("监听分块等待"):
+                saved = None
+            if (listener and getattr(listener, "inbox", None) is not None
+                    and (saved or "").startswith("已登记，等待进入")):
+                soft, _ = listener.inbox.limits()
+                if self.db.count_states(("queued",), listener_only=True) <= soft:
+                    saved = None
         conditions = self._wait_context([task]) if context is None else context
         if conditions.get("all"):
             return conditions["all"]
-        if saved and saved.startswith(("等待个人", "等待监听", "监听下载", "等待真实", "等待本地", "流式任务等待")):
+        if saved and saved.startswith(("等待个人", "等待监听", "监听下载", "监听分块", "已登记，等待进入", "等待真实", "等待本地", "流式任务等待")):
             return saved
         key = "download" if state == "queued" else "upload"
         return conditions.get(key) or saved or "等待调度"
@@ -509,6 +521,71 @@ class TaskViews:
             f"🕐 更新于 {self._dashboard_time()}"
         )
 
+    def _listener_resources(self, *, details=False):
+        from tg2cloud.listening import account
+        listener = getattr(self, "listener", None)
+        if not getattr(listener, "inbox", None):
+            return ""
+        state = account.state(self.db)
+        if not state.get("enabled"):
+            return ""
+        window = self.download_window.value
+        cap = min(listener.download_backoff.cap or window, window)
+        now = time.time()
+        cooldown = math.ceil(state.get("cooldown_until", 0) - now)
+        wait = math.ceil(listener.chunk_until - now)
+        if not details:
+            if cooldown > 0:
+                return "监听账号冷却中"
+            if wait > 0 or cap < window:
+                return "Telegram 下载限速中"
+            return ""
+        rate, count, seconds = listener.download_backoff.recent()
+        soft, hard = listener.inbox.limits()
+        return (f"监听窗口 {cap} · 调度 {soft} / 接收 {hard}\n"
+                + (f"监听账号冷却剩余 {cooldown} 秒\n" if cooldown > 0 else "")
+                + (f"分块等待剩余 {wait} 秒\n" if wait > 0 else "")
+                + f"近 60 秒监听均速 {format_rate(rate)} · 分块等待 {count} 次，合计请求 {seconds} 秒（可重叠）\n")
+
+    def _resource_alert(self, snapshot, usage):
+        if not snapshot or usage is None:
+            return "资源数据暂不可用"
+        if min([snapshot.disk_free, *(free for _, free in getattr(snapshot, "filesystems", ()))]) <= self.settings.min_free_disk_bytes:
+            return "磁盘空间不足"
+        if snapshot.memory_available < self.settings.memory_hard_min_bytes:
+            return "可用内存不足"
+        if self.db.is_paused():
+            return "调度已暂停"
+        if usage.retained_bytes and usage.retained_bytes >= self.settings.local_budget_bytes * 0.8:
+            return "失败保留已占暂存额度八成以上"
+        if getattr(self, "destination_healthy", None) is False:
+            return "WebDAV 暂未就绪"
+        if (hasattr(self, "destination_healthy")
+                and getattr(self, "destination_last_checked", 0) > 0
+                and not self._destination_ready()):
+            return "目的目录未就绪或探测已过期"
+        if getattr(self, "_resource_pause_reason", ""):
+            return "资源保护暂停中"
+        return self._listener_resources()
+
+    def _resource_details(self):
+        try:
+            usage = local_usage(self)
+            used = usage.used_bytes / 1024**3
+            budget = self.settings.local_budget_bytes / 1024**3
+            actual = max(0, usage.used_bytes - usage.pending_growth) / 1024**3
+            text = (f"本地预留 {used:.2f} / {budget:.2f} GB\n"
+                    f"已落盘约 {actual:.2f} GB · 余量 {max(0, budget-used):.2f} GB\n")
+            if usage.retained_count:
+                text += f"失败保留 {usage.retained_bytes / 1024**3:.2f} GB（{usage.retained_count} 项）\n"
+                if usage.retained_bytes >= self.settings.local_budget_bytes * 0.8:
+                    text += "失败副本已占暂存额度八成以上，请查看失败保留管理。\n"
+            return text + (f"排队 {self.db.count_states(('queued',))} · 下载 {len(self.download_tasks)}"
+                           f" · 上传 {len(self.upload_tasks)}\n")
+        except Exception:
+            self.log.exception("读取 TG2Cloud 资源详情失败")
+            return "暂存与队列详情暂不可用\n"
+
     def _format_vps_resources(self) -> str:
         snapshot = getattr(self, "_dashboard_resource_snapshot", self.snapshot)
         cpu = f"{snapshot.cpu_percent:.1f}%" if snapshot else "--"
@@ -522,28 +599,22 @@ class TaskViews:
             if snapshot
             else "--"
         )
-        retained_line = ""
+        usage = None
         try:
             usage = local_usage(self)
-            used = usage.used_bytes / 1024**3
-            budget = self.settings.local_budget_bytes / 1024**3
-            local = f"{used:.2f} / {budget:.2f} GB"
-            if usage.retained_bytes > 0:
-                retained_line = f"失败保留　{usage.retained_bytes / 1024**3:.2f} GB（{usage.retained_count} 项）\n"
-                if usage.retained_bytes >= self.settings.local_budget_bytes * 0.8:
-                    retained_line += "失败副本已占暂存额度八成以上，部分任务会改走流式。请查看失败保留管理。\n"
+            local = f"{usage.used_bytes / 1024**3:.2f} / {self.settings.local_budget_bytes / 1024**3:.2f} GB"
         except Exception:
             local = "--"
             self.log.exception("读取 TG2Cloud 本地额度失败")
+        alert = self._resource_alert(snapshot, usage)
+        warning = f"⚠️ {alert}\n" if alert else ""
         return (
             "🖥 **VPS 资源**\n\n"
             f"CPU　{cpu}\n"
             f"内存　{memory}\n"
             f"磁盘　{disk}\n"
             f"本地　{local}\n"
-            f"{retained_line}"
-            + (f"保护状态　{self._resource_pause_reason}\n" if getattr(self, "_resource_pause_reason", "") else "")
-            + "\n"
+            f"{warning}\n"
             f"🕐 更新于 {self._dashboard_time()}"
         )
 
@@ -571,9 +642,11 @@ class TaskViews:
             f"目的目录：{'可以访问（只读检查）' if self._destination_ready() else '未就绪或检查已过期'}\n"
             f"检查说明：{self.destination_error or '目录探测通过，不代表可写'}\n"
             f"{probe_details}"
+            f"{self._resource_details()}"
             f"并发窗口：下载 {self.download_window.value}，上传 {self.upload_window.value}\n"
+            f"{self._listener_resources(details=True)}"
             f"队列状态：{'用户暂停' if self.db.is_paused() else '调度启用'}\n"
             f"资源保护：{getattr(self, '_resource_pause_reason', '') or '无额外阻塞'}\n"
-            "写入验收：请主动执行 manage.sh verify\n"
+            "写入验收：请在宿主机执行 tg2cloud（选 WebDAV 验收）\n"
             "敏感信息：不会在诊断结果中显示"
         )

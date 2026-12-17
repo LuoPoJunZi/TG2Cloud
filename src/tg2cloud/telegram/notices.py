@@ -198,9 +198,12 @@ async def callback(owner, event, actor, action, members, value):
     ids, duplicates = members
     # Once the user navigates into a receipt, never replace their detail view
     # with a late background edit. The next update can start a new receipt.
-    receipt = getattr(owner, "_receipts", {}).get((actor, ids[0])) if ids else None
-    if receipt and receipt.message is not None and getattr(receipt.message, "id", None) == getattr(event, "message_id", None):
-        receipt.message = None
+    receipts = getattr(owner, "_receipts", {})
+    receipt = next((receipts[(actor, tid)] for tid in ids if (actor, tid) in receipts), None)
+    if receipt:
+        async with receipt.lock:
+            if receipt.message is not None and getattr(receipt.message, "id", None) == getattr(event, "message_id", None):
+                receipt.message = None
     if action == "receipt-retry":
         from tg2cloud.listening.management import batch_retry_blocker
         count = 0

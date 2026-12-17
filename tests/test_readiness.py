@@ -166,3 +166,37 @@ class ReadinessTests(unittest.TestCase):
             self.assertEqual([c.kwargs["active_count"] for c in service.upload_window.update.call_args_list], [1, 1])
             service.log.exception.assert_not_called()
         asyncio.run(run())
+
+    def test_validated_admission_and_retrying_listener_observations(self):
+        from tg2cloud.monitoring.observations import listener_observation
+
+        valid = {
+            "download_window": 4,
+            "upload_window": 2,
+            "memory_available_bytes": 100,
+            "memory_hard_min_bytes": 50,
+            "memory_limit_bytes": None,
+            "blocked_by": ["memory"],
+            "listener_window": 4,
+            "chunk_wait_seconds": 0,
+            "listener_soft": 50,
+            "listener_hard": 100,
+        }
+        self.assertIsNotNone(host.validated_admission(valid))
+        self.assertIsNone(host.validated_admission(valid | {"listener_window": None}))
+        self.assertIsNone(host.validated_admission(valid | {"listener_soft": 200, "listener_hard": 100}))
+        self.assertIsNone(host.validated_admission(valid | {"blocked_by": ["memory", "memory"]}))
+
+        now = time.time()
+        svc = SimpleNamespace(
+            db=SimpleNamespace(
+                monitoring=SimpleNamespace(
+                    listener_sample=lambda: (True, 0, [(now - 500, now + 60, 0)])
+                )
+            ),
+            listener=SimpleNamespace(_last_loop_at=time.monotonic(), client=SimpleNamespace(is_connected=lambda: True)),
+        )
+        obs = listener_observation(svc, now=now)
+        self.assertEqual(obs["stale_sources"], 0)
+        self.assertEqual(obs["retrying_sources"], 1)
+        self.assertEqual(obs["state"], "partial")

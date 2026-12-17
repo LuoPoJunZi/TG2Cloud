@@ -137,6 +137,9 @@ async def _resource_loop(self) -> None:
                 throughput=self._stage_rate("upload") + self._stage_rate("stream"),
                 active_count=len(self.upload_tasks) + streams,
             )
+            listener = getattr(self, "listener", None)
+            if listener is not None and getattr(listener, "download_backoff", None) is not None:
+                listener.download_backoff.tick(self.download_window.value)
             (self.settings.data_dir / "resource-heartbeat").touch()
             try:
                 from tg2cloud.monitoring.readiness import publish
@@ -166,7 +169,53 @@ async def _scheduler_loop(self) -> None:
         await asyncio.sleep(1)
 
 
+def _listener_order(owner, batch):
+    """Round-robin sources within the ready set, regularly giving the oldest item priority."""
+    if len(batch) < 2:
+        return batch
+    groups = {}
+    for row in batch:
+        groups.setdefault(row["source_id"], []).append(row)
+    keys = list(groups)
+    previous = getattr(owner, "_last_listener_source", None)
+    if previous in keys:
+        split = keys.index(previous) + 1
+        keys = keys[split:] + keys[:split]
+    turn = getattr(owner, "_listener_turn", 0)
+    if turn % 4 == 0:
+        first = batch[0]["source_id"]
+        keys.remove(first)
+        keys.insert(0, first)
+    result = []
+    while keys:
+        for key in keys:
+            rows = groups[key]
+            phase = (turn // len(keys)) if len(keys) % 2 == 0 else 0
+            small = 0 if (turn % 4 == 0 and not result) else (turn + phase + len(result)) % 2
+            choice = min(rows, key=lambda t: t["file_size"]) if small else rows[0]
+            rows.remove(choice)
+            result.append(choice)
+        keys = [k for k in keys if groups[k]]
+    return result
+
+
 def _queued_batches(self, states: tuple[str, ...]):
+    if states == ("queued",) and getattr(getattr(self, "listener", None), "inbox", None) is not None:
+        # Existing manual pages remain keyset-paginated independently of listener bursts.
+        cursor = 0
+        while True:
+            manual = self.db.list_states(states, limit=200, ready_only=True, after_id=cursor, listener_only=False)
+            if not manual:
+                break
+            cursor = manual[-1]["id"]
+            yield manual
+            if len(manual) < 200:
+                break
+        soft, _ = self.listener.inbox.limits()
+        ready = self.db.list_states(states, limit=soft, ready_only=True, listener_only=True)
+        if ready:
+            yield _listener_order(self, ready)
+        return
     after_id = 0
     while True:
         batch = self.db.list_states(
@@ -181,6 +230,108 @@ def _queued_batches(self, states: tuple[str, ...]):
         # in the same existing keyset page. Preserve the original cursor.
         after_id = int(batch[-1]["id"])
         yield sorted(batch, key=lambda task: (task.get("read_identity", "bot") != "bot", task["id"]))
+
+
+def _process_download_batch(self, batch, state: dict, retained_usage_fn) -> bool:
+    # Each page follows an await. Only the scan cursor and skip flags span pages.
+    state["available_slots"] = self.download_window.value - len(self.download_tasks)
+    account_state = None
+    listener_active = None
+    listener_limit = None
+    stream_slot_open = None
+    retained_used_bytes: int | None = None
+    for task in batch:
+        if state["available_slots"] <= 0:
+            return False
+        task_id = int(task["id"])
+        is_listener = task.get("read_identity", "bot") != "bot"
+        if is_listener:
+            state["listener_batch_len"] += 1
+            state["listener_max_id"] = max(state["listener_max_id"], task_id)
+        if task_id in self.download_tasks:
+            continue
+        if is_listener:
+            from tg2cloud.listening.account import state as listener_state
+            listener = getattr(self, "listener", None)
+            if account_state is None:
+                account_state = listener_state(self.db)
+            if listener is None or listener.client is None or not account_state["enabled"]:
+                self.db.set_wait_reason(task_id, "等待监听账号授权或连接；手动任务继续调度", states=("queued",))
+                state["listener_blocked"] = True
+                continue
+            if account_state.get("cooldown_until", 0) > time.time():
+                self.db.set_wait_reason(task_id, "等待监听账号冷却结束；手动任务继续调度", states=("queued",))
+                state["listener_blocked"] = True
+                continue
+            if getattr(listener, "chunk_until", 0) > time.time():
+                if not (task.get("wait_reason") or "").startswith(("监听分块等待", "监听下载限速")):
+                    self.db.set_wait_reason(task_id, "监听分块等待，手动任务继续调度", states=("queued",))
+                state["listener_blocked"] = True
+                continue
+            backoff = getattr(listener, "download_backoff", None)
+            if backoff is not None:
+                if listener_active is None:
+                    listener_active = sum(
+                        (self.db.get(active_id) or {}).get("read_identity", "bot") != "bot"
+                        for active_id in self.download_tasks
+                    )
+                if listener_limit is None:
+                    listener_limit = backoff.allowed(self.download_window.value, active=listener_active)
+                if listener_active >= listener_limit:
+                    self.db.set_wait_reason(task_id, "监听下载限速，等待并发名额恢复；手动任务继续调度", states=("queued",))
+                    state["listener_blocked"] = True
+                    continue
+        explicit_stream = requires_stream(task, self.settings.local_budget_bytes)
+        if stream_slot_open is None:
+            upload_window = getattr(self, "upload_window", None)
+            stream_slot_open = (
+                upload_window is None
+                or len(self.upload_tasks) + self._stream_count() < upload_window.value
+            )
+        if explicit_stream and not stream_slot_open:
+            self.db.set_wait_reason(task_id, STREAM_WINDOW_WAIT, states=("queued",))
+            if is_listener:
+                state["listener_per_task_skip"] = True
+            continue
+        reserve_kwargs: dict[str, object] = {}
+        if not stream_slot_open:
+            reserve_kwargs["stream_slot_available"] = False
+        if not explicit_stream and callable(retained_usage_fn):
+            if retained_used_bytes is None:
+                retained_used_bytes, _ = retained_usage_fn(
+                    download_dir=self.settings.download_dir
+                )
+            reserve_kwargs["retained_used_bytes"] = retained_used_bytes
+        reserved, reason = self.db.reserve(
+            task_id,
+            budget_bytes=self.settings.local_budget_bytes,
+            current_free_bytes=min(self.snapshot.disk_free, shutil.disk_usage(self.settings.download_dir).free),
+            minimum_free_bytes=self.settings.min_free_disk_bytes,
+            download_dir=self.settings.download_dir,
+            **reserve_kwargs,
+        )
+        if not reserved:
+            self.log.debug("任务 #%s 暂不放行：%s", task_id, reason)
+            if is_listener:
+                state["listener_per_task_skip"] = True
+            continue
+        async_task = asyncio.create_task(
+            self._download_one(task_id), name=f"download-{task_id}"
+        )
+        self.download_tasks[task_id] = async_task
+        stream_slot_open = None
+        if is_listener:
+            turn = getattr(self, "_listener_turn", 0)
+            if turn % 4 != 0:
+                self._last_listener_source = task.get("source_id")
+            self._listener_turn = turn + 1
+            if listener_active is not None:
+                listener_active += 1
+        async_task.add_done_callback(
+            lambda done, tid=task_id: _download_finished(self, tid, done)
+        )
+        state["available_slots"] -= 1
+    return True
 
 
 async def _start_downloads(self) -> None:
@@ -199,85 +350,52 @@ async def _start_downloads(self) -> None:
         return
     self._resource_pause_reason = ""
     available_slots = self.download_window.value - len(self.download_tasks)
-    listener_active = None
     retained_usage_fn = getattr(self.db, "retained_failure_usage", None)
     if available_slots <= 0:
         self._resource_pause_reason = "等待下载并发窗口；请查看内存、目的端与活动任务"
         return
+    state = {
+        "available_slots": available_slots,
+        "listener_blocked": False,
+        "listener_per_task_skip": False,
+        "listener_max_id": 0,
+        "listener_batch_len": 0,
+    }
     for batch in self._queued_batches(("queued",)):
         await asyncio.sleep(0)
         if not self._sample_fresh() or not self._destination_ready() or self.db.is_paused():
             return
         # A page has no awaits. Refresh after yielding or admitting a new download.
-        stream_slot_open = None
-        retained_used_bytes: int | None = None
-        for task in batch:
-            if available_slots <= 0:
-                return
-            task_id = int(task["id"])
-            if task_id in self.download_tasks:
-                continue
-            if task.get("read_identity", "bot") != "bot":
-                from tg2cloud.listening.account import state as listener_state
-                listener = getattr(self, "listener", None)
-                account_state = listener_state(self.db)
-                if (listener is None or listener.client is None or not account_state["enabled"]
-                        or account_state.get("cooldown_until", 0) > time.time()):
-                    self.db.set_wait_reason(task_id, "等待监听账号授权、连接或冷却结束；手动任务继续调度", states=("queued",))
-                    continue
-                backoff = getattr(listener, "download_backoff", None)
-                if backoff is not None:
-                    allowed = backoff.allowed(self.download_window.value)
-                    if allowed < self.download_window.value:
-                        if listener_active is None:
-                            listener_active = sum(
-                                (self.db.get(active_id) or {}).get("read_identity", "bot") != "bot"
-                                for active_id in self.download_tasks
-                            )
-                        if listener_active >= allowed:
-                            self.db.set_wait_reason(task_id, "监听下载限速，等待并发名额恢复；手动任务继续调度", states=("queued",))
-                            continue
-            explicit_stream = requires_stream(task, self.settings.local_budget_bytes)
-            if stream_slot_open is None:
-                upload_window = getattr(self, "upload_window", None)
-                stream_slot_open = (
-                    upload_window is None
-                    or len(self.upload_tasks) + self._stream_count() < upload_window.value
+        if not _process_download_batch(self, batch, state, retained_usage_fn):
+            return
+    listener = getattr(self, "listener", None)
+    if (
+        state["available_slots"] > 0
+        and getattr(listener, "inbox", None) is not None
+        and not state["listener_blocked"]
+        and state["listener_per_task_skip"]
+    ):
+        soft, hard = listener.inbox.limits()
+        if state["listener_batch_len"] >= soft:
+            remaining = max(0, hard - soft)
+            after_id = state["listener_max_id"]
+            while remaining > 0 and state["available_slots"] > 0 and not state["listener_blocked"]:
+                extra = self.db.list_states(
+                    ("queued",),
+                    limit=min(soft, remaining),
+                    ready_only=True,
+                    after_id=after_id,
+                    listener_only=True,
                 )
-            if explicit_stream and not stream_slot_open:
-                self.db.set_wait_reason(task_id, STREAM_WINDOW_WAIT, states=("queued",))
-                continue
-            reserve_kwargs: dict[str, object] = {}
-            if not stream_slot_open:
-                reserve_kwargs["stream_slot_available"] = False
-            if not explicit_stream and callable(retained_usage_fn):
-                if retained_used_bytes is None:
-                    retained_used_bytes, _ = retained_usage_fn(
-                        download_dir=self.settings.download_dir
-                    )
-                reserve_kwargs["retained_used_bytes"] = retained_used_bytes
-            reserved, reason = self.db.reserve(
-                task_id,
-                budget_bytes=self.settings.local_budget_bytes,
-                current_free_bytes=min(self.snapshot.disk_free, shutil.disk_usage(self.settings.download_dir).free),
-                minimum_free_bytes=self.settings.min_free_disk_bytes,
-                download_dir=self.settings.download_dir,
-                **reserve_kwargs,
-            )
-            if not reserved:
-                self.log.debug("任务 #%s 暂不放行：%s", task_id, reason)
-                continue
-            async_task = asyncio.create_task(
-                self._download_one(task_id), name=f"download-{task_id}"
-            )
-            self.download_tasks[task_id] = async_task
-            stream_slot_open = None
-            if listener_active is not None and task.get("read_identity", "bot") != "bot":
-                listener_active += 1
-            async_task.add_done_callback(
-                lambda done, tid=task_id: _download_finished(self, tid, done)
-            )
-            available_slots -= 1
+                if not extra:
+                    break
+                after_id = max(int(row["id"]) for row in extra)
+                remaining -= len(extra)
+                await asyncio.sleep(0)
+                if not self._sample_fresh() or not self._destination_ready() or self.db.is_paused():
+                    return
+                if not _process_download_batch(self, _listener_order(self, extra), state, retained_usage_fn):
+                    return
 
 
 def _download_finished(self, task_id, done):
@@ -285,6 +403,17 @@ def _download_finished(self, task_id, done):
         self.download_tasks.pop(task_id)
         if task_id not in self.upload_tasks:
             self._progress.pop(task_id, None)
+
+
+def _upload_finished(self, task_id: int) -> None:
+    self.upload_tasks.pop(task_id, None)
+    self._progress.pop(task_id, None)
+    release = getattr(self.db, "release_upload_slot", None)
+    if callable(release):
+        try:
+            release(task_id)
+        except Exception:
+            self.log.warning("释放任务 #%s 上传并发名额失败", task_id, exc_info=True)
 
 
 async def _start_uploads(self) -> None:
@@ -318,7 +447,6 @@ async def _start_uploads(self) -> None:
             )
             self.upload_tasks[task_id] = async_task
             async_task.add_done_callback(
-                lambda _, tid=task_id: self.upload_tasks.pop(tid, None)
+                lambda _, tid=task_id: _upload_finished(self, tid)
             )
-            async_task.add_done_callback(lambda _, tid=task_id: self._progress.pop(tid, None))
             available_slots -= 1

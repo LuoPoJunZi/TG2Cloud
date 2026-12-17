@@ -75,7 +75,7 @@ async def templates(owner, event, sid, notice=""):
     await planning.output(event, notice + "\n规则方案（仅管理员）\n最多保存 8 个方案；仅复制筛选条件，不改命名、保存目录或自动／确认模式。\n点击方案可选择来源、预览并应用。", rows)
 
 
-async def selection(owner, event, context):
+async def selection(owner, event, context, notice=""):
     actor = current_user(owner.settings.allowed_user_id)
     repo = service.repository(owner, actor)
     _, store = service.template_store(repo, actor)
@@ -90,7 +90,8 @@ async def selection(owner, event, context):
     rows += [[b("预览所选来源变化", "template-offer", context)],
              [b("删除此方案", "template-delete-offer", context)],
              [b("返回规则方案", "templates", context["sid"])]]
-    await planning.output(event, "应用规则方案：" + item["name"] + "\n" + rule_summary(item["rules"], compact=True)
+    prefix = (notice + "\n\n") if notice else ""
+    await planning.output(event, prefix + "应用规则方案：" + item["name"] + "\n" + rule_summary(item["rules"], compact=True)
                           + f"\n已选 {len(context['targets'])} 个来源，一次最多 8 个；预览确认后生效。", rows)
 
 
@@ -123,9 +124,15 @@ def gap_detail(record):
         return "旧记录没有时间信息，无法确定缺失范围。"
     def stamp(key):
         return datetime.fromtimestamp(record[key], timezone.utc).strftime("%Y-%m-%d %H:%M")
-    delta = max(0, record["detected"] - record["last"])
-    return (f"累计记录 {record['count']} 次，最近一次（UTC）\n上次轮询 {stamp('last')}\n"
-            f"发现缺口 {stamp('detected')}，间隔 {delta / 3600:.1f} 小时\n"
+    last = record.get("last") or 0
+    last_text = stamp("last") if last > 0 else "尚未记录"
+    gap_line = (
+        f"发现缺口 {stamp('detected')}，间隔 {max(0, record['detected'] - last) / 3600:.1f} 小时\n"
+        if last > 0
+        else f"发现缺口 {stamp('detected')}\n"
+    )
+    return (f"累计记录 {record['count']} 次，最近一次（UTC）\n上次轮询 {last_text}\n"
+            + gap_line
             + ("恢复轮询 " + stamp("recovered") if record.get("recovered") else "尚未记录恢复时间"))
 
 
@@ -135,7 +142,29 @@ async def callback(owner, event, args):
     action, *values = args
     b = lambda label, *a: planning.token_button(owner, actor, label, ("listen-tool", *a))
     try:
-        if action == "gaps":
+        if action in {"queue", "queue-set"}:
+            from tg2cloud.persistence.inbox import QUEUE_PRESETS, QUEUE_STATES
+            inbox = owner.listener.inbox
+            if action == "queue-set":
+                current = inbox.preset()
+                if current != values[0]:
+                    raise PlanningError("队列设置已变化，请刷新。")
+                if values[1] != current:
+                    with repo.transaction(actor, admin=True):
+                        if inbox.preset() != values[0]:
+                            raise PlanningError("队列设置已变化，请刷新。")
+                        inbox.configure(values[1])
+            current = inbox.preset()
+            soft, hard = inbox.limits()
+            depth = owner.db.count_states(QUEUE_STATES)
+            rows = [[b(("✓ " if key == current else "") + f"{label} · {a} / {z}", "queue-set", current, key)]
+                    for (key, (a, z)), label in zip(QUEUE_PRESETS.items(), ("小队列", "标准", "大队列"))]
+            rows.append([planning.token_button(owner, actor, "返回监听管理", ("listen",))])
+            await planning.output(event, f"监听队列 · 当前 {depth} / {hard}（含手动下载）\n"
+                                  f"每轮优先调度前 {soft} 个就绪监听任务，其余先登记，不占下载额度。"
+                                  "达到接收上限会延后处理，超过 6 小时可能漏收。\n"
+                                  "选择调度范围 / 接收上限，立即生效。调小不删除已有任务。", rows)
+        elif action == "gaps":
             sources = [s for s in repo.sources(actor) if s["gap"]]
             limit = planning.SOURCE_PAGE_SIZE
             page = min(values[0], max(0, (len(sources) - 1) // limit))
@@ -187,19 +216,23 @@ async def callback(owner, event, args):
         elif action == "toggle-source":
             context, sid, revision = values
             context = copy.deepcopy(context)
+            notice = ""
             if sid in context["targets"]:
                 context["targets"].pop(sid)
             elif len(context["targets"]) < 8:
                 context["targets"][sid] = revision
             else:
-                raise PlanningError("一次最多选择 8 个来源。")
-            await selection(owner, event, context)
+                notice = "一次最多选择 8 个来源，请先取消其他来源后再选。"
+            await selection(owner, event, context, notice=notice)
         elif action == "template-offer":
             context = values[0]
             _, store = service.template_store(repo, actor)
             item = next((x for x in store["items"] if x["id"] == context["template"]), None)
-            if not context["targets"] or item is None or store["revision"] != context["revision"]:
-                raise PlanningError("请选择来源；方案变化后请重新预览。")
+            if item is None or store["revision"] != context["revision"]:
+                raise PlanningError("规则方案已变化，请重新预览。")
+            if not context["targets"]:
+                await selection(owner, event, context, notice="请先选择至少一个来源。")
+                return
             text = "确认应用以下筛选变化？命名、目录、启停和转存模式保持原值。\n新规则：\n" + rule_summary(item["rules"], compact=True)
             for sid, revision in context["targets"].items():
                 source = repo.source(actor, sid)

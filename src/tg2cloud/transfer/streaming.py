@@ -235,6 +235,15 @@ async def _stream_one(self, task_id: int) -> None:
         current = self.db.get(task_id) or task
         retained_remote = str(current.get("remote_path") or "")
         extra = await _reconcile_uncommitted_remote(self, task_id, stream=True)
+        staging_resume = getattr(self.db, "staging_resume", None)
+        if (not extra.get("failure_kind") and current.get("remote_temp_path")
+                and callable(staging_resume) and staging_resume(task_id)):
+            extra = {
+                **extra,
+                "failure_kind": "remote_conflict",
+                "error": safe_failure(RemoteReviewRequired("续传暂存重试次数已用完；保留现场等待核对")),
+                "wait_reason": "已停止自动重试；请核对远端暂存或换名重传",
+            }
         default_error = (
             "流式传输重试次数已经用完"
             + ("；" + last_failure if last_failure else "")

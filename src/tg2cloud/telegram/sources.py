@@ -102,7 +102,9 @@ async def bulk(owner, event, actor, items, *, confirmation=None):
     rows = []
     if ready:
         lines.append(f"\n仅启用本次目录就绪的 {len(ready)} 个新来源，从当前消息开始。")
-        rows.append([token_button(owner, actor, label, ("bulk-enable", tuple(ready), mode))
-                     for label, mode in (("全部启用自动转存", False), ("全部启用确认转存", True))])
+        rows.append([
+            token_button(owner, actor, "全部启用自动转存", ("bulk-enable-offer", tuple(ready), False)),
+            token_button(owner, actor, "全部启用确认转存", ("bulk-enable", tuple(ready), True)),
+        ])
     rows.append([token_button(owner, actor, "暂不启用" if ready else "返回监听管理", ("listen",))])
     await output(event, text + "\n\n" + "\n".join(lines), rows)

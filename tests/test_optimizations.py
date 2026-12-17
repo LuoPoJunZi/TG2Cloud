@@ -234,7 +234,7 @@ class OptimizationTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("本地　0.00 / 20.00 GB", resource_text)
         self.assertEqual(
             [button.text for button in resources.edit.await_args.kwargs["buttons"][0]],
-            ["🔄", "↩️"],
+            ["刷新资源", "返回系统状态"],
         )
 
     def test_resource_page_hides_filesystem_inventory_and_keeps_capacity(self) -> None:
@@ -256,7 +256,8 @@ class OptimizationTests(unittest.IsolatedAsyncioTestCase):
         self.service._dashboard_resource_snapshot = replace(self.service.snapshot, filesystems=(("数据库", 1),))
         self.service._resource_pause_reason = "文件系统剩余空间触及安全线，暂停新任务"
         text = self.service._format_vps_resources()
-        self.assertIn("保护状态　" + self.service._resource_pause_reason, text)
+        self.assertIn("⚠️ 磁盘空间不足", text)
+        self.assertIn(self.service._resource_pause_reason, self.service._format_doctor())
         self.assertNotIn("文件系统（", text)
         self.assertNotIn("数据库", text)
         self.assertIn("磁盘　60.00 GB 可用", text)
@@ -278,6 +279,7 @@ class OptimizationTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("内存　--", text)
         self.assertIn("磁盘　--", text)
         self.assertIn("本地　0.00 / 20.00 GB", text)
+        self.assertIn("⚠️ 资源数据暂不可用", text)
 
     async def test_legacy_status_callback_returns_current_dashboard(self) -> None:
         self.service._probe_destination_once = AsyncMock()

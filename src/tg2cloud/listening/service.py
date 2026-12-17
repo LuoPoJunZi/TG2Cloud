@@ -16,7 +16,13 @@ from tg2cloud.domain.source_directories import media_directory
 from tg2cloud.listening import account, rules
 from tg2cloud.listening.transport import FLOOD_WAITS, DownloadBackoff, download_scope
 from tg2cloud.monitoring.observations import record_event
-from tg2cloud.persistence.inbox import ListenerInbox, event_room
+from tg2cloud.persistence.inbox import (
+    BUFFER_WAIT,
+    GAP_STATUS,
+    QUEUE_STATES,
+    ListenerInbox,
+    event_room,
+)
 from tg2cloud.persistence.plans import Plans
 
 BATCH = 100
@@ -224,12 +230,7 @@ class CheckedSource:
         def waiting(seconds):
             from tg2cloud.transfer.watchdog import note_wait
             note_wait(self.listener.owner, self.task["id"], seconds)
-            self.listener.download_limited()
-            current = account.state(self.listener.db)
-            account.write_state(
-                self.listener.db, expected=current, status="Telegram 下载限速冷却",
-                cooldown_until=max(current.get("cooldown_until", 0), time.time() + seconds),
-            )
+            self.listener.download_limited(seconds)
             should_log = self.listener.record_wait(self.task, seconds)
             if should_log:
                 self.listener.owner.log.info(
@@ -237,6 +238,18 @@ class CheckedSource:
                     self.task["id"], seconds,
                 )
 
+        callback = options.get("progress_callback")
+        received = 0
+
+        def measured(count, total):
+            nonlocal received
+            if count > received:
+                self.listener.download_backoff.progress(count - received)
+                received = count
+            return callback(count, total)
+
+        if callback:
+            options["progress_callback"] = measured
         try:
             validate()
             with download_scope(validate, waiting):
@@ -256,7 +269,7 @@ class CheckedSource:
         if self._identity()[0] is not client:
             raise ListenerReadError("监听连接已变化；忽略旧请求错误，请重新核验任务")
         if isinstance(exc, FLOOD_WAITS):
-            self.listener.download_limited()
+            self.listener.download_limited(cooldown_seconds=max(5, exc.seconds))
             await self.listener.source_failure(source, exc)
             raise ListenerRateLimited(
                 f"Telegram 限流，需等待至少 {max(5, exc.seconds)} 秒；"
@@ -344,7 +357,7 @@ class Listener:
             owner.settings.allowed_user_id,
         )
         self.plans = Plans(self.db, self.admin)
-        self.inbox = ListenerInbox(self.plans.c)
+        self.inbox = ListenerInbox(self.plans.c, lock=self.db._lock)
         self.client = None
         self._session = None
         self._last_notice = None
@@ -354,6 +367,7 @@ class Listener:
         self._maintenance_warning = False
         self._connect_failures = 0
         self.download_backoff = DownloadBackoff()
+        self.chunk_until = self.inbox.chunk_deadline()
         self._slow_poll_until = 0.0
         self.wait_records = OrderedDict()
 
@@ -392,11 +406,16 @@ class Listener:
                 + (f"当前 {active} 项等待" if active else "当前无等待")
                 + "（本进程最近 64 项任务的请求等待总和，可能重叠，不等于无进度时间）")
 
-    def download_limited(self):
+    def download_limited(self, seconds=0, *, cooldown_seconds=0):
+        if seconds:
+            until = time.time() + seconds
+            if until > self.chunk_until:
+                self.chunk_until = until
+                self.inbox.remember_chunk_deadline(until)
         self._slow_poll_until = time.monotonic() + self.download_backoff.RECOVER_INTERVAL
         # Keep this signal separate from the resource window shared by manual tasks.
         window = getattr(self.owner, "download_window", None)
-        self.download_backoff.limited(getattr(window, "value", 1))
+        self.download_backoff.limited(getattr(window, "value", 1), seconds, cooldown_seconds=cooldown_seconds)
 
     def require_admin(self, actor):
         self.plans.authorize(actor, admin=True)
@@ -646,10 +665,13 @@ class Listener:
         if not matched:
             self.inbox.journal(source, message.id, reason, item["attachment"])
             return False, None
-        if self.db.count_states(("queued", "reserved", "downloading", "streaming")) >= 100:
+        soft, hard = self.inbox.limits()
+        depth = self.db.count_states(QUEUE_STATES)
+        if depth >= hard:
             raise ReceiveLimited(
                 "资源受限：队列达到监听接收上限；保留进度，优先处理手动任务"
             )
+        listener_depth = self.db.count_states(QUEUE_STATES, listener_only=True)
         plan, created = self.plans.create(
             self.admin,
             item,
@@ -664,6 +686,8 @@ class Listener:
         if not source["config"]["confirmation"]:
             try:
                 submitted = self.plans.submit(self.admin, plan["id"], plan["revision"])
+                if listener_depth >= soft and submitted[1]:
+                    self.db.set_wait_reason(submitted[0]["id"], BUFFER_WAIT, states=("queued",))
             except (ValueError, RuntimeError):
                 self.inbox.hold_plan(plan["id"])
         return created, submitted
@@ -731,6 +755,7 @@ class Listener:
             source.get("polled_at") and time.time() - source["polled_at"] > LOOKBACK
         )
         gap = overdue or bool(source.get("gap"))
+        marked_gap = overdue
         if self._active_cursor(source, client) is None:
             return
         self._verified_until[source["chat"]] = time.monotonic() + 10
@@ -763,6 +788,9 @@ class Listener:
                 if self._active_cursor(source, client) is None:
                     return
                 self.inbox.mark_gap(source, iter_kwargs["min_id"])
+            source = source | {"gap": 1}
+            gap = True
+            marked_gap = True
         if len(messages) > BATCH:
             tail = getattr(messages[BATCH - 1], "grouped_id", None)
             messages = messages[:BATCH] + (
@@ -787,10 +815,12 @@ class Listener:
                 with self.plans.transaction(self.admin, admin=True):
                     if self._active_cursor(source, client) is None:
                         return
-                    if not gap:
+                    if not marked_gap:
                         self.inbox.mark_gap(source, m.id)
                         source = source | {"gap": 1}
                         gap = True
+                        marked_gap = True
+                        page.status = GAP_STATUS
                     else:
                         self.inbox.advance(source, m.id, page.status)
 

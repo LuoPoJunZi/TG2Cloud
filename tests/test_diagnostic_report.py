@@ -21,6 +21,16 @@ class ReportTests(unittest.TestCase):
         self.db = TaskDB(self.root / "tg115.db")
         self.addCleanup(self.db.close)
 
+    def test_listener_waits_are_distinct_from_account_cooldown(self):
+        from tg2cloud.deployment.readiness import waiting_lines
+        for i, reason in enumerate(("监听分块等待", "监听下载限速", "等待监听账号", "已登记，等待进入监听调度范围", "等待监听账号冷却结束")):
+            t, _ = self.db.create_task(chat_id=1, sender_id=1, message_id=i+1, file_name="private", file_size=4)
+            self.db.update(t["id"], wait_reason=reason)
+        result = collect(self.root, environment={"TG2CLOUD_STORAGE_BACKEND": "openlist"})
+        self.assertEqual(result["waiting"], {"listener_chunk": 1, "listener_limit": 1, "listener_account": 1,
+                                             "listener_buffer": 1, "listener_cooldown": 1})
+        self.assertIn("监听分块等待", waiting_lines(result["waiting"])[0])
+
     def test_readonly_whitelist_contains_no_names_credentials_raw_errors(self):
         task, _ = self.db.create_task(chat_id=1, sender_id=1, message_id=1, file_name="SYNTHETIC_PRIVATE_NAME.mp4", file_size=5)
         self.db.update(task["id"], state="download_failed", failure_kind="SYNTHETIC_PRIVATE_TYPE", error="PRIVATE_PASSWORD")
@@ -202,3 +212,39 @@ class ReportTests(unittest.TestCase):
         self.assertIn("WebDAV 探测连接异常：2 次",report)
         self.assertNotIn("本次未发现明确处理项",report)
         self.assertIn("当前无此范围内的失败任务",report)
+
+    def test_expired_chunk_wait_reason_is_not_misclassified_as_chunk_wait(self):
+        import time
+
+        from tg2cloud.version import VERSION
+
+        task, _ = self.db.create_task(chat_id=1, sender_id=1, message_id=9, file_name="private", file_size=4)
+        self.db.update(task["id"], wait_reason="监听分块等待，手动任务继续调度")
+        snapshot = {
+            "schema": 1,
+            "version": VERSION,
+            "edition": "openlist",
+            "sampled_at": time.time(),
+            "ttl": 60,
+            "checks": {"telegram": "ok", "destination": "ok", "queue": "ok", "capacity": "ok"},
+            "queued": 1,
+            "active": 0,
+            "cooldown_seconds": 0,
+            "queue_wait": "download_slots",
+            "admission": {
+                "download_window": 4,
+                "upload_window": 2,
+                "listener_window": 4,
+                "chunk_wait_seconds": 0,
+                "listener_soft": 100,
+                "listener_hard": 300,
+                "memory_available_bytes": 1024,
+                "memory_hard_min_bytes": 512,
+                "memory_limit_bytes": None,
+                "blocked_by": [],
+            },
+        }
+        (self.root / "readiness.json").write_text(json.dumps(snapshot))
+        result = collect(self.root, environment={"TG2CLOUD_STORAGE_BACKEND": "openlist"})
+        self.assertNotIn("listener_chunk", result["waiting"])
+        self.assertEqual(result["waiting"], {"download_slots": 1})

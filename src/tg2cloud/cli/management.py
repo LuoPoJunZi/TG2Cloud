@@ -283,8 +283,12 @@ class Management:
             return False
         index = int(action) - 1
         label = ("启动", "停止", "重启")[index % 3] + (" Bot" if index < 3 else "存储网关")
-        prompt = {"7": "确认暂停新任务调度？活动传输将继续", "8": "确认恢复新任务调度"}.get(
-            action, f"确认{label}？进行中的任务或外部访问可能中断")
+        prompt = {
+            "1": "确认启动 Bot？",
+            "4": "确认启动存储网关？",
+            "7": "确认暂停新任务调度？活动传输将继续",
+            "8": "确认恢复新任务调度",
+        }.get(action, f"确认{label}？进行中的任务或外部访问可能中断")
         if not self.ui.confirm(prompt):
             return False
         with edition_lock(Path("/opt/tg2cloud-cli-locks") / (self.product.key + ".lock")):
@@ -547,8 +551,13 @@ class Management:
                 elif action == "15":
                     pages.diagnostics(self, instance)
                 elif action == "17":
-                    if not self.switch_gateway(instance):
-                        return 0
+                    previous = (self.product, self.install_dir, self.mode_hint)
+                    if self.switch_gateway(instance) and not self.discover().present:
+                        candidate = self.discover()
+                        if self.ui.confirm(self.product.display_name + " 尚未安装，是否进入安装向导？"):
+                            self.upgrade(candidate)
+                            return 0
+                        self.product, self.install_dir, self.mode_hint = previous
                 elif action == "99" and self.remove(instance):
                     return 0
             except (ValueError, RuntimeError, TimeoutError, OSError) as exc:

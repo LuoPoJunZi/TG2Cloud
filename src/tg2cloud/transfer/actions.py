@@ -197,6 +197,9 @@ async def _offer_drop_local(
         return
     token = secrets.token_hex(6)
     plans = getattr(self, "_drop_local_confirmations", {})
+    now = time.monotonic()
+    for stale_id in [k for k, v in list(plans.items()) if float(v.get("expires", 0)) < now]:
+        plans.pop(stale_id, None)
     try:
         identity = _local_snapshot(self, task)
     except OSError:
@@ -388,7 +391,7 @@ async def _confirm_drop_local(
         try:
             finished = self.db.finish_drop_retained_local(task_id, sender_id=actor)
         except sqlite3.Error as exc:
-            self.log.warning("放弃任务 #%s 本地副本后提交数据库失败：%s", task_id, exc)
+            self.log.warning("放弃任务 #%s 本地副本后提交数据库失败：%s", task_id, type(exc).__name__)
             finished = False
         if not finished:
             if local_deleted:

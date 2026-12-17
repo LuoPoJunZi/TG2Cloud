@@ -48,6 +48,11 @@ def local_usage(service) -> LocalUsage:
     return LocalUsage(active_bytes=total)
 
 
+def poll_stale(polled_at, next_retry, now, enabled_count):
+    age = now - polled_at
+    return next_retry <= now and (polled_at <= 0 or age < 0 or age > max(180, enabled_count * 12))
+
+
 def listener_observation(service, *, now=None):
     now = time.time() if now is None else now
     value = unknown_listener()
@@ -64,7 +69,7 @@ def listener_observation(service, *, now=None):
         if any(not math.isfinite(age) for age in ages):
             return unknown_listener()
         value["poll_age_seconds"] = max((int(age) for age in ages), default=-1)
-        value["stale_sources"] = sum(age < 0 or age > 180 for age in ages)
+        value["stale_sources"] = sum(poll_stale(row[0], row[1], now, len(sources)) for row in sources)
         value["gap_sources"] = sum(bool(row[2]) for row in sources)
         value["retrying_sources"] = sum(row[1] > now for row in sources)
         tick = getattr(listener, "_last_loop_at", None)

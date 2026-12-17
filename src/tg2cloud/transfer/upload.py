@@ -263,6 +263,12 @@ async def _execute_upload_one(self, task_id: int) -> None:
         return
     if local_path:
         task["_upload_identity"] = _local_identity(local_path)
+    if task.get("state") == "downloaded":
+        self.db.transition(task_id, "waiting_upload")
+        identity = task.get("_upload_identity")
+        task = self.db.get(task_id) or task
+        if identity is not None:
+            task["_upload_identity"] = identity
     if task.get("state") == "cleanup_pending":
         recorded_remote = str(task.get("remote_path") or "")
         try:
@@ -326,7 +332,8 @@ async def _execute_upload_one(self, task_id: int) -> None:
             next_retry_at=0,
         )
         task = (self.db.get(task_id) or task) | {"_upload_identity": task["_upload_identity"]}
-    if (task.get("remote_temp_path") and self.db.staging_resume(task_id)
+    staging_resume = getattr(self.db, "staging_resume", None)
+    if (task.get("remote_temp_path") and callable(staging_resume) and staging_resume(task_id)
             and (not self._local_complete(task) or self.settings.storage_backend != "clouddrive2")):
         await self._hold_transfer_failure(task_id, RemoteReviewRequired("暂存复验条件已变化"))
         return
@@ -458,9 +465,20 @@ async def _execute_upload_one(self, task_id: int) -> None:
                 if attempt + 1 < self.settings.max_retries:
                     await asyncio.sleep(min(120, 3 ** (attempt + 1)))
         extra = await _reconcile_uncommitted_remote(self, task_id)
+        current = self.db.get(task_id) or task
+        staging_resume = getattr(self.db, "staging_resume", None)
+        if (not extra.get("failure_kind") and current.get("remote_temp_path")
+                and callable(staging_resume) and staging_resume(task_id)):
+            extra = {
+                **extra,
+                "failure_kind": "remote_conflict",
+                "error": safe_failure(RemoteReviewRequired("续传暂存重试次数已用完；保留现场等待核对")),
+                "wait_reason": "已停止自动重试；请核对远端暂存或换名重传",
+            }
+        failed_state = "upload_failed_retained" if can_transition(current["state"], "upload_failed_retained") else "download_failed"
         self.db.transition(
             task_id,
-            "upload_failed_retained",
+            failed_state,
             error=extra.pop("error", "上传重试次数已经用完；本地完整文件已保留"),
             **extra,
         )
@@ -483,8 +501,19 @@ async def _execute_upload_one(self, task_id: int) -> None:
         raise
     except Exception as exc:
         self.log.exception("任务 #%s 上传发生未处理异常", task_id)
+        current = self.db.get(task_id) or task
+        failed_state = "upload_failed_retained" if can_transition(current["state"], "upload_failed_retained") else "download_failed"
+        extra: dict[str, Any] = {}
+        staging_resume = getattr(self.db, "staging_resume", None)
+        if current.get("remote_temp_path") and callable(staging_resume) and staging_resume(task_id):
+            extra = {
+                "failure_kind": "remote_conflict",
+                "error": safe_failure(RemoteReviewRequired("续传暂存发生异常；保留现场等待核对")),
+                "wait_reason": "已停止自动重试；请核对远端暂存或换名重传",
+            }
         self.db.transition(
             task_id,
-            "upload_failed_retained",
-            error=safe_failure(exc),
+            failed_state,
+            error=extra.pop("error", safe_failure(exc)),
+            **extra,
         )

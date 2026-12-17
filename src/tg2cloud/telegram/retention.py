@@ -64,7 +64,10 @@ async def home(owner, event, notice=""):
 
 
 async def _offer(owner, event, policy):
-    text = "确认启用自动清理\n\n" + _summary(policy) + "\n每 30 分钟检查一次，优先清理最早失败的副本。"
+    active = owner.db.retention.policy(_admin(owner)).mode != "manual"
+    heading = "确认修改自动清理设置" if active else "确认启用自动清理"
+    label = "确认保存" if active else "确认启用"
+    text = f"{heading}\n\n" + _summary(policy) + "\n每 30 分钟检查一次，优先清理最早失败的副本。"
     if policy.mode == "smart":
         text += (f"\n普通副本：可用空间低于 20% 时保留 {min(policy.hours, 6)} 小时，低于 10% 或触及磁盘安全线时保留 1 小时。"
                  "空间恢复后停止提前清理。")
@@ -74,7 +77,7 @@ async def _offer(owner, event, policy):
     text += ("\n\n范围包括你已有的失败副本。仅删除 VPS 本地文件，保留任务记录和远端文件。"
              "原消息消失后可能无法找回，请先将重要文件设为永久保留。")
     await planning.output(event, text, [
-        [button(owner, "确认启用", "save", policy)], _back(owner),
+        [button(owner, label, "save", policy)], _back(owner),
     ])
 
 

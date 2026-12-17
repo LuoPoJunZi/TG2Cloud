@@ -100,16 +100,24 @@ def _retry_task(self, task: dict[str, Any]) -> bool:
         return False
     task = self.db.get(task_id) or task
     actor = current_user(self.settings.allowed_user_id)
-    if task.get("sender_id") != actor or needs_review(task):
+    staging_resume = getattr(self.db, "staging_resume", None)
+    if (task.get("sender_id") != actor or needs_review(task)
+            or (task.get("remote_temp_path") and callable(staging_resume) and staging_resume(task_id))):
         return False
     state = task["state"]
     if task.get("cancel_requested"):
         if drop_in_progress(task):
             return False
-        # A manual retry withdraws the cancellation intent, not its paths.
+        if state in FAILED_STATES:
+            return self.db.requeue(
+                task_id, sender_id=actor,
+                expected_updated_at=task["updated_at"],
+                local_complete=self._local_complete(task),
+                clear_cancel=True,
+            )
+        # Non-failed state interrupted by cancel_requested: withdraw cancellation intent cleanly.
         self.db.update(task_id, cancel_requested=0)
-        if state not in FAILED_STATES:
-            self.db.recover(self.settings.download_dir, task_id=task_id)
+        self.db.recover(self.settings.download_dir, task_id=task_id)
         task = self.db.get(task_id) or task
         state = task["state"]
     if state in FAILED_STATES:

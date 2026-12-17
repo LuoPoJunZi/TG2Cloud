@@ -108,6 +108,30 @@ class ManagementTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(sum(s["gap"] for s in self.repo.sources(self.admin)), 8)
         self.assertEqual(self.db.counts(), {})
 
+    async def test_poll_threshold_uses_all_enabled_sources_during_search_and_paging(self):
+        from tg2cloud.monitoring.observations import listener_observation
+        for i in range(2, 21):
+            self.add_source(-1000-i)
+        self.listener.client.is_connected = lambda: True
+        self.listener._last_loop_at = time.monotonic()
+        now = time.time()
+        self.repo.c.execute("UPDATE listener_sources SET polled_at=?", (now-200,))
+        for stamp, retry, label, stale in ((now-200, 0, "启用", 0), (now-241, 0, "轮询延迟", 1),
+                                           (0, 0, "轮询延迟", 1), (0, now+60, "重试中", 0)):
+            self.repo.c.execute("UPDATE listener_sources SET polled_at=?,next_retry=? WHERE id=20", (stamp, retry))
+            observed = listener_observation(self.owner, now=now)
+            self.assertEqual(observed["stale_sources"], stale)
+            self.assertEqual(observed["retrying_sources"], int(bool(retry)))
+            for page, query in ((0, "合成频道1020"), (2, "")):
+                e = self.e()
+                await planning.listening(self.owner, e, page=page, query=query)
+                self.capture(e)
+                self.assertIn("合成频道1020 · " + label, [b.text for row in self.rows for b in row])
+            e = self.e()
+            await planning.source_card(self.owner, e, 20)
+            self.capture(e)
+            self.assertIn("状态：" + label, self.text)
+
     def test_current_status_is_independent_of_gap(self):
         now = time.time()
         state = account.state(self.db)

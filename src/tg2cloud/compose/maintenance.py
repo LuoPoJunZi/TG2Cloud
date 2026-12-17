@@ -86,7 +86,10 @@ def resources(manager, instance):
         return False
     if action == "1":
         manager.readiness(instance)
-        manager.checked_run("docker exec " + manager.product.bot_container + " python -B -m tg2cloud.monitoring.diagnostics", timeout=30)
+        if instance.running:
+            manager.checked_run("docker exec " + manager.product.bot_container + " python -B -m tg2cloud.monitoring.diagnostics", timeout=30)
+        else:
+            manager.log("Bot 容器未运行，无法在容器内采集资源状态。")
     elif action == "3":
         manager.checked_run("docker version --format '{{.Server.Version}}'", timeout=20)
         manager.log("请使用厂商当前受支持的 Docker；28.0.0 前回环端口存在同网段可达的历史风险，需独立核对。")

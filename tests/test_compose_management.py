@@ -441,6 +441,25 @@ class ResourceAndControlTests(unittest.TestCase):
             with patch.object(Path, "is_symlink", autospec=True, side_effect=lambda p: p == db_path), self.assertRaisesRegex(ValueError, "安全"):
                 lifecycle.scheduler_state(root)
 
+    def test_resources_option_one_skips_docker_exec_when_bot_stopped(self):
+        logs = []
+        manager = SimpleNamespace(
+            heading=Mock(),
+            session=Mock(),
+            product=PRODUCTS["openlist"],
+            log=logs.append,
+            ui=SimpleNamespace(ask=Mock(return_value="1")),
+            readiness=Mock(),
+            checked_run=Mock(),
+        )
+        instance = SimpleNamespace(running=False)
+        with patch("tg2cloud.deployment.diagnostics.inspect_container_logs", return_value=[]), \
+                patch("tg2cloud.deployment.diagnostics.log_rotation_lines", return_value=[]):
+            maintenance.resources(manager, instance)
+        manager.readiness.assert_called_once_with(instance)
+        manager.checked_run.assert_not_called()
+        self.assertIn("Bot 容器未运行", "\n".join(logs))
+
 
 if __name__ == "__main__":
     unittest.main()

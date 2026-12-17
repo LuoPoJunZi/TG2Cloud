@@ -96,7 +96,7 @@ class LinuxMenuTests(unittest.TestCase):
         self.manager.log.register({"PASSWORD": "private_fixture"})
         self.session.run.side_effect = [(1, ""), (0, "info\nERROR private_fixture\n"),
                                         (0, "WARNING retry\n"), KeyboardInterrupt]
-        self.answers("4", "0", "5", "1", "0")
+        self.answers("3", "0", "4", "1", "0")
         pages.logs(self.manager, self.instance)
         text = "\n".join(self.lines)
         self.assertNotIn("private_fixture", text)
@@ -160,6 +160,34 @@ class LinuxMenuTests(unittest.TestCase):
             feature_settings.manage_classification(self.manager, self.instance)
         self.assertRegex("\n".join(self.lines), r"视频/(?:\d{4}/\d{2}|年/月)/示例.mp4")
         self.session.run.assert_not_called()
+
+    def test_start_prompt_switch_gateway_decline_and_logs_toggle_regression(self):
+        # 1. Start Bot & Start storage gateway prompts should not warn about interrupting work.
+        self.answers("1", "4")
+        self.ui.confirm.return_value = False
+        self.session.run.return_value = (0, "exited healthy")
+        with patch.object(management, "edition_lock", return_value=nullcontext()):
+            self.manager.control(self.instance)
+            self.manager.control(self.instance)
+        prompts = [call.args[0] for call in self.ui.confirm.call_args_list]
+        self.assertEqual(prompts, ["确认启动 Bot？", "确认启动存储网关？"])
+
+        # 2. Declining installation after switching to an uninstalled gateway restores previous edition and stays in CLI.
+        uninstalled = NS(present=False, running=False, version=VERSION, directory=Path("/opt/tg2cloud-clouddrive2"), config={})
+        self.answers("17", "0")
+        self.ui.confirm.side_effect = [False]
+        with patch.object(management.lan, "load_state", return_value=None), \
+                patch.object(management, "select_gateway", return_value="clouddrive2"), \
+                patch.object(self.manager, "discover", side_effect=lambda: uninstalled if self.manager.product.key == "clouddrive2" else self.instance):
+            self.assertEqual(self.manager.run(), 0)
+        self.assertEqual(self.manager.product.key, "openlist")
+
+        # 3. Logs menu toggles 200 <-> 50 lines cleanly.
+        self.session.run.side_effect = [(1, ""), (0, "line1"), (0, "line2"), (0, "line3")]
+        self.answers("1", "2", "2", "0", "0")
+        pages.logs(self.manager, self.instance)
+        menu_text = "\n".join(self.lines)
+        self.assertIn("查看最近 50 行", menu_text)
 
     def test_external_certificate_excludes_local_renewal(self):
         proxy = Mock()

@@ -15,6 +15,7 @@ from tg2cloud.domain.actors import current_user
 from tg2cloud.domain.planning import PlanningError, name_plan, profile
 from tg2cloud.domain.source_directories import description
 from tg2cloud.listening import account, rules
+from tg2cloud.monitoring.observations import poll_stale
 from tg2cloud.persistence.plans import Plans
 from tg2cloud.telegram.views import format_bytes
 
@@ -129,6 +130,8 @@ async def ask(owner, event, action, prompt):
         back = ("listen",)
     elif action[0] == "source-note":
         back = ("source", action[1])
+    elif action[0] == "batch-name":
+        back = ("pending", _navigation.get().pending_after)
     await output(event, prompt + "\n5 分钟内回复文本。发送附件仍正常转存。",
                  [[token_button(owner, actor, "取消填写", ("cancelinput", back, pending_input))]])
 
@@ -213,7 +216,7 @@ async def pending(owner, event, after=0):
             [token_button(owner, actor, "下一页", ("pending", plans[-1]["id"]))]
         )
     if after:
-        buttons.append([token_button(owner, actor, "回到首页", ("pending", 0))])
+        buttons.append([token_button(owner, actor, "回到第 1 页", ("pending", 0))])
     buttons.append([token_button(owner, actor, "返回监听管理" if parent == "listen" else "返回转存设置",
                                  (parent,), pending_after=0, pending_parent="")])
     await output(
@@ -261,8 +264,8 @@ async def task_filter(owner, event, actor, page, label="", cursors=()):
         nav.append(token_button(owner, actor, "下一页", ("task-filter", page, label, (*cursors, tasks[-1]["id"]))))
     if nav:
         rows.append(nav)
-    if label in {"转存失败", "下载失败"} and tasks:
-        rows.append([token_button(owner, actor, "预览归档来源不可读任务", ("source-archive", page))])
+    if actor == owner.settings.allowed_user_id and label in {"转存失败", "下载失败"} and tasks:
+        rows.append([token_button(owner, actor, "预览归档来源不可读任务", ("source-archive", page, label, cursors))])
     rows.append([token_button(owner, actor, "重新筛选", ("task-filter", page)),
                  Button.inline("返回最近任务", data=f"queue:{page}".encode())])
     context = owner._wait_context(tasks)
@@ -317,7 +320,7 @@ async def check_staging(owner, event, actor, tid, revision, confirm=False):
                                         local_complete=owner._local_complete(task), reuse_staging=path)):
             raise PlanningError("任务或配额已变化，请刷新详情。")
         text = "已加入暂存复验队列，结果以任务详情为准。"
-    await output(event, text, buttons)
+    await output(event, text, task_navigation(owner, buttons))
 
 
 async def settings(owner, event, notice=""):
@@ -360,7 +363,7 @@ async def settings(owner, event, notice=""):
 SOURCE_PAGE_SIZE = 8
 
 
-def source_status(source, account_state, now):
+def source_status(source, account_state, now, enabled_count=1):
     detail = source["status"]
     if "目录创建未完成" in detail or "配置无效" in detail:
         return "待修复"
@@ -370,7 +373,7 @@ def source_status(source, account_state, now):
         return "账号不可用"
     if source["next_retry"] > now:
         return "重试中"
-    if source["polled_at"] and now - source["polled_at"] > 180:
+    if poll_stale(source["polled_at"], source["next_retry"], now, enabled_count):
         return "轮询延迟"
     return "启用"
 
@@ -384,6 +387,7 @@ async def listening(owner, event, page=None, query=None):
     notes = repo.source_notes(actor)
     query = _navigation.get().source_query if query is None else query
     total = len(sources)
+    enabled_count = sum(bool(s["enabled"]) for s in sources)
     gaps = sum(bool(s["gap"]) for s in sources)
     now = time.time()
     if query:
@@ -405,7 +409,8 @@ async def listening(owner, event, page=None, query=None):
         actions.append(token_button(owner, actor, "待确认列表", ("pending", 0), source_page=page, pending_parent="listen"))
         rows.append(actions)
         rows.append([token_button(owner, actor, "停用监听账号" if enabled else "启用监听账号",
-                                  ("account", not enabled, value["account"]), source_page=page),
+                                  ("account-disable-offer", value["account"]) if enabled else ("account", True, value["account"]),
+                                  source_page=page),
                      token_button(owner, actor, "刷新状态", ("listen", page), source_query=query)])
     else:
         text += "\n在 VPS 的 tg2cloud 选择「频道监听管理 → 登录监听账号」，登录后刷新。"
@@ -418,13 +423,19 @@ async def listening(owner, event, page=None, query=None):
         rows[-1].append(token_button(owner, actor, "搜索来源", ("search-source",), source_page=page))
     if gaps:
         rows.append([token_button(owner, actor, "历史缺口", ("listen-tool", "gaps", 0), source_page=page)])
+    if value.get("account"):
+        queue_button = token_button(owner, actor, "监听队列", ("listen-tool", "queue"), source_page=page)
+        if gaps:
+            rows[-1].append(queue_button)
+        else:
+            rows.append([queue_button])
     if sources:
         text += f"\n来源 {len(sources)} 个 · 启用 {active} · 暂停 {len(sources) - active}"
         if pages > 1:
             text += f"\n第 {page + 1} / {pages} 页"
         start = page * SOURCE_PAGE_SIZE
         for source in sources[start:start + SOURCE_PAGE_SIZE]:
-            status = source_status(source, value, now)
+            status = source_status(source, value, now, enabled_count)
             rows.append([token_button(owner, actor, notes.get(source["id"], source["title"])[:30] + " · " + status,
                                       ("source", source["id"]), source_page=page, source_query=query)])
         nav = []
@@ -463,6 +474,7 @@ async def source_card(owner, event, source_id, notice=""):
     owner.listener.require_admin(actor)
     repo = store(owner)
     s, stats = repo.source_overview(actor, source_id)
+    enabled_count = len(owner.db.monitoring.listener_sample()[2])
     sid, rev = s["id"], s["revision"]
     note = repo.source_notes(actor).get(sid, "")
     buttons = [
@@ -510,7 +522,7 @@ async def source_card(owner, event, source_id, notice=""):
     await output(
         event,
         (notice + "\n\n" if notice else "") + f"来源 #{sid}：{s['title']}" + (f"\n备注：{note}" if note else "")
-        + f"\n状态：{source_status(s, account.state(owner.db), time.time())}"
+        + f"\n状态：{source_status(s, account.state(owner.db), time.time(), enabled_count)}"
         + (" · 历史缺口待核对" if s["gap"] else "")
         + ("\n" + s["status"] if "缺口" not in s["status"] and s["status"] not in {"正常监听", "暂停"} else "")
         + f"\n规则版本：{rev}\n模式：{'确认后转存' if s['config']['confirmation'] else '自动转存'}"
@@ -551,7 +563,7 @@ async def callback(owner, event):
         try:
             await listening(owner, event)
         except PermissionError:
-            await output(event, "此功能仅限管理员。")
+            await output(event, "此功能仅限管理员。", owner._user_home_buttons())
         return True
     if raw == b"menu:transfer":
         await event.answer()
@@ -607,10 +619,11 @@ async def _dispatch(owner, event, actor, command):
             "listen",
             "add",
             "account",
+            "account-disable-offer",
             "source",
             "source-enable",
             "resume-options", "resume-cursor",
-            "bulk-enable", "note-source", "search-source",
+            "bulk-enable", "bulk-enable-offer", "note-source", "search-source",
             "test",
             "test-results",
             "rules",
@@ -632,22 +645,46 @@ async def _dispatch(owner, event, actor, command):
         elif action == "check-staging":
             await check_staging(owner, event, actor, *args)
         elif action == "source-archive":
+            if actor != owner.settings.allowed_user_id:
+                raise PermissionError("此操作仅限管理员")
+            page = args[0]
+            label = args[1] if len(args) > 1 else ""
+            cursors = args[2] if len(args) > 2 else ()
             candidates = owner.db.list_cleanable_download_failures(sender_id=actor, source_only=True)
             snapshots = [(t["id"], t["updated_at"]) for t in candidates]
-            rows = [[token_button(owner, actor, "返回筛选", ("task-filter", args[0]))]]
+            back_action = ("task-filter", page, label, cursors) if label else ("task-filter", page)
+            rows = [[token_button(owner, actor, "返回筛选", back_action)]]
             if snapshots:
-                rows.insert(0, [token_button(owner, actor, "确认归档", ("source-archive-confirm", snapshots))])
+                rows.insert(0, [token_button(owner, actor, "确认归档", ("source-archive-confirm", snapshots, page, label, cursors))])
             await output(event, f"可归档来源不可读任务 {len(snapshots)} 项（所有来源，最多 100 项）。"
                          "\n仅归档无本地副本及远端记录的失败任务，保留历史，不删除文件。\n"
                          + "、".join(f"#{tid}" for tid, _ in snapshots), rows)
         elif action == "source-archive-confirm":
+            if actor != owner.settings.allowed_user_id:
+                raise PermissionError("此操作仅限管理员")
+            snapshots = args[0]
+            page = args[1] if len(args) > 1 else 1
+            label = args[2] if len(args) > 2 else ""
+            cursors = args[3] if len(args) > 3 else ()
+            back_action = ("task-filter", page, label, cursors) if label else ("task-filter", page)
+            cancelling = getattr(owner, "_cancelling", None)
+            if cancelling is None:
+                cancelling = set()
+                owner._cancelling = cancelling
+            from tg2cloud.telegram import notices
             count = 0
-            for tid, updated in args[0]:
-                if tid in owner.download_tasks or tid in owner.upload_tasks or tid in getattr(owner, "_cancelling", set()):
+            for tid, updated in snapshots:
+                if tid in owner.download_tasks or tid in owner.upload_tasks or tid in cancelling:
                     continue
-                count += int(owner.db.cancel_clean_download_failure(tid, sender_id=actor, expected_updated_at=updated))
-            await output(event, f"已归档 {count} 项，跳过 {len(args[0]) - count} 项，文件未改动。",
-                         [[token_button(owner, actor, "返回筛选", ("task-filter", 1))]])
+                cancelling.add(tid)
+                try:
+                    if owner.db.cancel_clean_download_failure(tid, sender_id=actor, expected_updated_at=updated):
+                        count += 1
+                        await notices.cancelled(owner, tid)
+                finally:
+                    cancelling.discard(tid)
+            await output(event, f"已归档 {count} 项，跳过 {len(snapshots) - count} 项，文件未改动。",
+                         [[token_button(owner, actor, "返回筛选", back_action)]])
         elif action in {"receipt", "receipt-retry"}:
             from tg2cloud.telegram import notices
             await notices.callback(owner, event, actor, action, *args)
@@ -674,7 +711,8 @@ async def _dispatch(owner, event, actor, command):
         elif action == "cancelinput":
             active = interactions(owner).get(actor)
             if active is not None and (len(args) < 2 or active is not args[1]):
-                await output(event, "填写页面已变化，请使用最新提示。")
+                await output(event, "填写页面已变化，请使用最新提示。",
+                             [[Button.inline("返回系统状态", data=b"menu:home")]])
                 return True
             interactions(owner).pop(actor, None)
             return await _dispatch(owner, event, actor, args[0])
@@ -685,6 +723,15 @@ async def _dispatch(owner, event, actor, command):
             await editor.start(owner, event, kind, *args)
         elif action == "listen":
             await listening(owner, event, *args)
+        elif action == "account-disable-offer":
+            await output(
+                event,
+                "确认停用监听账号？停用后将暂停所有来源的新接收，已入队任务不受影响。",
+                [
+                    [token_button(owner, actor, "确认停用监听账号", ("account", False, args[0]))],
+                    [token_button(owner, actor, "取消返回", ("listen",))],
+                ],
+            )
         elif action == "account":
             current = account.state(owner.db)
             if not current.get("account") or current["account"] != args[1] or current["enabled"] == args[0]:
@@ -697,6 +744,18 @@ async def _dispatch(owner, event, actor, command):
             await ask(owner, event, ("source-search",), "请输入来源名称、备注或聊天 ID。")
         elif action == "note-source":
             await ask(owner, event, ("source-note", *args), "请输入备注（最多 30 个字），发送“清空”移除。仅影响管理界面。")
+        elif action == "bulk-enable-offer":
+            ready, confirmation = args
+            mode_label = "确认转存" if confirmation else "自动转存"
+            await output(
+                event,
+                f"确认将本次 {len(ready)} 个新来源全部设为{mode_label}？"
+                + ("符合规则的新附件将直接入队下载。" if not confirmation else "新附件将先加入待确认列表。"),
+                [
+                    [token_button(owner, actor, "确认全部启用", ("bulk-enable", ready, confirmation))],
+                    [token_button(owner, actor, "取消返回", ("listen",))],
+                ],
+            )
         elif action == "bulk-enable":
             from tg2cloud.telegram.sources import bulk
             await bulk(owner, event, actor, args[0], confirmation=args[1])
@@ -849,7 +908,7 @@ async def _dispatch(owner, event, actor, command):
                     try:
                         task, created = await submit(owner, actor, pid, rev)
                         await notices.accepted(owner, event, task, created=created, album=receipt)
-                    except (ValueError, RuntimeError):
+                    except (ValueError, RuntimeError, PermissionError):
                         pass
                 good = len(receipt.ids)
                 duplicates = len(receipt.duplicates)
@@ -933,6 +992,10 @@ async def _dispatch(owner, event, actor, command):
             await output(
                 event,
                 "已明确保存为此来源的前缀规则；其他来源和已提交任务保持不变，可在命名规则历史中撤销。",
+                [
+                    [token_button(owner, actor, "返回修正记录", ("feedback",))],
+                    [token_button(owner, actor, "返回转存设置", ("settings",))],
+                ],
             )
         elif action == "feedback":
             items = repo.feedback(actor)
@@ -953,6 +1016,8 @@ async def _dispatch(owner, event, actor, command):
                         and 1 <= len(before) - len(after) <= 80
                     ):
                         source = repo.source(actor, r["source"])
+                        if source["deleted"]:
+                            continue
                         buttons.append(
                             [
                                 token_button(
@@ -982,14 +1047,38 @@ async def _dispatch(owner, event, actor, command):
             else "设置、权限或记录版本不可确认；请刷新对应页面核对后重试。"
         )
         if action == "check-staging":
-            await output(event, message[:300], [[Button.inline("返回详情", data=f"task:view:{args[0]}".encode())]])
+            await output(event, message[:300], task_navigation(owner, [[Button.inline("返回详情", data=f"task:view:{args[0]}".encode())]]))
             return True
-        back = ("source", args[0]) if action in {"source-enable", "resume-cursor", "source-directory-retry", "test", "test-results"} else ("settings",)
-        await output(event, message[:300], [[token_button(owner, actor, "返回来源" if back[0] == "source" else "返回设置", back)]])
+        source_actions = {
+            "source", "source-enable", "resume-options", "resume-cursor",
+            "source-directory-retry", "test", "test-results", "history",
+            "restore-offer", "restore-rule", "delete-offer", "delete",
+        }
+        listen_actions = {
+            "listen", "add", "account", "account-disable-offer",
+            "bulk-enable", "bulk-enable-offer", "search-source",
+        }
+        pending_actions = {
+            "pending", "view", "approve", "ignore", "rename", "directory",
+            "batch", "batch-approve", "batch-directory", "batch-name", "batch-set-directory",
+        }
+        if action in source_actions and args:
+            label, back = "返回来源", ("source", args[0])
+        elif action in listen_actions:
+            label, back = "返回监听管理", ("listen",)
+        elif action in pending_actions:
+            label, back = "返回待确认列表", ("pending", _navigation.get().pending_after)
+        elif action in {"task-filter", "source-archive", "source-archive-confirm"}:
+            page_num = args[1] if action == "source-archive-confirm" and len(args) > 1 else (args[0] if args else 1)
+            label, back = "返回筛选", ("task-filter", page_num)
+        else:
+            label, back = "返回设置", ("settings",)
+        await output(event, message[:300], [[token_button(owner, actor, label, back)]])
     except Exception:  # noqa: BLE001 - private boundary must not expose credentials
         await output(
             event,
             "操作未完成；请检查监听账号、来源权限及限流状态后重试。未输出账号凭据。",
+            [[Button.inline("返回系统状态", data=b"menu:home")]],
         )
     return True
 
@@ -1045,6 +1134,22 @@ async def _input(owner, event, value, actor, pending_action, command):
         from tg2cloud.telegram import editor
         return await editor.text(owner, event, args[:4], value)
     repo = store(owner)
+
+    def _input_cancel_buttons():
+        if action in {"add", "source-search"}:
+            back = ("listen",)
+        elif action in {"source-note", "tools-name", "rules", "profile", "source-directory"}:
+            back = ("source", args[0])
+        elif action == "retention-hours":
+            back = ("retention", "home")
+        elif action == "rename":
+            back = ("view", args[0])
+        elif action == "batch-name":
+            back = ("pending", _navigation.get().pending_after)
+        else:
+            back = ("settings",)
+        return [[token_button(owner, actor, "取消填写", ("cancelinput", back, pending_action))]]
+
     try:
         repo.authorize(
             actor,
@@ -1153,15 +1258,12 @@ async def _input(owner, event, value, actor, pending_action, command):
                 interactions(owner).pop(actor, None)
             await output(event, "目录别名已保存；只作用于新选择，不更改已入队任务。")
     except PlanningError as exc:
-        back = ("listen",) if action in {"add", "source-search"} else ("settings",)
-        if action == "source-note":
-            back = ("source", args[0])
-        await output(event, "设置未保存：" + str(exc) + "。可直接重新输入。",
-                     [[token_button(owner, actor, "取消填写", ("cancelinput", back, pending_action))]])
+        await output(event, "设置未保存：" + str(exc) + "。可直接重新输入。", _input_cancel_buttons())
     except (ValueError, PermissionError, TypeError):
         await output(
             event,
-            "设置未保存：请检查格式、字段、目录授权或记录版本；可重新输入或 /cancelinput。",
+            "设置未保存：请检查格式、字段、目录授权或记录版本；可重新输入或点击取消。",
+            _input_cancel_buttons(),
         )
     except Exception as exc:  # noqa: BLE001 - private boundary must not expose credentials
         import sqlite3
@@ -1170,9 +1272,7 @@ async def _input(owner, event, value, actor, pending_action, command):
 
         reason = ("来源记录未能保存；请检查数据库所在磁盘空间和写入权限后重试"
                   if isinstance(exc, sqlite3.Error) else source_error(exc))
-        await output(event, "设置未完成：" + reason + "。可重新输入，或点击取消。",
-                     [[token_button(owner, actor, "取消填写", ("cancelinput", ("listen",), pending_action))]]
-                     if action == "add" else None)
+        await output(event, "设置未完成：" + reason + "。可重新输入，或点击取消。", _input_cancel_buttons())
     return True
 
 

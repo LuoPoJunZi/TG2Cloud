@@ -611,6 +611,29 @@ class EditorTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.config()["source_folder"], folder)
         self.assertFalse(self.repo.source(self.admin, s["id"])["enabled"])
 
+    async def test_empty_groups_page_and_reopen_group_zero_and_fallback_routing(self):
+        # all_attachments / empty groups hides group-only buttons without looping or raising.
+        await self.open("rules")
+        await self.click("组合条件")
+        await self.click("接收全部附件")
+        await self.click("确认接收全部")
+        self.assertIn("未设置包含条件组", self.text)
+        self.assertNotIn("条件组 1", self.text)
+        self.assertNotIn("媒体类型", [b.text for row in self.rows for b in row])
+
+        # reopen-input on group_index == 0 restores group=0 without KeyError/AttributeError.
+        s = self.repo.source(self.admin, self.source["id"])
+        e = self.e()
+        await editor.start(self.owner, e, "rules", s["id"], s["revision"], retry=("keywords", "add", 0))
+        self.assertEqual(editor.drafts(self.owner)[self.admin].group, 0)
+
+        # Invalid/expired text on aliases draft routes fallback button back to settings, not listen.
+        editor.drafts(self.owner).pop(self.admin, None)
+        err_ev = self.e()
+        await editor.text(self.owner, err_ev, ("missing", 1, "alias-name", "replace"), "bad")
+        fb_btn = err_ev.reply.call_args.kwargs["buttons"][0][0]
+        self.assertEqual(fb_btn.text, "返回转存设置")
+
 
 class FieldParsingTests(unittest.TestCase):
     def test_sizes_are_exact_bounded_and_do_not_accept_expressions(self):

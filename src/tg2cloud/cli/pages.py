@@ -166,23 +166,31 @@ def proxy_services(manager, instance):
 
 
 def logs(manager, instance):
-    services = {"1": ("Bot", manager.product.bot_container),
-                "2": (manager.product.display_name, manager.product.storage_container)}
+    items = [
+        ("Bot", manager.product.bot_container, "Bot 运行日志"),
+        (manager.product.display_name, manager.product.storage_container, manager.product.display_name + " 运行日志"),
+    ]
     if proxy_container(manager, "nginx"):
-        services["3"] = ("受管代理", "tg2cloud-proxy-nginx")
-    options = [(k, "受管代理日志" if k == "3" else label + " 运行日志") for k, (label, _) in services.items()]
+        items.append(("受管代理", "tg2cloud-proxy-nginx", "受管代理日志"))
+    errors_key = str(len(items) + 1)
+    follow_key = str(len(items) + 2)
+    options = [(i, label) for i, (_, _, label) in enumerate(items, 1)]
     while True:
         manager.heading("查看运行日志", instance)
-        selected = menu(manager, [*options, (4, "错误与警告"), (5, "实时查看日志")], default="1")
+        selected = menu(manager, [*options, (int(errors_key), "错误与警告"), (int(follow_key), "实时查看日志")], default="1")
         if selected == "0":
             return
-        follow = selected == "5"
+        follow = selected == follow_key
         if follow:
             selected = menu(manager, options, back="返回上一级")
             if selected == "0":
                 continue
-        targets = list(services.values()) if selected == "4" else [services[selected]]
-        limit, errors = 50, selected == "4"
+        targets = (
+            [(label, container) for label, container, _ in items]
+            if selected == errors_key
+            else [(items[int(selected) - 1][0], items[int(selected) - 1][1])]
+        )
+        limit, errors = 50, selected == errors_key
         while True:
             manager.recheck(instance)
             if any(name == "tg2cloud-proxy-nginx" for _, name in targets) and not proxy_container(manager, "nginx"):
@@ -202,12 +210,19 @@ def logs(manager, instance):
                     manager.log("[异常] 日志读取失败，请检查服务。")
                 break
             manager.logs(instance, targets=targets, limit=limit, errors=errors)
-            choice = menu(manager, [(1, "刷新日志"), (2, "查看更多（200 行）"),
-                                    (3, "显示全部" if errors else "仅查看异常")], back="返回上一级")
+            choice = menu(
+                manager,
+                [
+                    (1, "刷新日志"),
+                    (2, "查看最近 50 行" if limit == 200 else "查看更多（200 行）"),
+                    (3, "显示全部" if errors else "仅查看异常"),
+                ],
+                back="返回上一级",
+            )
             if choice == "0":
                 break
             if choice == "2":
-                limit = 200
+                limit = 50 if limit == 200 else 200
             if choice == "3":
                 errors = not errors
 

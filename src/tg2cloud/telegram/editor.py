@@ -279,8 +279,8 @@ async def start(owner, event, kind, source=None, revision=None, *, page=None, re
     ui().interactions(owner).pop(actor, None)
     if retry and retry[0] in {"keywords", "exclude", "extensions", "names", "prefixes", "suffixes", "min_bytes", "max_bytes"}:
         key, operation, group_index = retry
-        if group_index and key in {"keywords", "names", "extensions"}:
-            if group_index >= len(d.config["rules"]["groups"]):
+        if key in {"keywords", "names", "extensions"}:
+            if not 0 <= group_index < len(d.config["rules"]["groups"]):
                 await show(owner, event, d, "rules", "原条件组未保存或已变更，请重新选择。")
                 return
             d.group = group_index
@@ -328,7 +328,6 @@ async def show(owner, event, d, page, notice=""):
     ui().interactions(owner).pop(actor, None)
     d.version += 1
     d.expires = time.monotonic() + 300
-    d.page = page
     b = lambda label, op, *args: button(owner, actor, d, label, op, *args)
     rows = []
     footer = [[b("保存修改", "save"), b("取消返回", "cancel")]]
@@ -339,14 +338,27 @@ async def show(owner, event, d, page, notice=""):
             summary = rule_summary(r, compact=True)
         except PlanningError:
             summary = "尚有未完成的条件组，请逐项填写；空条件不会接收全部附件。"
-        text = title + "筛选规则\n当前编辑：条件组 " + str(d.group + 1) + "\n" + summary
-        rows = [
-            [b("媒体类型", "page", "types"), b("文件后缀", "list", "extensions")],
-            [b("包含关键词", "list", "keywords"), b("排除关键词", "list", "exclude")],
-            [b("文件名条件", "list", "names"), b("文件大小", "page", "sizes")],
-            [b("匹配范围", "page", "scope"), b("组合条件", "page", "groups")],
-            [b("测试规则", "page", "sample"), b("复制已有规则", "copy-list", 0)],
-        ]
+        if r["groups"]:
+            text = title + "筛选规则\n当前编辑：条件组 " + str(d.group + 1) + "\n" + summary
+            rows = [
+                [b("媒体类型", "page", "types"), b("文件后缀", "list", "extensions")],
+                [b("包含关键词", "list", "keywords"), b("排除关键词", "list", "exclude")],
+                [b("文件名条件", "list", "names"), b("文件大小", "page", "sizes")],
+                [b("匹配范围", "page", "scope"), b("组合条件", "page", "groups")],
+                [b("测试规则", "page", "sample"), b("复制已有规则", "copy-list", 0)],
+            ]
+        else:
+            text = (
+                title
+                + "筛选规则\n当前状态：未设置包含条件组（接收全部附件）\n"
+                + summary
+                + "\n如需按类型、后缀或关键词筛选，请先在「组合条件」添加条件组。"
+            )
+            rows = [
+                [b("排除关键词", "list", "exclude"), b("文件大小", "page", "sizes")],
+                [b("匹配范围", "page", "scope"), b("组合条件", "page", "groups")],
+                [b("测试规则", "page", "sample"), b("复制已有规则", "copy-list", 0)],
+            ]
     elif page.startswith("copy:"):
         offset = int(page.split(":")[1])
         sources = [s for s in repo.sources(actor) if s["id"] != d.source]
@@ -665,6 +677,7 @@ async def show(owner, event, d, page, notice=""):
         footer = []
     else:
         raise PlanningError("编辑页面已失效，请重新打开。")
+    d.page = page
     await ui().output(event, (notice + "\n\n" if notice else "") + text, rows + footer)
 
 
@@ -973,6 +986,11 @@ async def callback(owner, event, args):
             if isinstance(exc, PlanningError)
             else "填写内容或配置已变化，请重新打开核对。"
         )
+        settings_fallback = (
+            (d is not None and d.kind in {"personal", "aliases"})
+            or operation in {"alias", "alias-user"}
+            or actor != owner.settings.allowed_user_id
+        )
         rows = (
             [[button(owner, actor, d, "返回编辑", "page", d.page)]]
             if d and drafts(owner).get(actor) is d
@@ -981,12 +999,8 @@ async def callback(owner, event, args):
                     ui().token_button(
                         owner,
                         actor,
-                        "返回监听管理"
-                        if actor == owner.settings.allowed_user_id
-                        else "返回转存设置",
-                        ("listen",)
-                        if actor == owner.settings.allowed_user_id
-                        else ("settings",),
+                        "返回转存设置" if settings_fallback else "返回监听管理",
+                        ("settings",) if settings_fallback else ("listen",),
                     )
                 ]
             ]
@@ -1083,6 +1097,11 @@ async def text(owner, event, args, value):
             else "输入格式或配置不可确认，请重新填写。"
         )
         d = drafts(owner).get(actor)
+        settings_fallback = (
+            (d is not None and d.kind in {"personal", "aliases"})
+            or key in {"alias-name", "alias-path"}
+            or actor != owner.settings.allowed_user_id
+        )
         rows = (
             [[button(owner, actor, d, "取消填写", "page", d.page)]]
             if d and d.id == identity
@@ -1091,12 +1110,8 @@ async def text(owner, event, args, value):
                     ui().token_button(
                         owner,
                         actor,
-                        "返回监听管理"
-                        if actor == owner.settings.allowed_user_id
-                        else "返回转存设置",
-                        ("listen",)
-                        if actor == owner.settings.allowed_user_id
-                        else ("settings",),
+                        "返回转存设置" if settings_fallback else "返回监听管理",
+                        ("settings",) if settings_fallback else ("listen",),
                     )
                 ]
             ]

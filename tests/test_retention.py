@@ -201,11 +201,11 @@ class RetentionTests(unittest.IsolatedAsyncioTestCase):
         await choose("清理模式")
         self.assertIn("72 小时", await choose("开启待核对副本自动清理"))
         self.assertFalse(self.db.retention.policy(self.actor).review_auto)
-        await choose("确认启用")
+        await choose("确认保存")
         self.assertTrue(self.db.retention.policy(self.actor).review_auto)
         await choose("清理模式")
         await choose("定时清理")
-        await choose("确认启用")
+        await choose("确认保存")
         self.assertFalse(self.db.retention.policy(self.actor).review_auto)
 
     async def test_pinned_copy_cannot_be_dropped_via_task_or_legacy_cancel(self):
@@ -454,7 +454,7 @@ class RetentionTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("1 至 720", event.reply.await_args.args[0])
         await planning.text(self.owner, event, "36")
         rows = event.reply.await_args.kwargs["buttons"]
-        await choose("确认启用")
+        await choose("确认保存")
         self.assertEqual(self.db.retention.policy(self.actor).hours, 36)
         rows = self.owner._task_buttons(self.db.get(tid))
         await choose("永久保留")
@@ -547,3 +547,13 @@ class RetentionTests(unittest.IsolatedAsyncioTestCase):
         rejected = await self.click(preview.edit.await_args.kwargs["buttons"], "确认清理", 99)
         self.assertTrue(rejected.answer.await_args.kwargs["alert"])
         self.assertTrue(path.exists())
+
+    async def test_offer_uses_edit_wording_when_policy_already_enabled(self):
+        self.configure()
+        policy = self.db.retention.policy(self.actor)
+        e = NS(reply=AsyncMock(), edit=AsyncMock())
+        await ui._offer(self.owner, e, policy)
+        text = e.reply.await_args.args[0]
+        labels = [b.text for row in e.reply.await_args.kwargs["buttons"] for b in row]
+        self.assertIn("确认修改自动清理设置", text)
+        self.assertIn("确认保存", labels)

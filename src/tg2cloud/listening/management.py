@@ -21,7 +21,7 @@ from tg2cloud.listening.service import (
     source_error,
     verified_chat,
 )
-from tg2cloud.persistence.inbox import event_room
+from tg2cloud.persistence.inbox import QUEUE_STATES, event_room
 from tg2cloud.persistence.plans import Plans
 
 MAX_TEMPLATES = 8
@@ -175,7 +175,7 @@ async def retry_confirmed(owner, actor, source_id, revision, snapshots):
     deadline = time.monotonic() + 30
     for tid, updated in snapshots:
         remaining = min(20, deadline - time.monotonic())
-        if remaining <= 0 or owner.db.count_states(("queued", "reserved", "downloading", "streaming")) >= 100:
+        if remaining <= 0 or owner.db.count_states(QUEUE_STATES) >= owner.listener.inbox.limits()[1]:
             break
         live(owner, actor, source_id, revision, client)
         task = owner.db.get(tid)
@@ -298,7 +298,7 @@ async def register_history(owner, actor, preview):
                 continue
             if not remaining:
                 remaining = event_room(repo.c)
-            if not remaining or owner.db.count_states(("queued", "reserved", "downloading", "streaming")) >= 100:
+            if not remaining or owner.db.count_states(QUEUE_STATES) >= owner.listener.inbox.limits()[1]:
                 raise PlanningError("接收队列或记录达到上限；本批未登记，请先处理现有任务。")
             _plan, fresh = repo.create(actor, item, candidate["naming"],
                                       identity=f"listener:{source['account']}", source=source["id"],

@@ -126,7 +126,7 @@ class OperationReport:
                   ("公网访问：待外部网络验收" if self.mode == "https" else "局域网客户端访问：待其他设备验收"),
                   "\n下一步："]
         if self.checks.get("entry") != "ok":
-            lines.append("先在“HTTPS 与管理”核对入口；不要卸载或删除数据来重试。")
+            lines.append("先在“域名证书管理”核对入口；不要卸载或删除数据来重试。")
         if self.readiness is None or not all(value == "ok" for value in self.readiness.values()):
             lines.append("在“转存就绪检查”查看近期连接、调度和容量；冷却中不重复探测。")
         if self.checks.get("webdav") != "ok":

@@ -133,6 +133,9 @@ class RetentionStore:
                 """SELECT t.id,t.updated_at,t.file_name,t.file_size,t.state,t.local_path,t.failure_kind,
                           t.error,t.remote_path,t.remote_final_path,t.remote_temp_path,t.next_retry_at,
                           t.cancel_requested, p.key IS NOT NULL AS pinned,
+                          (COALESCE(t.remote_temp_path,'')!='' AND
+                           (SELECT operation FROM task_recoveries WHERE task_id=t.id ORDER BY id DESC LIMIT 1)
+                           ='resume_staging') AS staging_review,
                           COALESCE((SELECT happened_at FROM task_events e WHERE e.task_id=t.id
                                     AND e.new_state=t.state ORDER BY e.id DESC LIMIT 1),t.updated_at) AS failed_at
                    FROM tasks t LEFT JOIN service_meta p ON p.key='retention.pin:' || t.id

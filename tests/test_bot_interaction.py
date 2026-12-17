@@ -87,6 +87,57 @@ class BotMenuTests(unittest.IsolatedAsyncioTestCase):
         await self.bot._on_message(e)
         self.capture(e)
 
+    async def test_listener_queue_presets_and_compact_resources(self):
+        self.source(1)
+        await self.click(b"menu:listen")
+        await self.click("监听队列")
+        self.assertIn("0 / 300", self.text)
+        stale = callback_data(self.find("小队列 · 50 / 100"))
+        await self.click("大队列 · 150 / 500")
+        self.assertEqual(self.bot.listener.inbox.limits(), (150, 500))
+        await self.click(stale)
+        self.assertEqual(self.bot.listener.inbox.limits(), (150, 500))
+        self.task(1)
+        self.bot.listener.download_limited(12)
+        text = self.bot._format_vps_resources()
+        self.assertIn("⚠️ Telegram 下载限速中", text)
+        self.assertNotIn("排队", text)
+        self.assertNotIn("分块等待", text)
+        self.assertNotIn("近 60 秒", text)
+        self.bot.destination_error = ""
+        doctor = self.bot._format_doctor()
+        for detail in ("近 60 秒", "分块等待剩余", "排队 1", "监听窗口", "已落盘约", "余量"):
+            self.assertIn(detail, doctor)
+        self.assertEqual(len(text.splitlines()), 9)
+        self.assertIn("GB\n⚠️ Telegram 下载限速中\n\n🕐", text)
+
+    def test_resource_page_prioritizes_one_warning_and_clears_on_recovery(self):
+        self.bot.listener.download_limited(10)
+        account.write_state(self.db, cooldown_until=time.time()+20)
+        self.db.set_paused(True)
+        text = self.bot._format_vps_resources()
+        self.assertEqual(text.count("⚠️"), 1)
+        self.assertIn("调度已暂停", text)
+        self.db.set_paused(False)
+        self.assertIn("监听账号冷却中", self.bot._format_vps_resources())
+        account.write_state(self.db, cooldown_until=0)
+        self.assertIn("Telegram 下载限速中", self.bot._format_vps_resources())
+        self.bot.listener.chunk_until = 0
+        self.assertNotIn("⚠️", self.bot._format_vps_resources())
+
+    def test_listener_limits_visible_without_changing_backoff(self):
+        from tg2cloud.deployment.readiness import admission_lines
+        from tg2cloud.monitoring.readiness import admission
+        self.bot.download_window = NS(value=8)
+        self.bot.listener.download_limited(10)
+        report = admission(self.bot, 0, 20 * 1024**3, queued=2)
+        self.assertEqual(report["listener_window"], 4)
+        self.assertGreater(report["chunk_wait_seconds"], 0)
+        self.assertEqual(report["listener_hard"], 300)
+        self.assertIn("监听下载上限：4", "".join(admission_lines(report)))
+        self.assertEqual(self.bot.listener.download_backoff.cap, 4)
+        self.assertEqual(self.bot.download_window.value, 8)
+
     async def test_dynamic_account_controls_and_last_page_return(self):
         for index in range(1, 11):
             self.source(index)
@@ -102,6 +153,10 @@ class BotMenuTests(unittest.IsolatedAsyncioTestCase):
         await self.click("返回监听管理")
         self.assertIn("第 2 / 2 页", self.text)
         await self.click("停用监听账号")
+        await self.click("取消返回")
+        self.assertTrue(account.state(self.db)["enabled"])
+        await self.click("停用监听账号")
+        await self.click("确认停用监听账号")
         self.assertIn("启用监听账号", self.labels())
         self.assertNotIn("停用监听账号", self.labels())
         self.assertNotIn("添加来源", self.labels())
@@ -390,6 +445,7 @@ class BotMenuTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(all(not row["enabled"] for row in sources))
         with patch("tg2cloud.listening.service.verified_chat", new=AsyncMock()) as checked:
             await self.click("全部启用自动转存")
+            await self.click("确认全部启用")
         self.assertEqual(checked.await_count, 2)
         self.assertIn("成功 2", self.text)
         before, *others = self.repo.sources(self.admin)
@@ -662,3 +718,86 @@ class BotMenuTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(self.bot, "_authorized", return_value=False):
             await notices.deliver(self.bot, self.admin, 1, "private")
         self.bot.client.send_message.assert_not_awaited()
+
+    async def test_ui_dead_ends_gates_feedback_and_notices_callback_regression(self):
+        from tg2cloud.telegram import listening_tools, notices
+
+        # Non-admin clicking menu:listen receives user home buttons (not a dead end).
+        with user_scope(987):
+            e = self.ev()
+            e.data = b"menu:listen"
+            await planning.callback(self.bot, e)
+            self.assertTrue(e.edit.await_args.kwargs.get("buttons"))
+            # Non-admin source-archive preview is blocked cleanly and task_filter hides archive button.
+            other_task, _ = self.db.create_task(chat_id=987, sender_id=987, message_id=99, file_name="x.bin", file_size=4)
+            self.db.transition(other_task["id"], "download_failed", failure_kind="source_access")
+            e_filter = self.ev()
+            await planning.task_filter(self.bot, e_filter, 987, 1, "下载失败")
+            filter_labels = [b.text for row in e_filter.reply.await_args.kwargs["buttons"] for b in row]
+            self.assertNotIn("预览归档来源不可读任务", filter_labels)
+
+        # feedback skips deleted sources cleanly.
+        src = self.source(1)
+        self.db._conn.execute(
+            "INSERT INTO naming_feedback(owner,source,plan,before_name,after_name,rule_revision,operation,created) "
+            "VALUES(?,?,?,?,?,?,?,?)",
+            (self.admin, src["id"], 1, "pfx a.mp4", "a.mp4", src["revision"], "仅本次", time.time()),
+        )
+        self.repo.change_source(self.admin, src["id"], src["revision"], enabled=False, delete=True)
+        e_fb = self.ev()
+        e_fb.data = b"planui:test"
+        await planning._dispatch(self.bot, e_fb, self.admin, ("feedback",))
+        fb_labels = [b.text for row in e_fb.edit.await_args.kwargs["buttons"] for b in row]
+        self.assertEqual(fb_labels, ["返回转存设置"])
+
+        # save-feedback gives return buttons.
+        s2 = self.source(2)
+        fb_id = self.db._conn.execute(
+            "INSERT INTO naming_feedback(owner,source,plan,before_name,after_name,rule_revision,operation,created) "
+            "VALUES(?,?,?,?,?,?,?,?)",
+            (self.admin, s2["id"], 2, "pfx b.mp4", "b.mp4", s2["revision"], "仅本次", time.time()),
+        ).lastrowid
+        e_sfb = self.ev()
+        e_sfb.data = b"planui:test"
+        await planning._dispatch(self.bot, e_sfb, self.admin, ("save-feedback", fb_id, s2["revision"]))
+        sfb_labels = [b.text for row in e_sfb.edit.await_args.kwargs["buttons"] for b in row]
+        self.assertIn("返回修正记录", sfb_labels)
+        self.assertIn("返回转存设置", sfb_labels)
+
+        # listening_tools: gap_detail with last=0 avoids 1970-01-01; toggle-source > 8 preserves targets.
+        detail = listening_tools.gap_detail({"last": 0, "detected": 1_700_000_000, "count": 1})
+        self.assertIn("尚未记录", detail)
+        self.assertNotIn("1970", detail)
+
+        from tg2cloud.listening import management as lm
+        s2 = self.repo.source(self.admin, s2["id"])
+        lm.save_template(self.bot, self.admin, s2["id"], s2["revision"], "T1")
+        _, store_data = lm.template_store(self.repo, self.admin)
+        saved = store_data["items"][0]
+        ctx = {"sid": s2["id"], "template": saved["id"], "revision": store_data["revision"],
+               "targets": {10 + i: 1 for i in range(8)}}
+        e_tol = self.ev()
+        e_tol.data = b"planui:test"
+        await planning._dispatch(self.bot, e_tol, self.admin, ("listen-tool", "toggle-source", ctx, s2["id"], s2["revision"]))
+        self.assertIn("一次最多选择 8 个来源", e_tol.edit.await_args.args[0])
+
+        # notices.callback finds receipt even when ids[0] was evicted and clears receipt.message under lock.
+        self.task(5, "download_failed")
+        self.task(6, "download_failed")
+        msg_obj = NS(id=777, edit=AsyncMock())
+        r = notices.Receipt(self.admin, [5, 6], message=msg_obj)
+        notices.remember(self.bot, r, 6)
+        self.bot._receipts.pop((self.admin, 5), None)
+        e_notice = self.ev()
+        e_notice.data = b"planui:test"
+        e_notice.message_id = 777
+        await notices.callback(self.bot, e_notice, self.admin, "receipt", r.members, 0)
+        self.assertIsNone(r.message)
+
+        # cancelinput mismatch returns with a home button instead of a dead end.
+        await planning.ask(self.bot, self.ev(), ("add",), "prompt")
+        stale = (time.monotonic() + 300, ("other",))
+        e_ci = self.ev()
+        e_ci.data = b"planui:test"
+        await planning._dispatch(self.bot, e_ci, self.admin, ("cancelinput", ("listen",), stale))
+        self.assertTrue(e_ci.edit.await_args.kwargs.get("buttons"))

@@ -5,11 +5,18 @@ The caller holds the plans transaction for writes. No Telegram requests here.
 from __future__ import annotations
 
 import json
+import logging
+import math
+import sqlite3
+import threading
 import time
 
 EVENT_LIMIT = 20_000
 TRIM_BATCH = 1_000
 GAP_STATUS = "超出补拉窗口，可能存在缺口；请核对历史"
+QUEUE_STATES = ("queued", "reserved", "downloading", "streaming")
+QUEUE_PRESETS = {"small": (50, 100), "normal": (100, 300), "large": (150, 500)}
+BUFFER_WAIT = "已登记，等待进入监听调度范围"
 
 
 def trim_events(conn, limit: int = EVENT_LIMIT, batch: int = TRIM_BATCH) -> int:
@@ -43,8 +50,48 @@ def _delete_old_events(conn, batch):
 
 
 class ListenerInbox:
-    def __init__(self, connection):
+    def __init__(self, connection, *, lock=None):
         self.conn = connection
+        self._lock = lock or threading.RLock()
+
+    def preset(self):
+        row = self.conn.execute("SELECT value FROM service_meta WHERE key='listener.queue.v1'").fetchone()
+        return row[0] if row and row[0] in QUEUE_PRESETS else "normal"
+
+    def limits(self):
+        return QUEUE_PRESETS[self.preset()]
+
+    def chunk_deadline(self):
+        with self._lock:
+            row = self.conn.execute("SELECT value FROM service_meta WHERE key='listener.chunk_until'").fetchone()
+        if not row:
+            return 0.0
+        try:
+            value = float(row[0])
+        except (TypeError, ValueError):
+            return 0.0
+        if not math.isfinite(value):
+            return 0.0
+        return min(value, time.time() + 60.0)
+
+    def remember_chunk_deadline(self, until):
+        try:
+            value = float(until)
+        except (TypeError, ValueError):
+            return
+        if not math.isfinite(value):
+            return
+        value = min(value, time.time() + 60.0)
+        try:
+            with self._lock:
+                self.conn.execute("INSERT OR REPLACE INTO service_meta(key,value) VALUES('listener.chunk_until',?)", (str(value),))
+        except sqlite3.Error:
+            logging.getLogger("tg2cloud").warning("写入监听分块等待时间失败，已跳过")
+
+    def configure(self, preset):
+        if preset not in QUEUE_PRESETS:
+            raise ValueError("未知监听队列档位")
+        self.conn.execute("INSERT OR REPLACE INTO service_meta(key,value) VALUES('listener.queue.v1',?)", (preset,))
 
     def cursor(self, source):
         row = self.conn.execute(

@@ -7,6 +7,7 @@ Metadata and unrelated requests retain the durable-cooldown policy.
 from __future__ import annotations
 
 import asyncio
+from collections import deque
 from collections.abc import Callable
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -98,10 +99,41 @@ class DownloadBackoff:
         self.cap = None
         self._last_reduction = None
         self._recover_after = 0.0
+        self._samples = deque(maxlen=61)
+        self._waits = deque(maxlen=61)
+        self._trial = None
+        self._since = monotonic()
 
-    def limited(self, total_window: int):
+    def progress(self, amount):
+        second = int(monotonic())
+        if not self._samples or self._samples[-1][0] != second:
+            self._samples.append([second, 0])
+        self._samples[-1][1] += amount
+
+    def recent(self):
         now = monotonic()
-        self._recover_after = now + self.RECOVER_INTERVAL
+        start = max(self._since, now - 60)
+        received = sum(n for stamp, n in self._samples if stamp >= int(start))
+        waits = [(count, duration) for stamp, count, duration in self._waits if stamp > now - 60]
+        return int(received / max(1, now - start)), sum(c for c, _ in waits), sum(n for _, n in waits)
+
+    def limited(self, total_window: int, seconds=0, *, cooldown_seconds: int = 0):
+        now = monotonic()
+        if seconds:
+            if not self._waits or self._waits[-1][0] != int(now):
+                self._waits.append([int(now), 0, 0])
+            self._waits[-1][1] += 1
+            self._waits[-1][2] += seconds
+        self._recover_after = max(
+            self._recover_after,
+            now + max(0, int(cooldown_seconds)) + self.RECOVER_INTERVAL,
+        )
+        if self._trial:
+            previous = self._trial[0]
+            self.cap = min(self.cap, previous) if self.cap is not None else previous
+            self._trial = None
+            self._last_reduction = now
+            return
         # Concurrent chunks report the same wait. Do not halve once per task.
         if self._last_reduction is None or now - self._last_reduction >= self.REDUCE_INTERVAL:
             current = max(1, total_window)
@@ -110,16 +142,33 @@ class DownloadBackoff:
             self.cap = max(1, current // 2)
             self._last_reduction = now
 
-    def allowed(self, total_window: int) -> int:
+    def allowed(self, total_window: int, *, active=None) -> int:
         total_window = max(0, total_window)
         if self.cap is None or total_window == 0:
             return total_window
         now = monotonic()
-        if now >= self._recover_after:
-            self.cap += 1
+        if self._trial and now >= self._trial[2]:
+            previous, baseline, _ = self._trial
+            self._trial = None
+            if self.recent()[0] < baseline * 1.05:
+                self.cap = previous
             self._recover_after = now + self.RECOVER_INTERVAL
+        if (not self._trial and self.cap < total_window and active == self.cap
+                and self._recover_after - 30 <= now < self._recover_after):
+            rate, count, seconds = self.recent()
+            if rate > 0 and count == 1 and seconds <= 5:
+                self._trial = (self.cap, rate, now + 60)
+                self.cap += 1
+                self._recover_after = now + 60
+        if now >= self._recover_after:
+            steps = 1 + int((now - self._recover_after) // self.RECOVER_INTERVAL)
+            self.cap += steps
+            self._recover_after += steps * self.RECOVER_INTERVAL
             if self.cap >= total_window:
                 self.cap = None
                 self._last_reduction = None
                 return total_window
         return min(total_window, self.cap)
+
+    def tick(self, total_window: int) -> None:
+        self.allowed(total_window)

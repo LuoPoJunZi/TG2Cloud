@@ -247,6 +247,13 @@ class TaskDB:
             ).fetchone()
             return bool(row and row[0] == "resume_staging")
 
+    def _review_task(self, row):
+        """A failed resume still needs owner review regardless of its last HTTP error."""
+        task = self._dict(row)
+        if task and task["state"] in FAILED_STATES and task["remote_temp_path"] and self.staging_resume(task["id"]):
+            task["staging_review"] = True
+        return task
+
     def protected_remote(self, path: str) -> bool:
         with self._lock:
             return self._conn.execute("SELECT 1 FROM retained_objects WHERE path=?", (path,)).fetchone() is not None
@@ -283,19 +290,22 @@ class TaskDB:
     def requeue(
         self, task_id: int, *, sender_id: int, expected_updated_at: float,
         local_complete: bool, fresh_path: bool = False, restart_cancelled: bool = False,
-        message_id: int | None = None, reuse_staging: str = "",
+        message_id: int | None = None, reuse_staging: str = "", clear_cancel: bool = False,
     ) -> bool:
         """CAS the user-confirmed revision; preserve identity, dedup and attempt history."""
         with self._lock:
             self._conn.execute("BEGIN IMMEDIATE")
             try:
                 row = self._conn.execute("SELECT * FROM tasks WHERE id=?", (task_id,)).fetchone()
-                task = dict(row) if row else None
+                task = self._review_task(row)
                 eligible = task and task["state"] in {
                     "download_failed", "upload_failed_retained", "verification_failed_retained",
                 }
                 if restart_cancelled:
                     eligible = task and task["state"] == "cancelled"
+                if eligible and not local_complete and task["read_identity"] != "bot":
+                    from tg2cloud.persistence.inbox import QUEUE_STATES, ListenerInbox
+                    eligible = self.count_states(QUEUE_STATES) < ListenerInbox(self._conn).limits()[1]
                 if reuse_staging:
                     from tg2cloud.domain.errors import STAGING_PATTERN
                     match = STAGING_PATTERN.fullmatch(reuse_staging)
@@ -306,7 +316,8 @@ class TaskDB:
                                 and not self.remote_claimed(reuse_staging, task_id))
                 if (not eligible or task["sender_id"] != sender_id
                         or task["updated_at"] != expected_updated_at
-                        or task["cancel_requested"] or (needs_review(task) and not (fresh_path or reuse_staging))):
+                        or (task["cancel_requested"] and (not clear_cancel or drop_in_progress(task)))
+                        or (needs_review(task) and not (fresh_path or reuse_staging))):
                     self._conn.execute("ROLLBACK")
                     return False
                 previous = {key: task.get(key) for key in (
@@ -341,16 +352,17 @@ class TaskDB:
                     remote_path=CASE WHEN ? THEN NULL ELSE remote_path END,
                     remote_temp_path=CASE WHEN ? THEN NULL ELSE remote_temp_path END,
                     remote_final_path=CASE WHEN ? THEN NULL ELSE remote_final_path END,
+                    cancel_requested=CASE WHEN ? THEN 0 ELSE cancel_requested END,
                     failure_kind=NULL, verification_method=NULL, verified_at=NULL,
                     error=NULL, wait_reason='用户确认恢复；等待资源与目的端就绪',
                     next_retry_at=0, updated_at=?, message_id=COALESCE(?,message_id) WHERE id=?""",
                     ("waiting_upload" if local_complete else "queued", local_complete, local_complete,
-                     fresh_path, fresh_path, fresh_path, now,
+                     fresh_path, fresh_path, fresh_path, bool(clear_cancel), now,
                      message_id if task.get("read_identity", "bot") == "bot" else None, task_id),
                 )
                 self._conn.execute("COMMIT")
                 return True
-            except Exception:
+            except BaseException:
                 self._conn.execute("ROLLBACK")
                 raise
 
@@ -517,7 +529,7 @@ class TaskDB:
 
     def get(self, task_id: int) -> dict[str, Any] | None:
         with self._lock:
-            return self._dict(
+            return self._review_task(
                 self._conn.execute(
                     "SELECT * FROM tasks WHERE id = ?", (task_id,)
                 ).fetchone()
@@ -554,6 +566,7 @@ class TaskDB:
         ready_only: bool = False,
         after_id: int = 0,
         sender_id: int | None = None,
+        listener_only: bool | None = None,
     ) -> list[dict[str, Any]]:
         state_values = tuple(states)
         if not state_values:
@@ -562,6 +575,8 @@ class TaskDB:
         # placeholders are generated only from the tuple length; values stay bound.
         query = f"SELECT * FROM tasks WHERE state IN ({placeholders})"  # nosec B608
         params: list[Any] = list(state_values)
+        if listener_only is not None:
+            query += " AND read_identity!='bot'" if listener_only else " AND read_identity='bot'"
         if sender_id is not None:
             query += " AND sender_id = ?"
             params.append(sender_id)
@@ -584,8 +599,8 @@ class TaskDB:
             return []
         slots = ",".join("?" for _ in ids)
         with self._lock:
-            return [dict(row) for row in self._conn.execute(
-                "SELECT id,state,file_size,failure_kind,error,cancel_requested,updated_at FROM tasks "  # nosec B608
+            return [self._review_task(row) for row in self._conn.execute(
+                "SELECT id,state,file_size,failure_kind,error,cancel_requested,updated_at,remote_temp_path FROM tasks "  # nosec B608
                 f"WHERE sender_id=? AND id IN ({slots})", (sender_id, *ids),
             )]
 
@@ -636,6 +651,10 @@ class TaskDB:
                       AND COALESCE(failure_kind, '') != 'remote_conflict'
                       AND COALESCE(error, '') NOT LIKE 'REMOTE_REVIEW:%'
                       AND COALESCE(error, '') NOT LIKE 'MOVE_UNCERTAIN:%'
+                      AND NOT (
+                          COALESCE(remote_temp_path, '') != ''
+                          AND COALESCE((SELECT operation FROM task_recoveries WHERE task_id = tasks.id ORDER BY id DESC LIMIT 1), '') = 'resume_staging'
+                      )
                       AND (? IS NULL OR sender_id = ?)
                     ORDER BY
                       CASE
@@ -659,7 +678,7 @@ class TaskDB:
             self._conn.execute("BEGIN IMMEDIATE")
             try:
                 row = self._conn.execute("SELECT * FROM tasks WHERE id=?", (task_id,)).fetchone()
-                task = dict(row) if row else None
+                task = self._review_task(row)
                 if (
                     not task
                     or task["state"] not in {"upload_failed_retained", "verification_failed_retained"}
@@ -704,7 +723,7 @@ class TaskDB:
                 )
                 self._conn.execute("COMMIT")
                 return task
-            except Exception:
+            except BaseException:
                 self._conn.execute("ROLLBACK")
                 raise
 
@@ -724,7 +743,7 @@ class TaskDB:
                     (reason[:300], time.time(), task_id, sender_id),
                 )
                 self._conn.execute("COMMIT")
-            except Exception:
+            except BaseException:
                 self._conn.execute("ROLLBACK")
                 raise
 
@@ -804,7 +823,7 @@ class TaskDB:
                 self._finalize_drop_retained_local_locked(row, removed_bytes)
                 self._conn.execute("COMMIT")
                 return True
-            except Exception:
+            except BaseException:
                 self._conn.execute("ROLLBACK")
                 raise
 
@@ -870,7 +889,7 @@ class TaskDB:
                 ).rowcount
                 self._conn.execute("COMMIT")
                 return updated == 1
-            except Exception:
+            except BaseException:
                 self._conn.execute("ROLLBACK")
                 raise
 
@@ -894,17 +913,25 @@ class TaskDB:
             return {row["state"]: row["count"]
                     for row in self._conn.execute(query, params).fetchall()}
 
-    def count_states(self, states: Iterable[str]) -> int:
+    def count_states(
+        self,
+        states: Iterable[str],
+        *,
+        listener_only: bool | None = None,
+    ) -> int:
         """Count only relevant states using the existing state index, without caching."""
         values = tuple(states)
         if not values:
             return 0
         placeholders = ",".join("?" for _ in values)
+        # placeholders are generated only from the tuple length; values stay bound.
+        query = f"SELECT COUNT(*) FROM tasks WHERE state IN ({placeholders})"  # nosec B608
+        if listener_only is True:
+            query += " AND read_identity!='bot'"
+        elif listener_only is False:
+            query += " AND read_identity='bot'"
         with self._lock:
-            return int(self._conn.execute(
-                f"SELECT COUNT(*) FROM tasks WHERE state IN ({placeholders})",  # nosec B608
-                values,
-            ).fetchone()[0])
+            return int(self._conn.execute(query, values).fetchone()[0])
 
     def set_wait_reason(self, task_id: int, reason: str, *, states: Iterable[str]) -> bool:
         """Persist a changed wait reason only while the task is still eligible.
@@ -1053,7 +1080,7 @@ class TaskDB:
                     )
                 self._conn.execute("COMMIT")
                 return decision.mode is not None, decision.reason
-            except Exception:
+            except BaseException:
                 self._conn.execute("ROLLBACK")
                 raise
 
@@ -1126,7 +1153,8 @@ class TaskDB:
                         and previous != fields["remote_temp_path"]):
                     self._conn.execute("INSERT OR IGNORE INTO retained_objects(path,task_id) VALUES(?,?)",
                                        (previous, task_id))
-                values_by_name = {"state": new_state, **fields, "updated_at": time.time()}
+                now = time.time()
+                values_by_name = {"state": new_state, **fields, "updated_at": now}
                 assignments = ", ".join(f"{key} = ?" for key in values_by_name)
                 values = [*values_by_name.values(), task_id, old_state]
                 cursor = self._conn.execute(
@@ -1136,8 +1164,13 @@ class TaskDB:
                 )
                 if cursor.rowcount != 1:
                     raise RuntimeError("任务状态在迁移期间发生变化")
+                if old_state == new_state and fields.get("failure_kind") == "remote_conflict":
+                    self._conn.execute(
+                        "INSERT INTO task_events(task_id,old_state,new_state,happened_at) VALUES(?,?,?,?)",
+                        (task_id, old_state, new_state, now),
+                    )
                 self._conn.execute("COMMIT")
-            except Exception:
+            except BaseException:
                 self._conn.execute("ROLLBACK")
                 raise
 
@@ -1154,7 +1187,7 @@ class TaskDB:
                 if row is None:
                     self._conn.execute("ROLLBACK")
                     return "missing", None
-                task = dict(row)
+                task = self._review_task(row)
                 if sender_id is not None and task["sender_id"] != sender_id:
                     self._conn.execute("ROLLBACK")
                     return "missing", None
@@ -1201,7 +1234,7 @@ class TaskDB:
                 ).fetchone()
                 self._conn.execute("COMMIT")
                 return "updated", dict(updated)
-            except Exception:
+            except BaseException:
                 self._conn.execute("ROLLBACK")
                 raise
 
@@ -1242,7 +1275,7 @@ class TaskDB:
                 ).fetchone()
                 self._conn.execute("COMMIT")
                 return "confirmed", dict(updated)
-            except Exception:
+            except BaseException:
                 self._conn.execute("ROLLBACK")
                 raise
 
@@ -1268,7 +1301,7 @@ class TaskDB:
                     )
                 self._conn.execute("COMMIT")
                 return task_ids
-            except Exception:
+            except BaseException:
                 self._conn.execute("ROLLBACK")
                 raise
 
@@ -1330,7 +1363,7 @@ class TaskDB:
                                 ):
                                     self._finalize_drop_retained_local_locked(fresh)
                                 self._conn.execute("COMMIT")
-                            except Exception:
+                            except BaseException:
                                 self._conn.execute("ROLLBACK")
                                 raise
                         else:
@@ -1346,7 +1379,7 @@ class TaskDB:
                             )
                             recovered["failed"] += 1
                     continue
-                if needs_review(dict(row)) or row["failure_kind"] in {"authentication", "permission", "rate_limited"}:
+                if needs_review(self._review_task(row)) or row["failure_kind"] in {"authentication", "permission", "rate_limited"}:
                     # A restart must not retry a MOVE whose result is unknown.
                     raw_local = row["local_path"]
                     if (

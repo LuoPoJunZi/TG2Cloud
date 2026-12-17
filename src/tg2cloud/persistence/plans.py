@@ -18,7 +18,7 @@ from tg2cloud.domain.source_directories import (
     media_directory,
 )
 from tg2cloud.listening.rules import validate
-from tg2cloud.persistence.inbox import trim_events
+from tg2cloud.persistence.inbox import QUEUE_STATES, ListenerInbox, trim_events
 
 __all__ = ["MAINTENANCE_BATCH", "PENDING_PAGE_SIZE", "TTL", "Plans", "SourceStats", "create_schema", "trim_events"]
 
@@ -663,6 +663,8 @@ class Plans:
                 source = self.source(actor, p["source"])
                 if source["deleted"]:
                     raise PlanningError("来源已删除，不再提交待确认计划")
+                if self.db.count_states(QUEUE_STATES) >= ListenerInbox(self.c).limits()[1]:
+                    raise PlanningError("已达到监听接收上限，请等待队列释放后再确认。")
             data = p["payload"].copy()
             if data["directory_origin"] == "source":
                 if p["source"] is None:

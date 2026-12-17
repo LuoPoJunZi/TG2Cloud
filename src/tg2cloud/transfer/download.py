@@ -136,8 +136,10 @@ async def _download_one(self, task_id: int) -> None:
                     return
                 self.db.transition(task_id, "download_failed", local_path=None,
                                    error=str(exc), failure_kind=exc.failure_kind)
-                if part_path.exists():
-                    part_path.unlink()
+                try:
+                    part_path.unlink(missing_ok=True)
+                except OSError as unlink_exc:
+                    self.log.warning("任务 #%s 清理临时下载文件失败：%s", task_id, type(unlink_exc).__name__)
                 if exc.failure_kind == "rate_limited":
                     await self._notify(f"⏳ 任务 #{task_id}：{exc}；本次自动恢复未执行或已达上限，请在冷却后核对重试。")
                 else:
@@ -157,8 +159,10 @@ async def _download_one(self, task_id: int) -> None:
                 )
                 if attempt + 1 < self.settings.max_retries:
                     await asyncio.sleep(min(60, 2 ** (attempt + 1)))
-        if part_path.exists():
-            part_path.unlink()
+        try:
+            part_path.unlink(missing_ok=True)
+        except OSError as exc:
+            self.log.warning("任务 #%s 下载重试耗尽后清理临时文件失败：%s", task_id, type(exc).__name__)
         self.db.transition(
             task_id,
             "download_failed",
@@ -187,14 +191,19 @@ async def _download_one(self, task_id: int) -> None:
             if final_path.is_file() and final_path.stat().st_size == int(task["file_size"]):
                 self.db.transition(task_id, "waiting_upload", local_path=str(final_path))
             else:
-                if not current.get("cancel_requested") and part_path.exists():
-                    part_path.unlink()
+                if not current.get("cancel_requested"):
+                    try:
+                        part_path.unlink(missing_ok=True)
+                    except OSError as exc:
+                        self.log.warning("任务 #%s 取消前清理临时文件失败：%s", task_id, type(exc).__name__)
                 self.db.transition(task_id, "queued", local_path=None, downloaded_bytes=0)
         raise
     except Exception as exc:
         self.log.exception("任务 #%s 下载发生未处理异常", task_id)
-        if part_path.exists():
-            part_path.unlink()
+        try:
+            part_path.unlink(missing_ok=True)
+        except OSError as unlink_exc:
+            self.log.warning("任务 #%s 异常后清理临时文件失败：%s", task_id, type(unlink_exc).__name__)
         self.db.transition(
             task_id,
             "download_failed",
