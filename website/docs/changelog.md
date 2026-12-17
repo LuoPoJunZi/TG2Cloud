@@ -2,7 +2,7 @@
 
 ## TG2Cloud v1.7.0
 
-2026-12-17，待发布。监听队列提供三档选择，默认接收上限为 300 项。区分文件分块等待和账号冷却，优化来源轮换、并发恢复、失败保护与运行诊断。沿用 schema 3，增加 v1.6.9 双网关升级基线。见[本版记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/docs/development/V170-ACCEPTANCE.md)与[完整更新记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/CHANGELOG.md)。
+2026-12-17，[v1.7.0 正式版](https://github.com/LuoPoJunZi/TG2Cloud/releases/tag/v1.7.0)已发布，源码、双架构镜像与两套 Compose 包已核验。监听队列提供三档选择，默认接收上限为 300 项。区分文件分块等待和账号冷却，优化来源轮换、并发恢复、失败保护与运行诊断。沿用 schema 3，增加 v1.6.9 双网关升级基线。见[本版记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/docs/development/V170-ACCEPTANCE.md)与[完整更新记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/CHANGELOG.md)。
 
 ## TG2Cloud v1.6.9
 
