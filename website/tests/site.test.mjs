@@ -64,6 +64,16 @@ test('backup submenu numbering matches source in both maintained guides',async()
   assert.doesNotMatch(guide,/正式 v1\.4\.4 尚不包含此工具/,'current recovery documentation must not retain the unpublished notice');
 });
 
+test('desktop navigation stays full-height beside the article footer',async()=>{
+  const css=await read('public/assets/style.css');
+  assert.match(css,/\.sidebar\{position:fixed;top:73px;bottom:0;left:var\(--docs-inset\);width:var\(--sidebar-width\)/);
+  assert.match(css,/\.docs-shell\+\.site-footer\{margin-left:calc\(var\(--docs-inset\) \+ var\(--sidebar-width\)\)/);
+  for(const page of config.navigation.flatMap(group=>group.items)){
+    const html=renderPage({config,page,body:'',headings:[],hashes});
+    assert.match(html,/<\/aside><\/div>\s*<footer class="site-footer">/,page.slug);
+  }
+});
+
 test('article source links identify the actual website article and existing project reference',async()=>{
   for(const page of config.navigation.flatMap(group=>group.items)){
     const article=await read('docs/'+page.slug+'.md');
