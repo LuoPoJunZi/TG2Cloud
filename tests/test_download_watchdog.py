@@ -30,6 +30,31 @@ class GuardTests(unittest.IsolatedAsyncioTestCase):
         patch.object(watchdog, "CHECK_SECONDS", 0.002).start()
         patch.object(watchdog, "CANCEL_SECONDS", 0.005).start()
 
+    async def test_timing_separates_chunk_wait_sink_and_retry_without_double_counting(self):
+        guard = watchdog.DownloadGuard(self.owner, 1)
+
+        async def sink(data):
+            self.clock += 3
+            return len(data)
+
+        async def work():
+            self.clock = 2
+            guard.waiting(5)
+            self.clock = 4
+            guard.waiting(5)
+            self.clock = 9
+            await guard.stream(SimpleNamespace(write=sink)).write(b"ok")
+            self.clock = 15
+
+        await guard.run(work())
+        with patch("tg2cloud.transfer.watchdog.asyncio.sleep", new=AsyncMock(
+                side_effect=lambda seconds: setattr(self, "clock", self.clock + seconds))):
+            await watchdog.retry_sleep(self.owner, 1, 4)
+        stats = self.owner._download_timings[1]
+        self.assertEqual((stats.source, stats.waiting, stats.retry, stats.backpressure), (5, 7, 4, 3))
+        self.assertIn("分块等待 7 秒", watchdog.timing_summary(self.owner, 1))
+        self.assertFalse(watchdog.timing_summary(self.owner, 2))
+
     async def test_no_progress_cancels_and_joins_before_timeout_is_raised(self):
         stopped = asyncio.Event()
         guard = watchdog.DownloadGuard(self.owner, 1)

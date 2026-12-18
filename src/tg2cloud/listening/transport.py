@@ -94,6 +94,8 @@ class DownloadBackoff:
     """Account-local admission cap; never cancel an already running transfer."""
     REDUCE_INTERVAL = 30
     RECOVER_INTERVAL = 60
+    SUSTAINED_SECONDS = 300
+    PROBE_INTERVAL = 600
 
     def __init__(self):
         self.cap = None
@@ -103,6 +105,9 @@ class DownloadBackoff:
         self._waits = deque(maxlen=61)
         self._trial = None
         self._since = monotonic()
+        self._next_probe = self._since + self.SUSTAINED_SECONDS
+        self._sustained_trial = False
+        self._last_wait = None
 
     def progress(self, amount):
         second = int(monotonic())
@@ -119,6 +124,9 @@ class DownloadBackoff:
 
     def limited(self, total_window: int, seconds=0, *, cooldown_seconds: int = 0):
         now = monotonic()
+        if self._last_wait is None or now - self._last_wait >= self.RECOVER_INTERVAL or cooldown_seconds:
+            self._next_probe = max(self._next_probe, now + cooldown_seconds + self.SUSTAINED_SECONDS)
+        self._last_wait = now
         if seconds:
             if not self._waits or self._waits[-1][0] != int(now):
                 self._waits.append([int(now), 0, 0])
@@ -129,6 +137,11 @@ class DownloadBackoff:
             now + max(0, int(cooldown_seconds)) + self.RECOVER_INTERVAL,
         )
         if self._trial:
+            # A sustained trial measures throughput including the enforced pauses.
+            # A long or account-wide wait always ends it immediately.
+            if self._sustained_trial and not cooldown_seconds and 0 < seconds <= 15:
+                return
+            self._sustained_trial = False
             previous = self._trial[0]
             self.cap = min(self.cap, previous) if self.cap is not None else previous
             self._trial = None
@@ -150,9 +163,26 @@ class DownloadBackoff:
         if self._trial and now >= self._trial[2]:
             previous, baseline, _ = self._trial
             self._trial = None
+            self._sustained_trial = False
             if self.recent()[0] < baseline * 1.05:
                 self.cap = previous
-            self._recover_after = now + self.RECOVER_INTERVAL
+            elif self.cap >= total_window:
+                self.cap = None
+                self._last_reduction = None
+                self._recover_after = 0.0
+                return total_window
+            self._recover_after = max(self._recover_after, now + self.RECOVER_INTERVAL)
+        if (not self._trial and active == self.cap == 1 and total_window >= 2
+                and now >= self._next_probe and now < self._recover_after):
+            rate, count, seconds = self.recent()
+            if rate > 0 and count >= 2 and seconds < 60 and all(
+                duration <= 15 for ts, _, duration in self._waits if ts > now - 60
+            ):
+                self._trial = (1, rate, now + self.RECOVER_INTERVAL)
+                self._sustained_trial = True
+                self._next_probe = now + self.PROBE_INTERVAL
+                self.cap = 2
+                self._recover_after = now + self.RECOVER_INTERVAL
         if (not self._trial and self.cap < total_window and active == self.cap
                 and self._recover_after - 30 <= now < self._recover_after):
             rate, count, seconds = self.recent()

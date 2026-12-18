@@ -13,7 +13,16 @@
 
 一键脚本与 Compose 是不同部署方式，已有实例按原方式升级，不能相互覆盖或接管。
 
-教程按当前功能组织；历史版本改动集中在[完整版本记录](../CHANGELOG.md)。当前发布、验证与兼容范围见[本版记录](development/V170-ACCEPTANCE.md)，两种部署按原方式升级。
+教程按当前功能组织；历史版本改动集中在[完整版本记录](../CHANGELOG.md)。当前发布、验证与兼容范围见[本版记录](development/V171-ACCEPTANCE.md)，两种部署按原方式升级。
+
+## 遇到问题从哪里查
+
+| 现象 | 先看什么 |
+| --- | --- |
+| 频道有视频却没有任务 | [确认监听账号、来源和审批状态](LISTENING.md) |
+| 任务排队，本地额度还很空 | [区分接收上限、下载名额与限流](RECOVERY.md) |
+| 上传失败，根目录有临时文件 | [核对任务阶段与文件归属](RECOVERY.md)，再决定是否重试 |
+| 失败副本占用空间 | [查看自动清理条件和保护范围](RECOVERY.md) |
 
 ## 使用与可选功能
 
@@ -37,9 +46,9 @@
 
 ## 开发与发布
 
+- [v1.7.1 发布与兼容记录](development/V171-ACCEPTANCE.md) · 监听吞吐、网关恢复与积压诊断。
 - [v1.7.0 发布与兼容记录](development/V170-ACCEPTANCE.md) · 监听调度、诊断与恢复保护。
 - [v1.6.9 发布与兼容记录](development/V169-ACCEPTANCE.md) · 监听缺口、暂存复验和失败副本管理。
-- [v1.6.8 发布与兼容记录](development/V168-ACCEPTANCE.md) · Linux 菜单、监听和任务交互。
 
 - [贡献指南](../.github/CONTRIBUTING.md)
 - [仓库结构与维护规范](development/REPOSITORY.md)

@@ -2657,6 +2657,29 @@ class SchedulerBackoffGapRegressionTests(unittest.IsolatedAsyncioTestCase):
             cap2.tick(4)
             self.assertIsNone(cap2.cap)
 
+    def test_sustained_wait_trials_measure_throughput_and_respect_long_waits(self):
+        from tg2cloud.listening.transport import DownloadBackoff
+        with patch("tg2cloud.listening.transport.monotonic") as clock:
+            for gain, expected in ((1, 1), (2, 2)):
+                clock.return_value = 0
+                cap = DownloadBackoff()
+                for stamp in range(0, 300, 15):
+                    clock.return_value = stamp
+                    cap.limited(2, 12)
+                    cap.progress(1500)
+                    self.assertEqual(cap.allowed(2, active=1), 1)
+                clock.return_value = 300
+                self.assertEqual(cap.allowed(2, active=1), 2)
+                for stamp in (303, 318, 333, 348):
+                    clock.return_value = stamp
+                    cap.limited(2, 12)
+                    cap.progress(1500*gain)
+                clock.return_value = 360
+                self.assertEqual(cap.allowed(2, active=2), expected)
+                cap.limited(2, cooldown_seconds=120)
+                clock.return_value = 470
+                self.assertEqual(cap.allowed(2, active=1), 1)
+
     def test_inbox_chunk_deadline_corrupt_and_clock_clamp(self):
         from tg2cloud.persistence.inbox import ListenerInbox
 

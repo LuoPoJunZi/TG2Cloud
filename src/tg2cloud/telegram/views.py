@@ -12,7 +12,7 @@ from tg2cloud.domain.errors import (
     safe_failure,
 )
 from tg2cloud.domain.states import FAILED_STATES, STATE_LABELS
-from tg2cloud.monitoring.observations import local_usage
+from tg2cloud.monitoring.observations import local_usage, queue_summary
 from tg2cloud.monitoring.progress import dashboard_rates, dashboard_tasks, sample_rate
 from tg2cloud.persistence.retention import CLEANED, drop_in_progress
 
@@ -444,6 +444,10 @@ class TaskViews:
                 f"\n已经耗时：{int(time.monotonic() - progress['started'])} 秒"
             )
         if verbose:
+            from tg2cloud.transfer.watchdog import timing_summary
+            timing = timing_summary(self, int(task["id"]))
+            if timing:
+                text += "\n" + timing
             original = task.get("original_file_name")
             if original and original != task["file_name"]:
                 text += f"\n原文件名称：{original}"
@@ -462,6 +466,15 @@ class TaskViews:
             if hasattr(self.db, "events"):
                 history = self.db.events(int(task["id"]), limit=4)
                 if history:
+                    if task["state"] in FAILED_STATES:
+                        previous = next((row["old_state"] for row in history
+                                         if row["new_state"] == task["state"] and row["old_state"] != task["state"]), None)
+                        phase = {"waiting_upload": "上传前检查", "uploading": "上传写入",
+                                 "verifying": "远端大小校验", "finalizing": "改名或改名后复验",
+                                 "cleanup_pending": "已接收文件复核或清理", "streaming": "流式传输",
+                                 "reserved": "下载前检查", "downloading": "Telegram 下载"}.get(previous)
+                        if phase:
+                            text += "\n失败阶段：" + phase
                     text += "\n状态记录：" + " → ".join(
                         self._state_label(row["new_state"])
                         for row in reversed(history)
@@ -564,7 +577,8 @@ class TaskViews:
                 and getattr(self, "destination_last_checked", 0) > 0
                 and not self._destination_ready()):
             return "目的目录未就绪或探测已过期"
-        if getattr(self, "_resource_pause_reason", ""):
+        reason = getattr(self, "_resource_pause_reason", "")
+        if reason and not reason.startswith("等待下载并发窗口"):
             return "资源保护暂停中"
         return self._listener_resources()
 
@@ -581,7 +595,7 @@ class TaskViews:
                 if usage.retained_bytes >= self.settings.local_budget_bytes * 0.8:
                     text += "失败副本已占暂存额度八成以上，请查看失败保留管理。\n"
             return text + (f"排队 {self.db.count_states(('queued',))} · 下载 {len(self.download_tasks)}"
-                           f" · 上传 {len(self.upload_tasks)}\n")
+                           f" · 上传 {len(self.upload_tasks)}\n{queue_summary(self)}\n")
         except Exception:
             self.log.exception("读取 TG2Cloud 资源详情失败")
             return "暂存与队列详情暂不可用\n"

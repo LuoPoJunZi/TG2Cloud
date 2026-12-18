@@ -33,6 +33,29 @@ class NotificationTests(unittest.IsolatedAsyncioTestCase):
     def configure(self, **values):
         return features.change(self.db._conn, self.db.feature_settings()["revision"], values)
 
+    def test_queue_warning_uses_latest_entry_ignores_reason_refresh_and_pauses(self):
+        from tg2cloud.monitoring.observations import queue_summary, sample_queue
+        with patch("tg2cloud.persistence.sqlite.time.time", return_value=1000):
+            task, _ = self.db.create_task(sender_id=11, chat_id=11, message_id=100, file_name="test.bin", file_size=10)
+        self.db.set_wait_reason(task["id"], "监听分块等待", states=("queued",))
+        self.assertEqual(self.db.monitoring.queue_age(22600), 21600)
+        self.assertFalse(notifications.observations(self.service, 22599)["blocked"])
+        self.assertTrue(notifications.observations(self.service, 22600)["blocked"])
+        self.db.set_paused(True)
+        self.assertFalse(notifications.observations(self.service, 22600)["blocked"])
+        self.db.set_paused(False)
+        with patch("tg2cloud.monitoring.observations.time.monotonic", return_value=60):
+            sample_queue(self.service, 0)
+        with patch("tg2cloud.monitoring.observations.time.monotonic", return_value=3660), \
+                patch("tg2cloud.monitoring.observations.time.time", return_value=22600):
+            summary = queue_summary(self.service)
+            self.assertIn("队列积压", summary)
+            self.assertIn("净变化 +1", summary)
+        with patch("tg2cloud.persistence.sqlite.time.time", return_value=23000):
+            self.db.transition(task["id"], "reserved")
+            self.db.transition(task["id"], "queued")
+        self.assertEqual(self.db.monitoring.queue_age(23001), 1)
+
     async def test_default_off_and_admin_only_cooldown_restart_one_recovery(self):
         await notifications.tick(self.service, now=10000)
         self.service.client.send_message.assert_not_awaited()

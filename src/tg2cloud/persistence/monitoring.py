@@ -16,6 +16,16 @@ class MonitoringStore:
         self._conn = connection
         self._lock = lock
 
+    def queue_age(self, now):
+        """Use the latest queue entry, never the last wait-reason refresh."""
+        with self._lock:
+            oldest = self._conn.execute(
+                """SELECT MIN(COALESCE((SELECT happened_at FROM task_events e
+                           WHERE e.task_id=t.id AND e.new_state='queued' ORDER BY e.id DESC LIMIT 1),
+                           t.created_at)) FROM tasks t WHERE t.state='queued' AND t.cancel_requested=0"""
+            ).fetchone()[0]
+        return max(0, int(now - oldest)) if oldest is not None else 0
+
     def transfer_facts(self, task_ids: Iterable[int]) -> dict[int, dict]:
         """Read only the fields needed for transfer counters and speed samples."""
         ids = tuple(task_ids)

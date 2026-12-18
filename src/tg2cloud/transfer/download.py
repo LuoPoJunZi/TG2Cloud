@@ -13,7 +13,7 @@ from tg2cloud.domain.naming import (
     safe_file_name,
 )
 from tg2cloud.domain.states import FAILED_STATES
-from tg2cloud.transfer.watchdog import DownloadGuard
+from tg2cloud.transfer.watchdog import DownloadGuard, retry_sleep
 
 
 @task_actor
@@ -48,9 +48,12 @@ async def _download_one(self, task_id: int) -> None:
             task_source,
         )
         source = task_source(self, task)
-        for attempt in range(
-            int(task["download_retries"]), self.settings.max_retries
-        ):
+        # download_retries remains the historical total. Cooldown restarts have
+        # a separate durable budget and do not consume network attempts.
+        attempts = int(task["download_retries"])
+        deferred = (min(attempts, self.db.listener_deferrals(task_id))
+                    if attempts and task.get("read_identity", "bot") != "bot" else 0)
+        for attempt in range(attempts, self.settings.max_retries + deferred):
             self.db.transition(
                 task_id,
                 "downloading",
@@ -157,8 +160,9 @@ async def _download_one(self, task_id: int) -> None:
                     download_retries=attempt + 1,
                     error=last_failure, failure_kind=failure_kind(exc),
                 )
-                if attempt + 1 < self.settings.max_retries:
-                    await asyncio.sleep(min(60, 2 ** (attempt + 1)))
+                network_attempt = attempt + 1 - deferred
+                if network_attempt < self.settings.max_retries:
+                    await retry_sleep(self, task_id, min(60, 2 ** network_attempt))
         try:
             part_path.unlink(missing_ok=True)
         except OSError as exc:

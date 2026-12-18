@@ -30,6 +30,27 @@ __all__ = [
 ]
 
 WINDOW = 86400
+BACKLOG_SECONDS = 6 * 3600
+
+
+def sample_queue(service, depth):
+    minute = int(time.monotonic() // 60)
+    samples = getattr(service, "_queue_samples", None)
+    if samples is None:
+        samples = service._queue_samples = deque(maxlen=61)
+    if not samples or samples[-1][0] != minute:
+        samples.append((minute, depth))
+
+
+def queue_summary(service):
+    age = service.db.monitoring.queue_age(time.time())
+    minute = int(time.monotonic() // 60)
+    depth = service.db.count_states(("queued",))
+    samples = getattr(service, "_queue_samples", ())
+    trend = next((f" · 近 {minute-at} 分钟净变化 {depth-value:+d} 项"
+                  for at, value in samples if 0 < minute-at <= 60), "")
+    warning = "⚠️ 队列积压 · " if age >= BACKLOG_SECONDS else ""
+    return f"{warning}最长排队 {age//3600} 小时 {(age//60)%60} 分{trend}"
 
 
 def local_usage(service) -> LocalUsage:

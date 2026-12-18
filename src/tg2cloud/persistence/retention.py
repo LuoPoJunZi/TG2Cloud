@@ -13,7 +13,7 @@ MODES = {"manual": "手动清理", "timed": "定时清理", "smart": "智能清�
 REASONS = {"expired": "超过保留时间", "low": "磁盘可用不足 20%", "critical": "磁盘可用不足 10% 或触及安全线",
            "now": "手动批量清理", "review_now": "手动清理待核对副本", "review_due": "待核对副本到期"}
 REVIEW_HOURS = 72
-REVIEW_REASONS = ("远端待核对", "校验结果待核对")
+REVIEW_REASONS = ("远端待核对", "校验结果待核对", "未确认远端副本")
 MANUAL_DROP = "正在按用户确认清理本地保留副本"
 INTENTS = {key: "正在清理本地副本（" + label + "）" for key, label in REASONS.items()}
 CLEANED = "本地副本已清理"
@@ -23,6 +23,10 @@ def review_reason(task, size):
     """Classify local cleanup separately from the authority to touch a remote object."""
     if needs_review(task) or task["remote_final_path"]:
         return REVIEW_REASONS[0]
+    if (task["state"] == "upload_failed_retained" and task.get("failure_kind")
+            and not task["remote_path"] and not task["remote_temp_path"]
+            and (size is None or size == task["file_size"])):
+        return REVIEW_REASONS[2]
     for key in ("remote_path", "remote_temp_path"):
         path = task[key]
         if path:

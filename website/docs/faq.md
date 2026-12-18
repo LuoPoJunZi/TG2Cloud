@@ -95,7 +95,7 @@
 
 ### Bot 一直排队？
 
-先看 `/status` 顶部运行状态和排队数量；需要检查 CPU、内存、磁盘与本地额度时，点击首页的 `🖥`。调度暂停状态可用 `/status` 顶部提示和 `/doctor` 进一步确认。[传输排查](/troubleshooting/transfer/)。
+先看 `/status` 顶部提示。没有任务时检查[来源是否启用、是否待确认](/usage/listening/)。已有排队任务时，点首页 `🖥` 看预留额度，管理员用 `/doctor` 区分[下载名额、限流与目的端异常](/troubleshooting/transfer/)。
 
 ### 为什么暂停后还有传输？
 

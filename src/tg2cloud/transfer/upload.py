@@ -237,6 +237,8 @@ async def _execute_upload_one(self, task_id: int) -> None:
     task = self.db.get(task_id)
     if not task or task.get("cancel_requested") or task.get("state") in {"completed", "confirmed", "cancelled"}:
         return
+    if task.get("state") == "waiting_upload" and task.get("next_retry_at", 0) > time.time():
+        return
     from tg2cloud.domain.classification import check_scope
     from tg2cloud.domain.states import can_transition
     try:
@@ -263,6 +265,11 @@ async def _execute_upload_one(self, task_id: int) -> None:
         return
     if local_path:
         task["_upload_identity"] = _local_identity(local_path)
+    if (task.get("state") == "waiting_upload" and task.get("next_retry_at")
+            and task.get("failure_kind") in {"server", "network"}
+            and not self.db.deferred_upload_matches(task_id, task.get("_upload_identity"))):
+        await self._hold_transfer_failure(task_id, RemoteReviewRequired("网关等待期间本地文件已变化"))
+        return
     if task.get("state") == "downloaded":
         self.db.transition(task_id, "waiting_upload")
         identity = task.get("_upload_identity")
@@ -389,12 +396,9 @@ async def _execute_upload_one(self, task_id: int) -> None:
         for attempt in range(
             int(task["upload_retries"]), self.settings.max_retries
         ):
-            self.db.update(
-                task_id,
-                upload_retries=attempt,
-                error=None,
-                wait_reason=None,
-            )
+            if not (task.get("next_retry_at") and task.get("state") == "waiting_upload"
+                    and attempt == task["upload_retries"]):
+                self.db.update(task_id, upload_retries=attempt, error=None, wait_reason=None)
             try:
                 if _local_identity(local_path) != task["_upload_identity"]:
                     raise RemoteReviewRequired("本地副本发生变化")
@@ -411,6 +415,7 @@ async def _execute_upload_one(self, task_id: int) -> None:
                 )
                 remote_write = await self._begin_remote_write(
                     task_id, task, safe_name, "uploading", candidate_temp,
+                    next_retry_at=0, failure_kind=None, error=None, wait_reason=None,
                 )
                 self._record_progress(task_id, "upload", 0, reset=True)
 
@@ -454,6 +459,20 @@ async def _execute_upload_one(self, task_id: int) -> None:
                 if await self._hold_transfer_failure(task_id, exc):
                     return
                 self.recent_upload_errors.append(time.time())
+                current = self.db.get(task_id) or task
+                if (current.get("state") == "waiting_upload"
+                        and not any(current.get(k) for k in ("remote_path", "remote_temp_path", "remote_final_path"))
+                        and failure_kind(exc) in {"network", "server"} and isinstance(exc, (RuntimeError, OSError))
+                        and not isinstance(exc, PermissionError) and attempt + 1 < self.settings.max_retries):
+                    # Only the read-only preflight failed. No remote write has been reserved.
+                    delay = min(900, 60 * 3 ** min(attempt, 3))
+                    self.db.transition(task_id, "waiting_upload", upload_retries=attempt + 1,
+                                       deferred_identity=task["_upload_identity"],
+                                       next_retry_at=time.time() + delay, failure_kind=failure_kind(exc),
+                                       error=safe_failure(exc), wait_reason="上传前检查失败，等待网关恢复")
+                    self.log.warning("任务 #%s 上传前检查失败，%s 秒后待网关就绪再试：%s",
+                                     task_id, delay, safe_failure(exc))
+                    return
                 self.log.warning(
                     "任务 #%s 上传第 %s 次失败：%s", task_id, attempt + 1, safe_failure(exc)
                 )
@@ -479,7 +498,8 @@ async def _execute_upload_one(self, task_id: int) -> None:
         self.db.transition(
             task_id,
             failed_state,
-            error=extra.pop("error", "上传重试次数已经用完；本地完整文件已保留"),
+            error=extra.pop("error", current.get("error") or "上传重试次数已经用完；本地完整文件已保留"),
+            next_retry_at=0,
             **extra,
         )
         await self._notify(

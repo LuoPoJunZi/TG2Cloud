@@ -8,7 +8,7 @@ from collections import deque
 from tg2cloud.domain.budget import STREAM_WINDOW_WAIT, requires_stream
 from tg2cloud.domain.errors import needs_review
 from tg2cloud.domain.states import SCHEDULING_STATES
-from tg2cloud.monitoring.observations import local_usage
+from tg2cloud.monitoring.observations import local_usage, sample_queue
 from tg2cloud.monitoring.progress import transfer_facts
 
 
@@ -96,6 +96,7 @@ async def _resource_loop(self) -> None:
             self.snapshot = self.monitor.sample()
             await self._enforce_disk_emergency()
             counts = self.db.counts(states=SCHEDULING_STATES)
+            sample_queue(self, counts.get("queued", 0))
             usage = local_usage(self)
             streams = self._stream_count()
             download_demand = bool(
@@ -433,6 +434,13 @@ async def _start_uploads(self) -> None:
             task_id = int(task["id"])
             current = self.db.get(task_id)
             if not current or current.get("cancel_requested") or needs_review(current) or current["state"] not in states:
+                continue
+            if current.get("next_retry_at", 0) > time.time():
+                continue
+            if (current.get("next_retry_at") and current["state"] == "waiting_upload"
+                    and current.get("failure_kind") in {"server", "network"}
+                    and self.destination_last_checked <= current["updated_at"]):
+                # A cached success from before the outage cannot authorize another attempt.
                 continue
             if self.db.is_paused() and task["state"] != "cleanup_pending":
                 continue

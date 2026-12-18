@@ -6,6 +6,7 @@ import time
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
+from tg2cloud.monitoring.observations import BACKLOG_SECONDS
 from tg2cloud.persistence.monitoring import INCIDENTS_KEY as KEY
 
 __all__ = ["EVENTS", "KEY", "observations", "run", "tick"]
@@ -15,7 +16,7 @@ EVENTS = {
     "authentication": ("WebDAV 认证或权限失败", "新的上传任务无法完成", "检查 WebDAV 用户名、密码和目录权限"),
     "destination": ("WebDAV 持续不可用或限流", "上传与调度可能等待", "检查网关健康状态、网络及限流冷却"),
     "review": ("任务需要人工处理", "部分文件已停止自动重试", "查看自己的失败任务和恢复提示，不要直接删除远端文件"),
-    "blocked": ("资源限制导致长时间等待", "部分排队任务无法继续", "检查暂存预算、磁盘余量和系统资源"),
+    "blocked": ("资源受限或排队时间过长", "部分任务仍在等待", "运行 /doctor 查看最长排队、监听限速和暂存预算"),
 }
 
 
@@ -30,6 +31,7 @@ def observations(service, now: float, *, prefs=None) -> dict[str, bool | None]:
         1000, service.settings.remote_health_interval + 45)
     kind = getattr(service, "destination_failure_kind", "")
     review, task_auth, blocked = service.db.monitoring.task_alerts()
+    blocked = blocked or (not service.db.is_paused() and service.db.monitoring.queue_age(now) >= BACKLOG_SECONDS)
     return {"disk": None if free is None else free <= threshold,
             "authentication": True if task_auth else None if not destination_fresh else kind in {"unauthorized", "authentication", "permission"},
             "destination": None if not destination_fresh or kind in {"unauthorized", "authentication", "permission"}

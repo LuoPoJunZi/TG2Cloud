@@ -269,6 +269,81 @@ class RecoveryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(saved["state"], "verification_failed_retained")
         self.assertEqual(self.service.rclone.files, {})
 
+    def test_task_details_separate_write_verification_and_move_failures(self):
+        for stage, label in (("waiting_upload", "上传前检查"), ("uploading", "上传写入"),
+                             ("verifying", "远端大小校验"), ("finalizing", "改名或改名后复验")):
+            task = self.task(state=stage)
+            self.db.transition(task["id"], "upload_failed_retained", failure_kind="network")
+            detail = self.service._format_task(self.db.get(task["id"]), verbose=True)
+            self.assertIn("失败阶段：" + label, detail)
+
+    async def test_preflight_backoff_survives_restart_and_requires_new_probe(self):
+        local = self.local()
+        tid = self.task(state="waiting_upload", local_path=str(local))["id"]
+        self.service.destination_healthy = True
+        self.service._sample_fresh = self.service._destination_ready = lambda: True
+        self.service.upload_window = SimpleNamespace(value=1)
+        with patch.object(self.service.rclone, "exists", side_effect=RcloneError("HTTP 503")) as check:
+            await self.service._upload_one(tid)
+            saved = self.db.get(tid)
+            self.assertEqual(saved["state"], "waiting_upload")
+            self.assertEqual(saved["upload_retries"], 1)
+            self.assertGreater(saved["next_retry_at"], time.time()+55)
+            self.db.recover(self.settings.download_dir)
+            self.assertEqual(self.db.get(tid), saved)
+            await self.service._upload_one(tid)
+            check.assert_awaited_once()
+        with patch("tg2cloud.transfer.scheduler.time.time", return_value=saved["next_retry_at"]+1):
+            self.service.destination_last_checked = saved["updated_at"]-1
+            await self.service._start_uploads()
+            self.assertFalse(self.service.upload_tasks)
+            self.service.destination_last_checked = saved["next_retry_at"]
+            await self.service._start_uploads()
+            await asyncio.gather(*self.service.upload_tasks.values())
+        self.assertEqual(self.db.get(tid)["state"], "completed")
+        self.assertEqual(self.service.rclone.files, {"example.bin": b"test"})
+
+    async def test_preflight_retry_refuses_replacement_even_after_restart(self):
+        local = self.local()
+        tid = self.task(state="waiting_upload", local_path=str(local))["id"]
+        with patch.object(self.service.rclone, "exists", side_effect=TimeoutError()):
+            await self.service._upload_one(tid)
+        due = self.db.get(tid)["next_retry_at"]
+        self.assertGreater(due, time.time())
+        other = local.with_suffix(".new")
+        other.write_bytes(b"keep")
+        other.replace(local)
+        self.db.recover(self.settings.download_dir)
+        with patch("tg2cloud.transfer.upload.time.time", return_value=due+1):
+            await self.service._upload_one(tid)
+        self.assertEqual(self.db.get(tid)["failure_kind"], "remote_conflict")
+        self.assertEqual(local.read_bytes(), b"keep")
+        self.assertFalse(self.service.rclone.files)
+
+    async def test_exhausted_preflight_preserves_complete_copy_for_both_gateways(self):
+        from tg2cloud.persistence.retention import Policy
+        from tg2cloud.transfer import retention
+        for backend in ("clouddrive2", "openlist"):
+            self.service.settings = replace(self.settings, storage_backend=backend, max_retries=3)
+            local = self.local()
+            tid = self.task(state="waiting_upload", local_path=str(local), upload_retries=0, next_retry_at=0)["id"]
+            with patch.object(self.service.rclone, "exists", side_effect=TimeoutError()) as check:
+                for attempt in range(3):
+                    await self.service._upload_one(tid)
+                    saved = self.db.get(tid)
+                    if attempt < 2:
+                        self.assertEqual(saved["state"], "waiting_upload")
+                        self.db.update(tid, next_retry_at=0)
+                self.assertEqual(check.await_count, 3)
+            self.assertEqual(saved["state"], "upload_failed_retained")
+            self.db.recover(self.settings.download_dir)
+            self.assertEqual(self.db.get(tid)["state"], "upload_failed_retained")
+            copy = next(retention.copies(self.service, time.time()))
+            self.assertEqual(copy.category, "review")
+            self.assertFalse(retention.due(copy, Policy(mode="smart"), "critical", copy.failed_at+86400))
+            self.assertTrue(local.exists())
+            self.assertFalse(self.service.rclone.files)
+
     async def test_cleanup_verification_change_is_held_and_not_false_verified(self):
         task = self.task(state="cleanup_pending", local_path=str(self.local()), remote_path="example.bin",
                          verification_method="size", verified_at=time.time())

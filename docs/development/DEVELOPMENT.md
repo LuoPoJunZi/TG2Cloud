@@ -2,6 +2,20 @@
 
 TG2Cloud 采用 Python 主体、Bash 轻量入口和 Docker Compose。CloudDrive2 与 OpenList 共享 Bot，部署配置、容器身份和持久化目录分开；不依赖维护者的本地归档。
 
+## 如何验证改动解决了问题
+
+从用户看到的现象出发，选一条能区分原因的检查。下面的例子用于定位，代码变更仍需执行下文的完整检查。
+
+| 现象 | 核对位置 | 什么结果才算有效 |
+| --- | --- | --- |
+| 安装向导给出的预算与说明不同 | `deployment/preflight.py`、`compose/runtime.py`、`tests/test_storage_wizard.py` | 在相同容量下区分脚本与 Compose、冷安装与保留配置升级。核对回车实际采用的值和拒绝条件。 |
+| 监听登记变多，下载仍慢 | `listening/transport.py`、`transfer/scheduler.py`、`tests/test_listener_cooldown_recovery.py` | 比较相同时长、相近文件大小和来源的完成量、字节数、限流等待和失败数。只看到登记数增加，不能断言吞吐提高。 |
+| 网关离线后任务没有恢复 | `transfer/upload.py`、`tests/test_task_recovery.py` | 区分上传前失败和远端提交结果不明。复查重启后的重试时机、实际写入次数和本地副本，分别覆盖两种网关。 |
+
+模块路径相对 `src/tg2cloud/`。无法复现时记录观察窗口、已排除的原因和仍缺的证据。只提供脱敏状态和计数。
+
+教程变更先核对已发布版本能否执行这些步骤。仓库说明与站点同步时保留原锚点，把待发布行为明确分开。构建后从实际入口走一次，检查手机窄屏和桌面上的导航、命令及跳转目标。线上链接在部署后另验。
+
 ## 源码与职责
 
 | 模块 | 职责 |

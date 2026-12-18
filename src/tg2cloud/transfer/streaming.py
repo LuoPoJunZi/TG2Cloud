@@ -24,7 +24,7 @@ from tg2cloud.transfer.upload import (
     _select_staging_temp,
     _written_size,
 )
-from tg2cloud.transfer.watchdog import DownloadGuard
+from tg2cloud.transfer.watchdog import DownloadGuard, retry_sleep
 
 
 async def _finalize_stream_remote(
@@ -109,9 +109,10 @@ async def _stream_one(self, task_id: int) -> None:
     try:
         from tg2cloud.listening.service import ListenerReadError, task_source
         source = task_source(self, task)
-        for attempt in range(
-            int(task["download_retries"]), self.settings.max_retries
-        ):
+        attempts = int(task["download_retries"])
+        deferred = (min(attempts, self.db.listener_deferrals(task_id))
+                    if attempts and task.get("read_identity", "bot") != "bot" else 0)
+        for attempt in range(attempts, self.settings.max_retries + deferred):
             try:
                 if await self._resume_remote(task_id, task, None, safe_name):
                     return
@@ -230,8 +231,9 @@ async def _stream_one(self, task_id: int) -> None:
                     download_retries=attempt + 1,
                     error=safe_failure(exc), failure_kind=failure_kind(exc),
                 )
-                if attempt + 1 < self.settings.max_retries:
-                    await asyncio.sleep(min(120, 3 ** (attempt + 1)))
+                network_attempt = attempt + 1 - deferred
+                if network_attempt < self.settings.max_retries:
+                    await retry_sleep(self, task_id, min(120, 3 ** network_attempt))
         current = self.db.get(task_id) or task
         retained_remote = str(current.get("remote_path") or "")
         extra = await _reconcile_uncommitted_remote(self, task_id, stream=True)

@@ -40,7 +40,7 @@ class CooldownRecoveryTests(unittest.IsolatedAsyncioTestCase):
     def owner(self, backend="clouddrive2"):
         return SimpleNamespace(db=self.db, settings=SimpleNamespace(
             allowed_user_id=1, download_dir=self.root, max_retries=3, storage_backend=backend),
-            log=Mock(), _record_progress=Mock(), _notify=AsyncMock())
+            log=Mock(), recent_download_errors=[], _record_progress=Mock(), _notify=AsyncMock())
 
     async def partial_limit(self, message, *, file, progress_callback):
         Path(file).write_bytes(b"ab")
@@ -220,3 +220,28 @@ class CooldownRecoveryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(Path(saved["local_path"]).read_bytes(), b"abcd")
         self.assertEqual(saved["next_retry_at"], 0)
         self.assertEqual(self.db._conn.execute("SELECT count(*) FROM tasks").fetchone()[0], 1)
+
+    async def test_two_network_errors_do_not_consume_cooldown_recovery(self):
+        task = self.create()
+        owner = self.owner()
+        media = SimpleNamespace(media=True)
+        source = SimpleNamespace(get_messages=AsyncMock(side_effect=[TimeoutError(), TimeoutError(), media, media]),
+                                 download_media=AsyncMock(side_effect=self.partial_limit))
+        tid = task["id"]
+        with patch("tg2cloud.listening.service.task_source", return_value=source), \
+                patch("tg2cloud.transfer.download.asyncio.sleep", new=AsyncMock()):
+            await _download_one(owner, tid)
+            saved = self.db.get(tid)
+            self.assertEqual((saved["state"], saved["download_retries"]), ("queued", 3))
+            self.db.close()
+            self.db = owner.db = TaskDB(self.root / "tasks.db")
+            self.db.recover(self.root)
+            self.assertEqual(self.db.listener_deferrals(tid), 1)
+            with patch("tg2cloud.persistence.sqlite.time.time", return_value=saved["next_retry_at"] + 1):
+                self.assertTrue(self.db.reserve(tid, budget_bytes=100, current_free_bytes=1000, minimum_free_bytes=10)[0])
+            source.download_media.side_effect = TimeoutError()
+            await _download_one(owner, tid)
+        self.assertEqual(source.get_messages.await_count, 4)
+        self.assertEqual(self.db.get(tid)["state"], "download_failed")
+        self.assertEqual(self.db.get(tid)["failure_kind"], "network")
+        self.assertEqual(self.db.listener_deferrals(tid), 0)

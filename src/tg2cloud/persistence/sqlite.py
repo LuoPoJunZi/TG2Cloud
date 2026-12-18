@@ -360,11 +360,18 @@ class TaskDB:
                      fresh_path, fresh_path, fresh_path, bool(clear_cancel), now,
                      message_id if task.get("read_identity", "bot") == "bot" else None, task_id),
                 )
+                self._conn.execute("DELETE FROM service_meta WHERE key=?", (f"listener.defers:{task_id}",))
                 self._conn.execute("COMMIT")
                 return True
             except BaseException:
                 self._conn.execute("ROLLBACK")
                 raise
+
+    def listener_deferrals(self, task_id: int) -> int:
+        with self._lock:
+            row = self._conn.execute("SELECT value FROM service_meta WHERE key=?",
+                                     (f"listener.defers:{task_id}",)).fetchone()
+            return int(row[0]) if row else 0
 
     def defer_listener_download(self, task_id: int, *, sender_id: int, expected_updated_at: float,
                                 retry_after_seconds: int, maximum_attempts: int) -> bool:
@@ -381,7 +388,7 @@ class TaskDB:
                         or row["sender_id"] != sender_id or row["updated_at"] != expected_updated_at
                         or not str(row["read_identity"]).startswith("listener:")
                         or any(row[key] for key in ("remote_path", "remote_temp_path", "remote_final_path"))
-                        or row["download_retries"] + 1 >= maximum_attempts):
+                        or self.listener_deferrals(task_id) + 1 >= maximum_attempts):
                     self._conn.execute("ROLLBACK")
                     return False
                 account_row = self._conn.execute("SELECT value FROM service_meta WHERE key='listener_account'").fetchone()
@@ -405,6 +412,11 @@ class TaskDB:
                     download_retries=download_retries+1,error=NULL,failure_kind='rate_limited',
                     wait_reason='Telegram 下载限流，等待冷却后有限恢复',next_retry_at=?,updated_at=?
                     WHERE id=?""", (now + retry_after_seconds, now, task_id),
+                )
+                self._conn.execute(
+                    "INSERT INTO service_meta(key,value) VALUES(?, '1') "
+                    "ON CONFLICT(key) DO UPDATE SET value=CAST(value AS INTEGER)+1",
+                    (f"listener.defers:{task_id}",),
                 )
                 # Existing triggers record the state event and release active quota.
                 self._conn.execute("COMMIT")
@@ -1119,7 +1131,13 @@ class TaskDB:
                 values,
             )
 
-    def transition(self, task_id: int, new_state: str, **fields: Any) -> None:
+    def deferred_upload_matches(self, task_id, identity):
+        with self._lock:
+            row = self._conn.execute("SELECT value FROM service_meta WHERE key=?",
+                                     (f"upload.identity:{task_id}",)).fetchone()
+            return bool(identity and row and row[0] == json.dumps(identity))
+
+    def transition(self, task_id: int, new_state: str, *, deferred_identity=None, **fields: Any) -> None:
         """Atomically validate and persist one legal state transition."""
         if new_state not in STATE_LABELS:
             raise ValueError("未知任务状态")
@@ -1148,6 +1166,13 @@ class TaskDB:
                 old_state = str(row["state"])
                 if not can_transition(old_state, new_state):
                     raise ValueError(f"非法任务状态迁移：{old_state} -> {new_state}")
+                if deferred_identity is not None:
+                    if new_state != "waiting_upload" or old_state != "waiting_upload":
+                        raise ValueError("只有等待上传的任务能登记延迟复核")
+                    self._conn.execute("INSERT OR REPLACE INTO service_meta(key,value) VALUES(?,?)",
+                                       (f"upload.identity:{task_id}", json.dumps(deferred_identity)))
+                elif old_state == "waiting_upload" and new_state != old_state:
+                    self._conn.execute("DELETE FROM service_meta WHERE key=?", (f"upload.identity:{task_id}",))
                 previous = row["remote_temp_path"]
                 if (new_state == "streaming" and previous and fields.get("remote_temp_path")
                         and previous != fields["remote_temp_path"]):
@@ -1169,6 +1194,8 @@ class TaskDB:
                         "INSERT INTO task_events(task_id,old_state,new_state,happened_at) VALUES(?,?,?,?)",
                         (task_id, old_state, new_state, now),
                     )
+                if new_state in {"downloaded", "download_failed", "cancelled", "completed"}:
+                    self._conn.execute("DELETE FROM service_meta WHERE key=?", (f"listener.defers:{task_id}",))
                 self._conn.execute("COMMIT")
             except BaseException:
                 self._conn.execute("ROLLBACK")
@@ -1379,7 +1406,10 @@ class TaskDB:
                             )
                             recovered["failed"] += 1
                     continue
-                if needs_review(self._review_task(row)) or row["failure_kind"] in {"authentication", "permission", "rate_limited"}:
+                if (needs_review(self._review_task(row))
+                        or row["failure_kind"] in {"authentication", "permission", "rate_limited"}
+                        or (row["state"] == "upload_failed_retained" and row["failure_kind"] in {"network", "server"}
+                            and not any(row[k] for k in ("remote_path", "remote_temp_path", "remote_final_path")))):
                     # A restart must not retry a MOVE whose result is unknown.
                     raw_local = row["local_path"]
                     if (
@@ -1392,6 +1422,11 @@ class TaskDB:
                             "UPDATE tasks SET local_path=NULL WHERE id=?", (int(row["id"]),)
                         )
                     recovered["failed"] += 1
+                    continue
+                if (row["state"] == "waiting_upload" and row["next_retry_at"] > 0
+                        and row["failure_kind"] in {"server", "network"}):
+                    # The ordinary scheduler checks the deadline, gateway and local identity.
+                    recovered["waiting_upload"] += 1
                     continue
                 task_id = int(row["id"])
                 local_path = Path(row["local_path"]) if row["local_path"] else None
