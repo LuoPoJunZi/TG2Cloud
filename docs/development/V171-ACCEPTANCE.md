@@ -4,7 +4,11 @@
 
 ## 发布验证
 
-待发布。实机吞吐改善幅度尚未测量。
+待发布。
+
+提交 A d537ecd7a6f7c505dac6d51d6e941efcfa0dc4ad 通过 [tests](https://github.com/LuoPoJunZi/TG2Cloud/actions/runs/50269156108)、[docs-quality](https://github.com/LuoPoJunZi/TG2Cloud/actions/runs/50269156028)、[website-docs](https://github.com/LuoPoJunZi/TG2Cloud/actions/runs/50269156064)、[repository-quality](https://github.com/LuoPoJunZi/TG2Cloud/actions/runs/50269156132)、[VPS installer checks](https://github.com/LuoPoJunZi/TG2Cloud/actions/runs/50269156027)。公网与内网安装入口固定至此提交。
+
+实机吞吐改善幅度尚未测量。
 
 同标签原生双架构检查待执行。当前未生成发布文件，不填写虚构摘要。待核对 SHA256 清单及以下文件。
 
