@@ -4,6 +4,10 @@
 
 ## 发布验证
 
+本地全量 1,927 项，1,892 通过、35 条件跳过。
+
+提交 A 577b98d609e8365e9d273f82d1f7eabb893309bc 通过 [website-docs](https://github.com/LuoPoJunZi/TG2Cloud/actions/runs/50471644959)、[repository-quality](https://github.com/LuoPoJunZi/TG2Cloud/actions/runs/50471645005)、[docs-quality](https://github.com/LuoPoJunZi/TG2Cloud/actions/runs/50471644960)、[VPS installer checks](https://github.com/LuoPoJunZi/TG2Cloud/actions/runs/50471644967)、[tests](https://github.com/LuoPoJunZi/TG2Cloud/actions/runs/50471644989)。公网与内网安装入口均固定至此提交。
+
 待发布。同标签原生双架构检查待执行。当前未生成发布文件，不填写虚构摘要。待核对 SHA256 清单及以下文件。
 
 - `TG2Cloud-v1.7.2-source.tar.gz`
