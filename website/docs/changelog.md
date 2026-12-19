@@ -2,7 +2,7 @@
 
 ## TG2Cloud v1.7.2
 
-2026-12-19，待发布。监听队列满时减少重复请求并保留进度。运行诊断新增手动暂停与恢复记录、长时间无传输提示、并发试探结果和排队时间估算。任务详情可查询自动重试安排。沿用 schema 3，增加 v1.7.1 双网关升级基线。见[本版记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/docs/development/V172-ACCEPTANCE.md)与[完整更新记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/CHANGELOG.md)。
+2026-12-19，[v1.7.2 正式版](https://github.com/LuoPoJunZi/TG2Cloud/releases/tag/v1.7.2)已发布，源码、双架构镜像与两套 Compose 包已核验。监听队列满时减少重复请求并保留进度。运行诊断新增手动暂停与恢复记录、长时间无传输提示、并发试探结果和排队时间估算。任务详情可查询自动重试安排。沿用 schema 3，增加 v1.7.1 双网关升级基线。见[本版记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/docs/development/V172-ACCEPTANCE.md)与[完整更新记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/CHANGELOG.md)。
 
 ## TG2Cloud v1.7.1
 
