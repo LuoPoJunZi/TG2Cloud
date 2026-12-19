@@ -1896,6 +1896,26 @@ class ListenerTests(unittest.IsolatedAsyncioTestCase):
         self.assertGreaterEqual(account.state(self.db)["cooldown_until"], before + 45)
         self.assertEqual(self.repo.source(self.admin, self.source["id"])["cursor"], 0)
 
+    async def test_full_queue_rechecks_locally_without_moving_cursor(self):
+        from tg2cloud.listening.service import QueueFull
+        await self.listener.source_failure(self.source, QueueFull("full"))
+        sid = self.source["id"]
+        conn = self.db._conn
+        conn.execute("UPDATE listener_sources SET polled_at=1,next_retry=0 WHERE id=?", (sid,))
+        with patch.object(self.listener, "poll", new=AsyncMock()) as poll, patch.object(
+                self.db, "count_states", return_value=500) as count:
+            await self.listener._poll_sources()
+            poll.assert_not_awaited()
+            row = self.repo.source(self.admin, sid)
+            self.assertEqual(row["cursor"], self.source["cursor"])
+            self.assertEqual(row["polled_at"], 1)
+            self.assertTrue(row["gap"])
+            self.assertGreater(row["next_retry"], 0)
+            conn.execute("UPDATE listener_sources SET next_retry=0 WHERE id=?", (sid,))
+            count.return_value = 0
+            await self.listener._poll_sources()
+            poll.assert_awaited_once()
+
     async def test_source_failure_categories_do_not_store_raw_error(self):
         await self.listener.source_failure(self.source, OSError("PRIVATE_RAW_MESSAGE"))
         row = self.repo.source(self.admin, self.source["id"])
@@ -2676,6 +2696,8 @@ class SchedulerBackoffGapRegressionTests(unittest.IsolatedAsyncioTestCase):
                     cap.progress(1500*gain)
                 clock.return_value = 360
                 self.assertEqual(cap.allowed(2, active=2), expected)
+                self.assertEqual(cap.last_trial[-1], "保留" if gain == 2 else "回退")
+                self.assertEqual(cap.last_trial[2], gain * cap.last_trial[1])
                 cap.limited(2, cooldown_seconds=120)
                 clock.return_value = 470
                 self.assertEqual(cap.allowed(2, active=1), 1)

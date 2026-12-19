@@ -12,7 +12,11 @@ from tg2cloud.domain.errors import (
     safe_failure,
 )
 from tg2cloud.domain.states import FAILED_STATES, STATE_LABELS
-from tg2cloud.monitoring.observations import local_usage, queue_summary
+from tg2cloud.monitoring.observations import (
+    local_usage,
+    queue_summary,
+    schedule_summary,
+)
 from tg2cloud.monitoring.progress import dashboard_rates, dashboard_tasks, sample_rate
 from tg2cloud.persistence.retention import CLEANED, drop_in_progress
 
@@ -448,6 +452,7 @@ class TaskViews:
             timing = timing_summary(self, int(task["id"]))
             if timing:
                 text += "\n" + timing
+            text += self.db.monitoring.recovery_summary(int(task["id"]), task["created_at"])
             original = task.get("original_file_name")
             if original and original != task["file_name"]:
                 text += f"\n原文件名称：{original}"
@@ -554,8 +559,14 @@ class TaskViews:
                 return "Telegram 下载限速中"
             return ""
         rate, count, seconds = listener.download_backoff.recent()
+        trial = ""
+        if listener.download_backoff.last_trial:
+            previous, before, after, result = listener.download_backoff.last_trial
+            trial = (f"上次监听窗口试探 {previous}→{previous+1}：{format_rate(before)} → "
+                     f"{format_rate(after)} · {result}\n")
         soft, hard = listener.inbox.limits()
         return (f"监听窗口 {cap} · 调度 {soft} / 接收 {hard}\n"
+                + trial
                 + (f"监听账号冷却剩余 {cooldown} 秒\n" if cooldown > 0 else "")
                 + (f"分块等待剩余 {wait} 秒\n" if wait > 0 else "")
                 + f"近 60 秒监听均速 {format_rate(rate)} · 分块等待 {count} 次，合计请求 {seconds} 秒（可重叠）\n")
@@ -595,7 +606,7 @@ class TaskViews:
                 if usage.retained_bytes >= self.settings.local_budget_bytes * 0.8:
                     text += "失败副本已占暂存额度八成以上，请查看失败保留管理。\n"
             return text + (f"排队 {self.db.count_states(('queued',))} · 下载 {len(self.download_tasks)}"
-                           f" · 上传 {len(self.upload_tasks)}\n{queue_summary(self)}\n")
+                           f" · 上传 {len(self.upload_tasks)}\n{queue_summary(self)}\n{schedule_summary(self)}")
         except Exception:
             self.log.exception("读取 TG2Cloud 资源详情失败")
             return "暂存与队列详情暂不可用\n"

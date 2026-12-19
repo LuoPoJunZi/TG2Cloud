@@ -33,6 +33,59 @@ class NotificationTests(unittest.IsolatedAsyncioTestCase):
     def configure(self, **values):
         return features.change(self.db._conn, self.db.feature_settings()["revision"], values)
 
+    def test_control_history_and_idle_expiry(self):
+        from tg2cloud.monitoring.observations import (
+            idle_minutes,
+            sample_idle,
+            schedule_summary,
+        )
+        task, _ = self.db.create_task(sender_id=11, chat_id=11, message_id=99, file_name="test.bin", file_size=10)
+        self.db.update(task["id"], next_retry_at=1000)
+        self.assertFalse(self.db.monitoring.has_due_transfer(999))
+        self.assertTrue(self.db.monitoring.has_due_transfer(1000))
+        svc = self.service
+        svc.download_tasks, svc.upload_tasks = {}, {}
+        svc._destination_ready = lambda: True
+        with patch("tg2cloud.monitoring.observations.time.monotonic") as clock:
+            for t in range(0, 901, 30):
+                clock.return_value = t
+                sample_idle(svc, True)
+            self.assertEqual(idle_minutes(svc), 15)
+            self.assertTrue(notifications.observations(svc, 10000)["blocked"])
+            self.db.set_paused(True)
+            self.db.set_paused(True)
+            sample_idle(svc, True)
+            self.assertFalse(notifications.observations(svc, 10000)["blocked"])
+            self.db.set_paused(False)
+            self.assertEqual(len(self.db.monitoring.controls()), 2)
+            self.assertIn("手动恢复", schedule_summary(svc))
+            sample_idle(svc, True)
+            clock.return_value += 1000
+            self.assertEqual(idle_minutes(svc), 0)
+            sample_idle(svc, True)
+            svc.download_tasks[1] = True
+            sample_idle(svc, True)
+            self.assertIsNone(svc._idle_since)
+        for _ in range(10):
+            self.db.set_paused(True)
+            self.db.set_paused(False)
+        self.assertEqual(len(self.db.monitoring.controls()), 16)
+
+    def test_drain_estimate_requires_continuous_samples_and_net_decline(self):
+        from tg2cloud.monitoring.observations import queue_summary, sample_queue
+        with patch("tg2cloud.monitoring.observations.time.monotonic") as clock, patch.object(
+                self.db, "count_states", return_value=15) as count:
+            for minute in range(16):
+                clock.return_value = minute * 60
+                sample_queue(self.service, 30-minute)
+            self.assertIn("约 15 分钟", queue_summary(self.service))
+            count.return_value = 31
+            self.assertIn("未减少", queue_summary(self.service))
+            self.db.set_paused(True)
+            sample_queue(self.service, 31)
+            self.assertFalse(self.service._queue_samples)
+            self.assertIn("暂停", queue_summary(self.service))
+
     def test_queue_warning_uses_latest_entry_ignores_reason_refresh_and_pauses(self):
         from tg2cloud.monitoring.observations import queue_summary, sample_queue
         with patch("tg2cloud.persistence.sqlite.time.time", return_value=1000):

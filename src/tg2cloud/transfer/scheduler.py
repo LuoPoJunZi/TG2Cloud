@@ -8,7 +8,7 @@ from collections import deque
 from tg2cloud.domain.budget import STREAM_WINDOW_WAIT, requires_stream
 from tg2cloud.domain.errors import needs_review
 from tg2cloud.domain.states import SCHEDULING_STATES
-from tg2cloud.monitoring.observations import local_usage, sample_queue
+from tg2cloud.monitoring.observations import local_usage, sample_idle, sample_queue
 from tg2cloud.monitoring.progress import transfer_facts
 
 
@@ -96,7 +96,6 @@ async def _resource_loop(self) -> None:
             self.snapshot = self.monitor.sample()
             await self._enforce_disk_emergency()
             counts = self.db.counts(states=SCHEDULING_STATES)
-            sample_queue(self, counts.get("queued", 0))
             usage = local_usage(self)
             streams = self._stream_count()
             download_demand = bool(
@@ -145,6 +144,10 @@ async def _resource_loop(self) -> None:
             try:
                 from tg2cloud.monitoring.readiness import publish
                 publish(self, counts, used_local_bytes=usage.used_bytes)
+                sample_queue(self, counts.get("queued", 0))
+                if hasattr(self.db, "monitoring"):
+                    pending = any(counts.get(state) for state in ("queued", "downloaded", "waiting_upload"))
+                    sample_idle(self, pending)
             except Exception:  # noqa: BLE001 - optional diagnostics must not change scheduling decisions
                 # A diagnostic export must never change scheduling decisions.
                 if not getattr(self, "_readiness_warning", False):

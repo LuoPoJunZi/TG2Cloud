@@ -108,6 +108,7 @@ class DownloadBackoff:
         self._next_probe = self._since + self.SUSTAINED_SECONDS
         self._sustained_trial = False
         self._last_wait = None
+        self.last_trial = None
 
     def progress(self, amount):
         second = int(monotonic())
@@ -143,6 +144,7 @@ class DownloadBackoff:
                 return
             self._sustained_trial = False
             previous = self._trial[0]
+            self.last_trial = (previous, self._trial[1], self.recent()[0], "限流中止")
             self.cap = min(self.cap, previous) if self.cap is not None else previous
             self._trial = None
             self._last_reduction = now
@@ -164,7 +166,10 @@ class DownloadBackoff:
             previous, baseline, _ = self._trial
             self._trial = None
             self._sustained_trial = False
-            if self.recent()[0] < baseline * 1.05:
+            measured = self.recent()[0]
+            rollback = measured < baseline * 1.05
+            self.last_trial = (previous, baseline, measured, "回退" if rollback else "保留")
+            if rollback:
                 self.cap = previous
             elif self.cap >= total_window:
                 self.cap = None

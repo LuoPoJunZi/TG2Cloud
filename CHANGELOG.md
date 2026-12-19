@@ -1,5 +1,9 @@
 # 更新记录
 
+## TG2Cloud v1.7.2
+
+2026-12-19，待发布。监听队列满时减少重复请求并保留进度。运行诊断新增手动暂停与恢复记录、长时间无传输提示、并发试探结果和排队时间估算。任务详情可查询自动重试安排。沿用 schema 3，增加 v1.7.1 双网关升级基线。见[本版记录](docs/development/V172-ACCEPTANCE.md)。
+
 ## TG2Cloud v1.7.1
 
 2026-12-18，[v1.7.1 正式版](https://github.com/LuoPoJunZi/TG2Cloud/releases/tag/v1.7.1)已发布，源码、双架构镜像与两套 Compose 包已核验。优化监听下载并发恢复，按实际吞吐调整下载名额。短限流恢复和网络重试分别计数。上传前遇到临时网关异常时保留完整副本，等待网关恢复。新增队列积压提醒和分阶段耗时诊断。沿用 schema 3，增加 v1.7.0 双网关升级基线。见[本版记录](docs/development/V171-ACCEPTANCE.md)。
@@ -10,7 +14,7 @@
 
 ## TG2Cloud v1.6.9
 
-2026-12-16，[v1.6.9 正式版](https://github.com/LuoPoJunZi/TG2Cloud/releases/tag/v1.6.9)已发布，源码、双架构镜像与两套 Compose 包已核验。监听列表分开显示当前状态和历史缺口，支持接续进度、分页补拉。CloudDrive2 增加暂存复验和中断恢复。失败副本按风险分组清理，待核对副本自动清理默认关闭。见[本版记录](docs/development/V169-ACCEPTANCE.md)。
+2026-12-16，[v1.6.9 正式版](https://github.com/LuoPoJunZi/TG2Cloud/releases/tag/v1.6.9)已发布，源码、双架构镜像与两套 Compose 包已核验。监听列表分开显示当前状态和历史缺口，支持接续进度、分页补拉。CloudDrive2 增加暂存复验和中断恢复。失败副本按风险分组清理，待核对副本自动清理默认关闭。见[本版记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/aa80633dd7eff621e45290c7d63811fef06c3b0f/docs/development/V169-ACCEPTANCE.md)。
 
 ## TG2Cloud v1.6.8
 
@@ -251,12 +255,13 @@
 
 发布后验收补充：用户已提供 v1.4.5 的 CloudDrive2 ARM64 升级与单独 WebDAV 写入日志，按[记录范围](https://github.com/LuoPoJunZi/TG2Cloud/blob/c7e0b4b7497fbfa258c752dcff4666d1e2011eae/docs/development/V145-ACCEPTANCE.md)保留；上段未验收说明是发布当时状态，不扩展到本版或其他场景。
 
-本文件是 TG2Cloud 的完整版本记录，保留 **v1.0.0 至 v1.7.1 共 52 个版本**分别新增、修复和调整的内容，不以 GitHub 当前保留的 Release 数量裁剪历史。主分支详细验收仅保留最近三个正式稳定版。较早验收可在固定提交查阅。GitHub Release 清理预设为只读预览，旧附件可用性以 GitHub 为准。下表用于速查，点击版本可阅读当时的详细改动与验收边界。
+本文件是 TG2Cloud 的完整版本记录，保留 **v1.0.0 至 v1.7.2 共 53 个版本**分别新增、修复和调整的内容，不以 GitHub 当前保留的 Release 数量裁剪历史。主分支详细验收仅保留最近三个正式稳定版。较早验收可在固定提交查阅。GitHub Release 清理预设为只读预览，旧附件可用性以 GitHub 为准。下表用于速查，点击版本可阅读当时的详细改动与验收边界。
 
 截至 **2026-10-21**，GitHub 保留 [v1.4.2](https://github.com/LuoPoJunZi/TG2Cloud/releases/tag/v1.4.2)、[v1.4.1](https://github.com/LuoPoJunZi/TG2Cloud/releases/tag/v1.4.1)、[v1.2.1](https://github.com/LuoPoJunZi/TG2Cloud/blob/c7e0b4b7497fbfa258c752dcff4666d1e2011eae/CHANGELOG.md#tg2cloud-v121) 三个 Release／Tag。v1.0.2 及其他版本的发布页和标签虽已移除，下面的变更记录仍完整保留；“当时已发布／测试通过”不代表今天仍可下载，也不代表当前所有环境已验收。
 
 | 版本 | 这一版主要做了什么 |
 | --- | --- |
+| [v1.7.2](#tg2cloud-v172) | 满队列轮询保护、调度记录与自动重试诊断。 |
 | [v1.7.1](#tg2cloud-v171) | 监听吞吐试探、上传前恢复和积压诊断。 |
 | [v1.7.0](#tg2cloud-v170) | 监听队列分档、并发恢复、诊断与副本保护。 |
 | [v1.6.9](#tg2cloud-v169) | 监听缺口与分页补拉、暂存复验、失败副本分组清理。 |

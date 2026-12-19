@@ -6,7 +6,7 @@ import time
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
-from tg2cloud.monitoring.observations import BACKLOG_SECONDS
+from tg2cloud.monitoring.observations import BACKLOG_SECONDS, idle_minutes
 from tg2cloud.persistence.monitoring import INCIDENTS_KEY as KEY
 
 __all__ = ["EVENTS", "KEY", "observations", "run", "tick"]
@@ -31,7 +31,9 @@ def observations(service, now: float, *, prefs=None) -> dict[str, bool | None]:
         1000, service.settings.remote_health_interval + 45)
     kind = getattr(service, "destination_failure_kind", "")
     review, task_auth, blocked = service.db.monitoring.task_alerts()
-    blocked = blocked or (not service.db.is_paused() and service.db.monitoring.queue_age(now) >= BACKLOG_SECONDS)
+    blocked = not service.db.is_paused() and (
+        blocked or idle_minutes(service) >= 15 or service.db.monitoring.queue_age(now) >= BACKLOG_SECONDS
+    )
     return {"disk": None if free is None else free <= threshold,
             "authentication": True if task_auth else None if not destination_fresh else kind in {"unauthorized", "authentication", "permission"},
             "destination": None if not destination_fresh or kind in {"unauthorized", "authentication", "permission"}

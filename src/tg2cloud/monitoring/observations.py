@@ -33,11 +33,50 @@ WINDOW = 86400
 BACKLOG_SECONDS = 6 * 3600
 
 
+def sample_idle(service, pending):
+    """Track continuous inactivity only across fresh samples of an enabled scheduler."""
+    now = time.monotonic()
+    last = getattr(service, "_idle_sample", None)
+    service._idle_sample = now
+    if (not pending or service.download_tasks or service.upload_tasks or service.db.is_paused()
+            or not service._destination_ready()
+            or not service.db.monitoring.has_due_transfer(time.time())):
+        service._idle_since = None
+        return
+    if (getattr(service, "_idle_since", None) is None or last is None
+            or now - last > max(30, service.settings.control_interval * 3)):
+        service._idle_since = now
+
+
+def idle_minutes(service):
+    since = getattr(service, "_idle_since", None)
+    if since is None or service.download_tasks or service.upload_tasks or service.db.is_paused():
+        return 0
+    now = time.monotonic()
+    if now - service._idle_sample > max(30, service.settings.control_interval * 3):
+        return 0
+    return int((now - since) // 60)
+
+
+def schedule_summary(service):
+    events = service.db.monitoring.controls()
+    lines = [name + time.strftime(" %m-%d %H:%M UTC", time.gmtime(stamp)) for name, stamp in events[-2:]]
+    minutes = idle_minutes(service)
+    if minutes >= 15:
+        lines.append(f"有待处理任务但连续 {minutes} 分钟采样未见活动传输，请核对冷却、配额和资源")
+    return "".join(line + "\n" for line in lines)
+
+
 def sample_queue(service, depth):
     minute = int(time.monotonic() // 60)
     samples = getattr(service, "_queue_samples", None)
     if samples is None:
         samples = service._queue_samples = deque(maxlen=61)
+    if service.db.is_paused():
+        samples.clear()
+        return
+    if samples and minute - samples[-1][0] > 1:
+        samples.clear()
     if not samples or samples[-1][0] != minute:
         samples.append((minute, depth))
 
@@ -49,6 +88,15 @@ def queue_summary(service):
     samples = getattr(service, "_queue_samples", ())
     trend = next((f" · 近 {minute-at} 分钟净变化 {depth-value:+d} 项"
                   for at, value in samples if 0 < minute-at <= 60), "")
+    if service.db.is_paused():
+        return f"调度已暂停 · 最长排队 {age//3600} 小时 {(age//60)%60} 分"
+    if depth and len(samples) >= 16 and 0 <= minute - samples[-1][0] <= 1:
+        at, initial = next((at, value) for at, value in samples if minute - at <= 60)
+        decrease = initial - depth
+        if decrease >= 3 and all(value > 0 for _, value in samples):
+            trend += f" · 按净减少速度约 {math.ceil(depth * (minute-at) / decrease)} 分钟清空排队"
+        elif decrease <= 0:
+            trend += " · 排队未减少"
     warning = "⚠️ 队列积压 · " if age >= BACKLOG_SECONDS else ""
     return f"{warning}最长排队 {age//3600} 小时 {(age//60)%60} 分{trend}"
 

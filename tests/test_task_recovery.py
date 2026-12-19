@@ -289,6 +289,8 @@ class RecoveryTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(saved["state"], "waiting_upload")
             self.assertEqual(saved["upload_retries"], 1)
             self.assertGreater(saved["next_retry_at"], time.time()+55)
+            self.assertIn("网关服务", self.db.monitoring.recovery_summary(tid, 0))
+            self.assertFalse(self.db.monitoring.recovery_summary(tid+1, 0))
             self.db.recover(self.settings.download_dir)
             self.assertEqual(self.db.get(tid), saved)
             await self.service._upload_one(tid)

@@ -266,11 +266,17 @@ class TaskDB:
 
     def set_paused(self, paused: bool) -> None:
         with self._lock:
-            self._conn.execute(
-                "INSERT INTO service_meta(key,value) VALUES('paused',?) "
-                "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-                ("1" if paused else "0",),
-            )
+            if self.is_paused() == paused:
+                return
+            self._conn.execute("BEGIN IMMEDIATE")
+            try:
+                self._conn.execute("INSERT OR REPLACE INTO service_meta(key,value) VALUES('paused',?)",
+                                   ("1" if paused else "0",))
+                self.monitoring.record_control("手动暂停" if paused else "手动恢复", time.time())
+                self._conn.execute("COMMIT")
+            except BaseException:
+                self._conn.execute("ROLLBACK")
+                raise
 
     def last_event_id(self, task_id: int):
         with self._lock:
@@ -418,6 +424,7 @@ class TaskDB:
                     "ON CONFLICT(key) DO UPDATE SET value=CAST(value AS INTEGER)+1",
                     (f"listener.defers:{task_id}",),
                 )
+                self.monitoring.record_recovery(task_id, "监听限流", now, now + retry_after_seconds)
                 # Existing triggers record the state event and release active quota.
                 self._conn.execute("COMMIT")
                 return True
@@ -1169,6 +1176,11 @@ class TaskDB:
                 if deferred_identity is not None:
                     if new_state != "waiting_upload" or old_state != "waiting_upload":
                         raise ValueError("只有等待上传的任务能登记延迟复核")
+                    if fields.get("next_retry_at") and fields.get("failure_kind") in {"server", "network"}:
+                        self.monitoring.record_recovery(
+                            task_id, "网关网络" if fields["failure_kind"] == "network" else "网关服务",
+                            time.time(), fields["next_retry_at"],
+                        )
                     self._conn.execute("INSERT OR REPLACE INTO service_meta(key,value) VALUES(?,?)",
                                        (f"upload.identity:{task_id}", json.dumps(deferred_identity)))
                 elif old_state == "waiting_upload" and new_state != old_state:

@@ -46,6 +46,13 @@ class ReceiveLimited(ValueError):
     """Durable backpressure: retry later without consuming a message cursor."""
 
 
+class QueueFull(ReceiveLimited):
+    """The same message must be retried once the shared queue drains."""
+
+
+QUEUE_FULL_STATUS = "资源受限：监听队列已满，保留进度，60 秒后重查"
+
+
 class ListenerConnectionError(ConnectionError):
     """Only transient failures inside Telegram connection/authentication I/O."""
 
@@ -668,7 +675,7 @@ class Listener:
         soft, hard = self.inbox.limits()
         depth = self.db.count_states(QUEUE_STATES)
         if depth >= hard:
-            raise ReceiveLimited(
+            raise QueueFull(
                 "资源受限：队列达到监听接收上限；保留进度，优先处理手动任务"
             )
         listener_depth = self.db.count_states(QUEUE_STATES, listener_only=True)
@@ -857,6 +864,8 @@ class Listener:
             "ChatAdminRequiredError", "ChatForwardsRestrictedError", "MediaEmptyError",
         }:
             status, paused = "来源或附件读取被拒绝，已暂停；核对权限后手动启用", True
+        elif isinstance(exc, QueueFull):
+            status = QUEUE_FULL_STATUS
         elif (
             isinstance(exc, ReceiveLimited)
             or isinstance(exc, ValueError)
@@ -922,7 +931,17 @@ class Listener:
                 continue
             self._poll_after = source["id"]
             try:
-                await asyncio.wait_for(self.poll(source), timeout=SOURCE_POLL_TIMEOUT)
+                # Only defer sources already blocked on a matching attachment.
+                # Do not refresh polled_at or advance the cursor on a local check.
+                if (source.get("status") == QUEUE_FULL_STATUS
+                        and self.db.count_states(QUEUE_STATES) >= self.inbox.limits()[1]):
+                    with self.plans.transaction(self.admin, admin=True):
+                        if self._active_cursor(source, client) is not None:
+                            if source["polled_at"] and time.time() - source["polled_at"] > LOOKBACK:
+                                self.inbox.mark_gap(source, source["cursor"])
+                            self.inbox.fail(source, QUEUE_FULL_STATUS, False)
+                else:
+                    await asyncio.wait_for(self.poll(source), timeout=SOURCE_POLL_TIMEOUT)
             except Exception as exc:  # noqa: BLE001 - isolate external source failures
                 if self.client is not client or account.state(self.db)["account"] != source["account"]:
                     return  # An old request must not revoke a replacement account/client.

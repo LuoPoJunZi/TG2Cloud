@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import time
 from collections.abc import Iterable
 from contextlib import contextmanager
 
@@ -15,6 +16,58 @@ class MonitoringStore:
     def __init__(self, connection, lock):
         self._conn = connection
         self._lock = lock
+
+    def controls(self):
+        with self._lock:
+            row = self._conn.execute("SELECT value FROM service_meta WHERE key='schedule.controls'").fetchone()
+            if row:
+                try:
+                    events = json.loads(row[0])
+                    if isinstance(events, list):
+                        return [(name, stamp) for name, stamp in events[-16:]
+                                if name in ("手动暂停", "手动恢复") and type(stamp) is int and 0 < stamp < 32503680000]
+                except (TypeError, ValueError):
+                    pass
+            return []
+
+    def record_control(self, name, now):
+        events = self.controls()[-15:] + [(name, int(now))]
+        self._conn.execute("INSERT OR REPLACE INTO service_meta(key,value) VALUES('schedule.controls',?)",
+                           (json.dumps(events),))
+
+    def _recoveries(self):
+        row = self._conn.execute("SELECT value FROM service_meta WHERE key='transfer.recoveries'").fetchone()
+        if row:
+            try:
+                rows = json.loads(row[0])
+                if isinstance(rows, list):
+                    return [(tid, kind, stamp, delay) for tid, kind, stamp, delay in rows[-64:]
+                            if kind in ("监听限流", "网关网络", "网关服务")
+                            and all(type(v) is int for v in (tid, stamp, delay))
+                            and 0 < stamp < 32503680000]
+            except (ValueError, TypeError):
+                pass
+        return []
+
+    def record_recovery(self, task_id, kind, now, deadline):
+        # Only called under the task transition's write transaction.
+        events = self._recoveries()[-63:] + [(task_id, kind, int(now), max(0, round(deadline - now)))]
+        self._conn.execute("INSERT OR REPLACE INTO service_meta(key,value) VALUES('transfer.recoveries',?)",
+                           (json.dumps(events),))
+
+    def recovery_summary(self, task_id, created_at):
+        with self._lock:
+            rows = [(kind, stamp, delay) for tid, kind, stamp, delay in self._recoveries()
+                    if tid == task_id and stamp >= int(created_at)]
+        return "".join(f"\n自动重试安排：{time.strftime('%m-%d %H:%M UTC', time.gmtime(stamp))}"
+                       f" · {kind} · 至少等待 {delay} 秒" for kind, stamp, delay in rows[-2:])
+
+    def has_due_transfer(self, now):
+        with self._lock:
+            return self._conn.execute(
+                """SELECT 1 FROM tasks WHERE state IN ('queued','downloaded','waiting_upload')
+                   AND cancel_requested=0 AND next_retry_at<=? LIMIT 1""", (now,)
+            ).fetchone() is not None
 
     def queue_age(self, now):
         """Use the latest queue entry, never the last wait-reason refresh."""

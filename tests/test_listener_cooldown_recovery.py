@@ -71,6 +71,7 @@ class CooldownRecoveryTests(unittest.IsolatedAsyncioTestCase):
                         self.assertEqual(saved["state"], "queued")
                         self.assertEqual(saved["download_retries"], attempt)
                         self.assertEqual(saved["next_retry_at"], self.clock + 5)
+                        self.assertIn("监听限流", self.db.monitoring.recovery_summary(task["id"], 0))
                         self.assertFalse(self.db.list_states(("queued",), ready_only=True))
                         limits = {"budget_bytes": 100, "current_free_bytes": 1000, "minimum_free_bytes": 10}
                         self.assertFalse(self.db.reserve(task["id"], **limits)[0])
