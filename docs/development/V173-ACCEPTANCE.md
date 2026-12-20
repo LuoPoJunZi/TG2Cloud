@@ -4,6 +4,8 @@
 
 ## 发布验证
 
+[首次安装器检查](https://github.com/LuoPoJunZi/TG2Cloud/actions/runs/50576217667)发现等待占比测试导入了仅 Bot 使用的 Telethon。已将该用例移至监听传输测试组，保留全部断言，宿主 CLI 依赖不变。
+
 待发布。同标签原生双架构检查待执行。当前未生成发布文件，不填写虚构摘要。待核对 SHA256 清单及以下文件。
 
 - `TG2Cloud-v1.7.3-source.tar.gz`

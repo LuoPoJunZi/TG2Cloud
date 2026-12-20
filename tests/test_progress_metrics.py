@@ -51,19 +51,6 @@ class ProgressTests(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn("2 路", parallel_summary(service, 150))
             self.assertEqual(parallel_summary(service, 4000), "")
 
-    def test_overlapping_throttle_intervals_only_count_once(self):
-        from tg2cloud.listening.transport import DownloadBackoff
-        with patch("tg2cloud.listening.transport.monotonic") as clock:
-            clock.return_value = 100
-            cap = DownloadBackoff()
-            cap.limited(4, 10)
-            clock.return_value = 105
-            cap.limited(4, 10)
-            clock.return_value = 130
-            self.assertEqual(cap.wait_share(), 0.5)
-            clock.return_value = 500
-            self.assertEqual(cap.wait_share(), 0)
-
     def sample(self, stats):
         return parse_progress(json.dumps({"stats": stats}).encode())
 

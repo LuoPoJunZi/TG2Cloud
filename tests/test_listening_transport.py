@@ -36,6 +36,19 @@ def request():
 
 
 class PremiumWaitTests(unittest.IsolatedAsyncioTestCase):
+    def test_overlapping_throttle_intervals_only_count_once(self):
+        from tg2cloud.listening.transport import DownloadBackoff
+        with patch("tg2cloud.listening.transport.monotonic") as clock:
+            clock.return_value = 100
+            cap = DownloadBackoff()
+            cap.limited(4, 10)
+            clock.return_value = 105
+            cap.limited(4, 10)
+            clock.return_value = 130
+            self.assertEqual(cap.wait_share(), 0.5)
+            clock.return_value = 500
+            self.assertEqual(cap.wait_share(), 0)
+
     def test_pinned_sdk_rpc_signature_matches_the_adapter(self):
         def parameters(method):
             return [(p.name, p.kind, p.default) for p in inspect.signature(method).parameters.values()]
