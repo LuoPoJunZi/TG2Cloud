@@ -9,7 +9,7 @@ from tg2cloud.domain.budget import STREAM_WINDOW_WAIT, requires_stream
 from tg2cloud.domain.errors import needs_review
 from tg2cloud.domain.states import SCHEDULING_STATES
 from tg2cloud.monitoring.observations import local_usage, sample_idle, sample_queue
-from tg2cloud.monitoring.progress import transfer_facts
+from tg2cloud.monitoring.progress import sample_concurrency, transfer_facts
 
 
 def _sample_fresh(self) -> bool:
@@ -144,6 +144,7 @@ async def _resource_loop(self) -> None:
             try:
                 from tg2cloud.monitoring.readiness import publish
                 publish(self, counts, used_local_bytes=usage.used_bytes)
+                sample_concurrency(self)
                 sample_queue(self, counts.get("queued", 0))
                 if hasattr(self.db, "monitoring"):
                     pending = any(counts.get(state) for state in ("queued", "downloaded", "waiting_upload"))
@@ -196,7 +197,9 @@ def _listener_order(owner, batch):
             rows = groups[key]
             phase = (turn // len(keys)) if len(keys) % 2 == 0 else 0
             small = 0 if (turn % 4 == 0 and not result) else (turn + phase + len(result)) % 2
-            choice = min(rows, key=lambda t: t["file_size"]) if small else rows[0]
+            # On small-file turns favour fresh attempts; aging turns
+            # remain strictly oldest-first even after a retry.
+            choice = min(rows, key=lambda t: (t.get("download_retries", 0), t["file_size"])) if small else rows[0]
             rows.remove(choice)
             result.append(choice)
         keys = [k for k in keys if groups[k]]
@@ -218,7 +221,17 @@ def _queued_batches(self, states: tuple[str, ...]):
         soft, _ = self.listener.inbox.limits()
         ready = self.db.list_states(states, limit=soft, ready_only=True, listener_only=True)
         if ready:
-            yield _listener_order(self, ready)
+            ordered = _listener_order(self, ready)
+            # Reserve every fourth turn for age. On other turns a busy source
+            # must not hide all later sources behind a single full page.
+            previous = getattr(self, "_last_listener_source", None)
+            if (len(ready) == soft and previous is not None and getattr(self, "_listener_turn", 0) % 4
+                    and getattr(self.listener, "chunk_until", 0) <= time.time()):
+                head = self.db.next_listener_head(previous)
+                if head and head["id"] > ready[-1]["id"]:
+                    # The extra candidate must never move the overflow cursor.
+                    yield [head | {"_fair_head": True}]
+            yield ordered
         return
     after_id = 0
     while True:
@@ -249,7 +262,7 @@ def _process_download_batch(self, batch, state: dict, retained_usage_fn) -> bool
             return False
         task_id = int(task["id"])
         is_listener = task.get("read_identity", "bot") != "bot"
-        if is_listener:
+        if is_listener and not task.get("_fair_head"):
             state["listener_batch_len"] += 1
             state["listener_max_id"] = max(state["listener_max_id"], task_id)
         if task_id in self.download_tasks:
@@ -282,7 +295,9 @@ def _process_download_batch(self, batch, state: dict, retained_usage_fn) -> bool
                 if listener_limit is None:
                     listener_limit = backoff.allowed(self.download_window.value, active=listener_active)
                 if listener_active >= listener_limit:
-                    self.db.set_wait_reason(task_id, "监听下载限速，等待并发名额恢复；手动任务继续调度", states=("queued",))
+                    reason = "监听下载限速，等待并发名额恢复；手动任务继续调度"
+                    if task.get("wait_reason") != reason:
+                        self.db.set_wait_reason(task_id, reason, states=("queued",))
                     state["listener_blocked"] = True
                     continue
         explicit_stream = requires_stream(task, self.settings.local_budget_bytes)
@@ -293,7 +308,8 @@ def _process_download_batch(self, batch, state: dict, retained_usage_fn) -> bool
                 or len(self.upload_tasks) + self._stream_count() < upload_window.value
             )
         if explicit_stream and not stream_slot_open:
-            self.db.set_wait_reason(task_id, STREAM_WINDOW_WAIT, states=("queued",))
+            if task.get("wait_reason") != STREAM_WINDOW_WAIT:
+                self.db.set_wait_reason(task_id, STREAM_WINDOW_WAIT, states=("queued",))
             if is_listener:
                 state["listener_per_task_skip"] = True
             continue
@@ -381,20 +397,20 @@ async def _start_downloads(self) -> None:
     ):
         soft, hard = listener.inbox.limits()
         if state["listener_batch_len"] >= soft:
-            remaining = max(0, hard - soft)
-            after_id = state["listener_max_id"]
-            while remaining > 0 and state["available_slots"] > 0 and not state["listener_blocked"]:
+            # One rotating overflow page per tick, never scan 5,000 rows on each miss.
+            after_id = max(state["listener_max_id"], getattr(self, "_overflow_after", 0))
+            if hard > soft:
                 extra = self.db.list_states(
                     ("queued",),
-                    limit=min(soft, remaining),
+                    limit=soft,
                     ready_only=True,
                     after_id=after_id,
                     listener_only=True,
                 )
                 if not extra:
-                    break
-                after_id = max(int(row["id"]) for row in extra)
-                remaining -= len(extra)
+                    self._overflow_after = 0
+                    return
+                self._overflow_after = extra[-1]["id"] if len(extra) == soft else 0
                 await asyncio.sleep(0)
                 if not self._sample_fresh() or not self._destination_ready() or self.db.is_paused():
                     return

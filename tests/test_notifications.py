@@ -74,17 +74,46 @@ class NotificationTests(unittest.IsolatedAsyncioTestCase):
     def test_drain_estimate_requires_continuous_samples_and_net_decline(self):
         from tg2cloud.monitoring.observations import queue_summary, sample_queue
         with patch("tg2cloud.monitoring.observations.time.monotonic") as clock, patch.object(
-                self.db, "count_states", return_value=15) as count:
+                self.db, "count_states", return_value=15) as count, patch.object(
+                self.db.monitoring, "queued_bytes") as volume:
             for minute in range(16):
                 clock.return_value = minute * 60
+                volume.return_value = 30-minute
                 sample_queue(self.service, 30-minute)
             self.assertIn("约 15 分钟", queue_summary(self.service))
+            volume.return_value = 20
+            self.assertIn("约 30 分钟", queue_summary(self.service))
+            volume.return_value = 40
+            self.assertIn("暂不估时", queue_summary(self.service))
             count.return_value = 31
             self.assertIn("未减少", queue_summary(self.service))
             self.db.set_paused(True)
             sample_queue(self.service, 31)
             self.assertFalse(self.service._queue_samples)
             self.assertIn("暂停", queue_summary(self.service))
+
+    def test_daily_flow_counts_actual_completions_and_excludes_old_intake(self):
+        task, _ = self.db.create_task(sender_id=11, chat_id=11, message_id=300,
+                                      file_name="old.bin", file_size=200, created_at=1)
+        self.db.create_task(sender_id=11, chat_id=11, message_id=301,
+                            file_name="new.bin", file_size=100, created_at=90000)
+        self.db.update(task["id"], state="completed", verification_method="size", verified_at=91000)
+        self.db._conn.execute("INSERT INTO task_events(task_id,old_state,new_state,happened_at) "
+                              "VALUES(?, 'cleanup_pending','completed',91000)", (task["id"],))
+        self.assertEqual(self.db.monitoring.day_flow(92000), (1, 100, 1, 200))
+        self.assertEqual(self.db.monitoring.day_flow(200000), (0, 0, 0, 0))
+        self.assertEqual(self.db.monitoring.queued_bytes(), 100)
+
+    def test_pressure_thresholds_respect_manual_pause(self):
+        from tg2cloud.monitoring.observations import pressure_summary
+        self.service.listener = SimpleNamespace(inbox=SimpleNamespace(limits=lambda: (100, 2000)))
+        with patch.object(self.db, "count_states", return_value=1700):
+            self.assertTrue(notifications.observations(self.service, 10000)["blocked"])
+            self.db.set_paused(True)
+            self.assertFalse(notifications.observations(self.service, 10000)["blocked"])
+        self.assertEqual(pressure_summary(1399, 2000), "")
+        self.assertIn("历史补拉", pressure_summary(1800, 2000))
+        self.assertIn("已达上限", pressure_summary(2000, 2000))
 
     def test_queue_warning_uses_latest_entry_ignores_reason_refresh_and_pauses(self):
         from tg2cloud.monitoring.observations import queue_summary, sample_queue

@@ -50,7 +50,7 @@ class QueueFull(ReceiveLimited):
     """The same message must be retried once the shared queue drains."""
 
 
-QUEUE_FULL_STATUS = "资源受限：监听队列已满，保留进度，60 秒后重查"
+QUEUE_FULL_STATUS = "资源受限：监听队列或来源名额已满，保留进度，60 秒后重查"
 
 
 class ListenerConnectionError(ConnectionError):
@@ -672,9 +672,9 @@ class Listener:
         if not matched:
             self.inbox.journal(source, message.id, reason, item["attachment"])
             return False, None
-        soft, hard = self.inbox.limits()
+        soft, _ = self.inbox.limits()
         depth = self.db.count_states(QUEUE_STATES)
-        if depth >= hard:
+        if self.inbox.full(depth, source["id"]):
             raise QueueFull(
                 "资源受限：队列达到监听接收上限；保留进度，优先处理手动任务"
             )
@@ -915,6 +915,11 @@ class Listener:
         client = self.client
         source_ids = self.plans.source_ids(self.admin)
         source_ids.sort(key=lambda sid: (sid <= self._poll_after, sid))
+        # Give one due blocked source first access to a newly available slot.
+        blocked = self.plans.oldest_blocked(self.admin, QUEUE_FULL_STATUS, time.time())
+        if blocked in source_ids:
+            source_ids.remove(blocked)
+            source_ids.insert(0, blocked)
         # Spread large source lists over rotating rounds instead of bursts.
         remaining = 4 if started < self._slow_poll_until else 8
         for source_id in source_ids:
@@ -934,7 +939,7 @@ class Listener:
                 # Only defer sources already blocked on a matching attachment.
                 # Do not refresh polled_at or advance the cursor on a local check.
                 if (source.get("status") == QUEUE_FULL_STATUS
-                        and self.db.count_states(QUEUE_STATES) >= self.inbox.limits()[1]):
+                        and self.inbox.full(self.db.count_states(QUEUE_STATES), source_id)):
                     with self.plans.transaction(self.admin, admin=True):
                         if self._active_cursor(source, client) is not None:
                             if source["polled_at"] and time.time() - source["polled_at"] > LOOKBACK:

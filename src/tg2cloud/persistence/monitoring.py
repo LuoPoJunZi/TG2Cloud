@@ -69,6 +69,27 @@ class MonitoringStore:
                    AND cancel_requested=0 AND next_retry_at<=? LIMIT 1""", (now,)
             ).fetchone() is not None
 
+    def queued_bytes(self):
+        with self._lock:
+            return self._conn.execute(
+                "SELECT COALESCE(SUM(file_size),0) FROM tasks WHERE state='queued' AND cancel_requested=0"
+            ).fetchone()[0]
+
+    def day_flow(self, now):
+        """Compute from durable records only on admin request, not on every scheduler tick."""
+        bounds = (now - 86400, now)
+        with self._lock:
+            incoming = self._conn.execute(
+                "SELECT COUNT(*), COALESCE(SUM(file_size),0) FROM tasks WHERE created_at > ? AND created_at <= ?",
+                bounds,
+            ).fetchone()
+            done = self._conn.execute(
+                """SELECT COUNT(*), COALESCE(SUM(file_size),0) FROM tasks WHERE id IN (
+                    SELECT task_id FROM task_events WHERE new_state='completed' AND happened_at>? AND happened_at<=?
+                ) AND state='completed' AND verification_method IN ('size','hash')""", bounds,
+            ).fetchone()
+        return (*incoming, *done)
+
     def queue_age(self, now):
         """Use the latest queue entry, never the last wait-reason refresh."""
         with self._lock:

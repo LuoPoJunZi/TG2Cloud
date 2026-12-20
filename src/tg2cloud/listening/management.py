@@ -298,8 +298,9 @@ async def register_history(owner, actor, preview):
                 continue
             if not remaining:
                 remaining = event_room(repo.c)
-            if not remaining or owner.db.count_states(QUEUE_STATES) >= owner.listener.inbox.limits()[1]:
-                raise PlanningError("接收队列或记录达到上限；本批未登记，请先处理现有任务。")
+            depth = owner.db.count_states(QUEUE_STATES)
+            if not remaining or owner.listener.inbox.full(depth, source["id"], history=True):
+                raise PlanningError("接收队列或记录达到上限；最后一成留给实时监听，本批未登记。")
             _plan, fresh = repo.create(actor, item, candidate["naming"],
                                       identity=f"listener:{source['account']}", source=source["id"],
                                       directory_alias=source["config"]["directory"],

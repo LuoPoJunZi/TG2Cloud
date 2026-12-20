@@ -47,6 +47,24 @@ class CooldownRecoveryTests(unittest.IsolatedAsyncioTestCase):
         progress_callback(2, 4)
         raise ListenerRateLimited("Telegram 限流，需等待至少 5 秒", retry_after_seconds=5)
 
+    async def test_slot_released_before_slow_cooldown_notice(self):
+        import asyncio
+        owner = self.owner()
+        tid = self.create()["id"]
+        source = SimpleNamespace(get_messages=AsyncMock(return_value=SimpleNamespace(media=True)),
+                                 download_media=AsyncMock(side_effect=self.partial_limit))
+        seen = []
+
+        async def inspect_slot(_message):
+            seen.append((tid in owner.download_tasks, tid in owner._progress, self.db.get(tid)["state"]))
+
+        owner._notify = inspect_slot
+        owner.download_tasks = {tid: asyncio.current_task()}
+        owner._progress = {tid: {}}
+        with patch("tg2cloud.listening.service.task_source", return_value=source):
+            await _download_one(owner, tid)
+        self.assertEqual(seen, [(False, False, "queued")])
+
     async def test_short_limit_requeues_twice_and_never_runs_before_due_for_each_backend(self):
         for backend in ("clouddrive2", "openlist"):
             with self.subTest(backend=backend):

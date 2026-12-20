@@ -17,6 +17,53 @@ from tg2cloud.storage.rclone import RcloneClient, _read_progress_tail, parse_pro
 
 
 class ProgressTests(unittest.IsolatedAsyncioTestCase):
+    def test_throughput_excludes_upload_and_counts_real_retry_bytes(self):
+        from tg2cloud.monitoring.progress import traffic_summary
+        service = SimpleNamespace()
+        with patch("tg2cloud.monitoring.progress.time.monotonic") as clock:
+            clock.return_value = 100
+            _record_progress(service, 1, "download", 0, reset=True)
+            _record_progress(service, 1, "download", 2**29)
+            _record_progress(service, 1, "download", 2**29)
+            _record_progress(service, 1, "upload", 2**30)
+            _record_progress(service, 2, "stream", 2**28)
+            _record_progress(service, 2, "stream", 0, reset=True)
+            _record_progress(service, 2, "stream", 2**28)
+            clock.return_value += 60
+            self.assertIn("1.00 GiB", traffic_summary(service))
+            clock.return_value += 3600
+            self.assertIn("0.00 GiB", traffic_summary(service))
+
+    def test_concurrency_samples_ignore_gaps_and_count_changes(self):
+        from tg2cloud.monitoring.progress import parallel_summary, sample_concurrency
+        service = SimpleNamespace(settings=SimpleNamespace(control_interval=5), download_tasks={1: None})
+        with patch("tg2cloud.monitoring.progress.time.monotonic") as clock:
+            for second in range(0, 61, 5):
+                clock.return_value = second
+                service._received_total = second * 2**20
+                sample_concurrency(service)
+            service.download_tasks[2] = None
+            clock.return_value = 65
+            sample_concurrency(service)
+            clock.return_value = 150
+            sample_concurrency(service)
+            self.assertIn("1 路 1.00 MiB/s", parallel_summary(service, 150))
+            self.assertNotIn("2 路", parallel_summary(service, 150))
+            self.assertEqual(parallel_summary(service, 4000), "")
+
+    def test_overlapping_throttle_intervals_only_count_once(self):
+        from tg2cloud.listening.transport import DownloadBackoff
+        with patch("tg2cloud.listening.transport.monotonic") as clock:
+            clock.return_value = 100
+            cap = DownloadBackoff()
+            cap.limited(4, 10)
+            clock.return_value = 105
+            cap.limited(4, 10)
+            clock.return_value = 130
+            self.assertEqual(cap.wait_share(), 0.5)
+            clock.return_value = 500
+            self.assertEqual(cap.wait_share(), 0)
+
     def sample(self, stats):
         return parse_progress(json.dumps({"stats": stats}).encode())
 

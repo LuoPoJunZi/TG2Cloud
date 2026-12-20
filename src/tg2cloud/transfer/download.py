@@ -29,6 +29,7 @@ async def _download_one(self, task_id: int) -> None:
     final_path = self.settings.download_dir / final_name
     last_progress_at = 0.0
     last_failure = None
+    requeued = False
     guard = None
 
     def progress(received: int, total: int) -> None:
@@ -131,6 +132,13 @@ async def _download_one(self, task_id: int) -> None:
                         part_path.unlink(missing_ok=True)
                     except OSError:
                         self.log.warning("任务 #%s 冷却已登记；不完整文件清理待下次核对", task_id)
+                    # Notification delivery may itself be slow. Release the slot only
+                    # after the durable requeue and local cleanup, before awaiting it.
+                    requeued = True
+                    downloads = getattr(self, "download_tasks", {})
+                    if downloads.get(task_id) is asyncio.current_task():
+                        downloads.pop(task_id)
+                        getattr(self, "_progress", {}).pop(task_id, None)
                     await self._notify(f"⏳ 任务 #{task_id} 等待 Telegram 冷却结束后自动恢复；最多两次自动恢复，仍需通过资源与身份检查。")
                     return
                 live = self.db.get(task_id)
@@ -179,6 +187,8 @@ async def _download_one(self, task_id: int) -> None:
             "不完整文件已清理，可使用 /retry 重新排队。"
         )
     except asyncio.CancelledError:
+        if requeued:
+            raise  # A new attempt may already own the partial file.
         current = self.db.get(task_id)
         if current and current["state"] not in {
             "cancelled",
@@ -203,6 +213,9 @@ async def _download_one(self, task_id: int) -> None:
                 self.db.transition(task_id, "queued", local_path=None, downloaded_bytes=0)
         raise
     except Exception as exc:
+        if requeued:
+            self.log.warning("任务 #%s 已回队，通知未送达", task_id)
+            return
         self.log.exception("任务 #%s 下载发生未处理异常", task_id)
         try:
             part_path.unlink(missing_ok=True)

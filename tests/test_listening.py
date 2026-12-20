@@ -1337,25 +1337,25 @@ class ListenerTests(unittest.IsolatedAsyncioTestCase):
         self.repo.c.executemany(
             "INSERT INTO tasks(chat_id,message_id,sender_id,file_name,file_size,state,created_at,updated_at,"
             "read_identity,source_id) VALUES(-1001,?,?,'fixture',1,'queued',0,0,'listener:42',?)",
-            ((i, self.admin, s["id"]) for i in range(1, 300)),
+            ((i, self.admin, s["id"]) for i in range(1, 2000)),
         )
-        self.assertTrue(await self.listener.receive(s, message(300)))
-        task = self.db.get(300)
+        self.assertTrue(await self.listener.receive(s, message(2000)))
+        task = self.db.get(2000)
         self.assertEqual(task["wait_reason"], BUFFER_WAIT)
         self.assertEqual(self.db.local_usage().used_bytes, 0)
         with self.assertRaises(ReceiveLimited):
-            await self.listener.receive(s, message(301))
-        self.assertFalse(self.listener.inbox.seen(s, 301))
+            await self.listener.receive(s, message(2001))
+        self.assertFalse(self.listener.inbox.seen(s, 2001))
         manual, _ = self.db.create_task(chat_id=self.admin, message_id=1, sender_id=self.admin,
                                         file_name="manual.bin", file_size=4)
         first, second = list(self.owner._queued_batches(("queued",)))
         self.assertEqual([t["id"] for t in first], [manual["id"]])
         self.assertEqual(len(second), 100)
-        self.assertNotIn(300, [t["id"] for t in second])
-        self.repo.c.execute("UPDATE tasks SET state='completed' WHERE id<=200")
-        self.assertIn(300, [t["id"] for b in self.owner._queued_batches(("queued",)) for t in b])
-        self.assertTrue(await self.listener.receive(s, message(301)))
-        self.assertTrue(self.listener.inbox.seen(s, 301))
+        self.assertNotIn(2000, [t["id"] for t in second])
+        self.repo.c.execute("UPDATE tasks SET state='completed' WHERE id<=1900")
+        self.assertIn(2000, [t["id"] for b in self.owner._queued_batches(("queued",)) for t in b])
+        self.assertTrue(await self.listener.receive(s, message(2001)))
+        self.assertTrue(self.listener.inbox.seen(s, 2001))
 
     async def test_chunk_deadline_survives_restart_without_blocking_metadata_or_manual(self):
         await self.listener.receive(self.source, message(20))
@@ -1412,6 +1412,61 @@ class ListenerTests(unittest.IsolatedAsyncioTestCase):
             clock.return_value = 121
             self.assertEqual(cap.allowed(4, active=1), 1)
 
+    async def test_busy_source_cannot_starve_live_messages_or_late_sources(self):
+        from tg2cloud.listening.service import QueueFull
+        other = self.another_source()
+        inbox = self.listener.inbox
+        inbox.configure("small")
+        sid = self.source["id"]
+        self.repo.c.executemany(
+            "INSERT INTO tasks(chat_id,message_id,sender_id,file_name,file_size,state,created_at,updated_at,"
+            "read_identity,source_id) VALUES(-1001,?,?,'fixture',1,'queued',0,0,'listener:42',?)",
+            ((i, self.admin, sid) for i in range(1, 451)),
+        )
+        with self.assertRaises(QueueFull):
+            await self.listener.receive(self.source, message(451))
+        self.assertFalse(inbox.seen(self.source, 451))
+        self.assertTrue(inbox.full(450, other["id"], history=True))
+        self.assertFalse(inbox.full(450, other["id"]))
+        task, _ = self.db.create_task(chat_id=-1002, message_id=555, sender_id=self.admin,
+                                      file_name="new.bin", file_size=1, source_id=other["id"],
+                                      read_identity="listener:42")
+        self.owner._listener_turn = 1
+        self.owner._last_listener_source = sid
+        first = next(self.owner._queued_batches(("queued",)))
+        self.assertEqual(first[0]["id"], task["id"])
+        self.db.update(task["id"], next_retry_at=time.time()+600)
+        self.assertEqual(self.db.next_listener_head(sid)["source_id"], sid)
+        self.owner._listener_turn = 4
+        self.assertEqual(next(self.owner._queued_batches(("queued",)))[0]["id"], 1)
+
+    async def test_short_wait_retries_are_staggered_and_revalidated(self):
+        from telethon import TelegramClient
+        from telethon.errors import FloodWaitError
+        from telethon.tl.functions.upload import GetFileRequest
+
+        from tg2cloud.listening.transport import ListeningClient, download_scope
+        client = object.__new__(ListeningClient)
+        req = GetFileRequest(location=None, offset=0, limit=4096)
+        check = NS(calls=0)
+
+        def validate():
+            check.calls += 1
+
+        with patch("tg2cloud.listening.transport.monotonic", return_value=10), patch(
+            "tg2cloud.listening.transport.asyncio.sleep", new_callable=AsyncMock
+        ) as sleep, patch.object(TelegramClient, "_call", new_callable=AsyncMock) as rpc:
+            async def resume():
+                client._premium_download_gates = {req.CONSTRUCTOR_ID: (12, FloodWaitError)}
+                with download_scope(validate, lambda _: None):
+                    await client._call(None, req)
+
+            await asyncio.gather(resume(), resume())
+            self.assertEqual(rpc.await_count, 2)
+            self.assertEqual([a.args[0] for a in sleep.await_args_list[:2]], [2, 2])
+            self.assertAlmostEqual(sleep.await_args_list[-1].args[0], 0.15)
+            self.assertGreaterEqual(check.calls, 5)
+
     async def test_manual_priority_and_backpressure(self):
         self.listener.inbox.configure("small")
         s = self.source
@@ -1428,7 +1483,7 @@ class ListenerTests(unittest.IsolatedAsyncioTestCase):
         batch = next(self.owner._queued_batches(("queued",)))
         self.assertEqual(batch[0]["read_identity"], "bot")
         with (
-            patch.object(self.db, "count_states", return_value=100),
+            patch.object(self.db, "count_states", return_value=500),
             self.assertRaises(ValueError),
         ):
             await self.listener.receive(s, message(3))
@@ -1449,7 +1504,7 @@ class ListenerTests(unittest.IsolatedAsyncioTestCase):
             ((i, self.admin) for i in range(2000)),
         )
         active = []
-        for i in range(100):
+        for i in range(500):
             task, _ = self.db.create_task(chat_id=778, message_id=i, sender_id=self.admin,
                                          file_name="synthetic.bin", file_size=1)
             self.db.update(task["id"], state=("queued", "reserved", "downloading", "streaming")[i % 4])
@@ -1903,7 +1958,7 @@ class ListenerTests(unittest.IsolatedAsyncioTestCase):
         conn = self.db._conn
         conn.execute("UPDATE listener_sources SET polled_at=1,next_retry=0 WHERE id=?", (sid,))
         with patch.object(self.listener, "poll", new=AsyncMock()) as poll, patch.object(
-                self.db, "count_states", return_value=500) as count:
+                self.db, "count_states", return_value=2000) as count:
             await self.listener._poll_sources()
             poll.assert_not_awaited()
             row = self.repo.source(self.admin, sid)
@@ -2621,6 +2676,29 @@ class EventCapTrimTests(unittest.IsolatedAsyncioTestCase):
 
 
 class SchedulerBackoffGapRegressionTests(unittest.IsolatedAsyncioTestCase):
+    async def test_overflow_rotates_one_extra_page_per_tick(self):
+        from tg2cloud.transfer.scheduler import _start_downloads
+        owner = NS(destination_healthy=True, _sample_fresh=lambda: True, _destination_ready=lambda: True,
+                   settings=NS(memory_hard_min_bytes=0), snapshot=NS(memory_available=1, filesystems=[]),
+                   download_tasks={}, download_window=NS(value=1), listener=NS(inbox=NS(limits=lambda: (150, 5000))))
+        owner.db = NS(is_paused=lambda: False)
+        cursors = []
+
+        def rows(states, *, limit, after_id, **opts):
+            cursors.append(after_id)
+            return [{"id": i, "source_id": 1, "file_size": 1} for i in range(after_id+1, after_id+limit+1)]
+
+        def blocked(service, batch, state, retained):
+            state.update(listener_batch_len=150, listener_max_id=150, listener_per_task_skip=True)
+            return True
+
+        owner.db.list_states = rows
+        owner._queued_batches = lambda states: [[{}]]
+        with patch("tg2cloud.transfer.scheduler._process_download_batch", side_effect=blocked):
+            for _ in range(3):
+                await _start_downloads(owner)
+        self.assertEqual(cursors, [150, 300, 450])
+
     def test_listener_order_five_sources_and_even_source_parity(self):
         from tg2cloud.transfer.scheduler import _listener_order
 
@@ -2702,6 +2780,33 @@ class SchedulerBackoffGapRegressionTests(unittest.IsolatedAsyncioTestCase):
                 clock.return_value = 470
                 self.assertEqual(cap.allowed(2, active=1), 1)
 
+    def test_trial_rejects_minor_gains_and_increasing_wait_frequency(self):
+        from tg2cloud.listening.transport import DownloadBackoff
+        with patch("tg2cloud.listening.transport.monotonic") as clock:
+            for gain, extra, expected in ((1.08, False, 1), (2, True, 1), (1.2, False, 2)):
+                clock.return_value = 0
+                cap = DownloadBackoff()
+                for stamp in range(0, 300, 15):
+                    clock.return_value = stamp
+                    cap.limited(2, 4)
+                    cap.progress(1500)
+                clock.return_value = 300
+                self.assertEqual(cap.allowed(3, active=1), 2)
+                for stamp in (303, 318, 333, 348):
+                    clock.return_value = stamp
+                    cap.limited(3, 4)
+                    cap.progress(1500 * gain)
+                if extra:
+                    clock.return_value = 355
+                    cap.limited(3, 4)
+                clock.return_value = 360
+                self.assertEqual(cap.allowed(3, active=2), expected)
+                if expected == 2:
+                    cap.limited(3, 4)
+                    self.assertEqual(cap.cap, 2)
+                    cap.limited(3, cooldown_seconds=90)
+                    self.assertEqual(cap.cap, 1)
+
     def test_inbox_chunk_deadline_corrupt_and_clock_clamp(self):
         from tg2cloud.persistence.inbox import ListenerInbox
 
@@ -2763,7 +2868,7 @@ class SchedulerBackoffGapRegressionTests(unittest.IsolatedAsyncioTestCase):
                 )
                 owner._queued_batches = lambda states: _queued_batches(owner, states)
                 listener = owner.listener = Listener(owner)
-                listener.inbox.configure("small")  # soft=50, hard=100
+                listener.inbox.configure("small")  # soft=50, hard=500
                 listener.client = AsyncMock()
                 listener.chunk_until = 0.0
 

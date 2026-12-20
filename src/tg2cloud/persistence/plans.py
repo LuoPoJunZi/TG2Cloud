@@ -179,6 +179,15 @@ class Plans:
             else:
                 self.c.execute("DELETE FROM service_meta WHERE key=?", (key,))
 
+    def oldest_blocked(self, actor, status, now):
+        self.authorize(actor, admin=True)
+        with self.db._lock:
+            row = self.c.execute(
+                "SELECT id FROM listener_sources WHERE deleted=0 AND enabled=1 AND status=? AND next_retry<=? "
+                "ORDER BY polled_at,id LIMIT 1", (status, now)
+            ).fetchone()
+            return row[0] if row else None
+
     def source_ids(self, actor):
         self.authorize(actor, admin=True)
         with self.db._lock:
@@ -663,8 +672,9 @@ class Plans:
                 source = self.source(actor, p["source"])
                 if source["deleted"]:
                     raise PlanningError("来源已删除，不再提交待确认计划")
-                if self.db.count_states(QUEUE_STATES) >= ListenerInbox(self.c).limits()[1]:
-                    raise PlanningError("已达到监听接收上限，请等待队列释放后再确认。")
+                if ListenerInbox(self.c).full(self.db.count_states(QUEUE_STATES), p["source"],
+                                              history=p["batch"].startswith("history:")):
+                    raise PlanningError("监听接收或来源名额已满，最后一成优先留给实时消息和其他来源。")
             data = p["payload"].copy()
             if data["directory_origin"] == "source":
                 if p["source"] is None:

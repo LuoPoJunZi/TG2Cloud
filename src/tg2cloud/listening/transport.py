@@ -14,6 +14,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 from math import ceil
 from time import monotonic
+from weakref import ref
 
 from telethon import TelegramClient
 from telethon.errors import FloodPremiumWaitError, FloodWaitError
@@ -62,6 +63,7 @@ class ListeningClient(TelegramClient):
             gates = self._premium_download_gates = {}
         key = request.CONSTRUCTOR_ID
         waits = waited = 0
+        paced = False
         while True:
             deadline, error_type = gates.get(key, (0, FloodPremiumWaitError))
             remaining = max(0, ceil(deadline - monotonic()))
@@ -73,10 +75,21 @@ class ListeningClient(TelegramClient):
                 scope.waiting(remaining)
                 waits += 1
                 waited += remaining
+                paced = False
                 await asyncio.sleep(remaining)
                 if gates.get(key) == (deadline, error_type):
                     gates.pop(key, None)  # Never clear a newer, longer wait.
                 continue
+            if waits and not paced:
+                # Spread simultaneous resumptions, never delay an unthrottled RPC.
+                now = monotonic()
+                previous, next_at = getattr(self, "_chunk_resume", (None, now))
+                resume = now if previous is None or previous() is scope.task else max(now, next_at)
+                self._chunk_resume = (ref(scope.task), resume + 0.15)
+                paced = True
+                if resume > now:
+                    await asyncio.sleep(resume - now)
+                    continue  # Revalidate identity, cancellation and any newer gate.
             try:
                 return await super()._call(
                     sender, request, ordered=ordered, flood_sleep_threshold=0,
@@ -102,6 +115,7 @@ class DownloadBackoff:
         self._last_reduction = None
         self._recover_after = 0.0
         self._samples = deque(maxlen=61)
+        self._blocked = deque(maxlen=301)
         self._waits = deque(maxlen=61)
         self._trial = None
         self._since = monotonic()
@@ -109,6 +123,8 @@ class DownloadBackoff:
         self._sustained_trial = False
         self._last_wait = None
         self.last_trial = None
+        self._trial_waits = 0
+        self._proven = None
 
     def progress(self, amount):
         second = int(monotonic())
@@ -120,14 +136,26 @@ class DownloadBackoff:
         now = monotonic()
         start = max(self._since, now - 60)
         received = sum(n for stamp, n in self._samples if stamp >= int(start))
-        waits = [(count, duration) for stamp, count, duration in self._waits if stamp > now - 60]
+        waits = [(count, duration) for stamp, count, duration in self._waits if stamp >= int(start)]
         return int(received / max(1, now - start)), sum(c for c, _ in waits), sum(n for _, n in waits)
+
+    def wait_share(self):
+        now = monotonic()
+        start = max(self._since, now - 300)
+        blocked = sum(max(0, min(end, now) - max(begin, start)) for begin, end in self._blocked)
+        return blocked / max(1, now - start)
 
     def limited(self, total_window: int, seconds=0, *, cooldown_seconds: int = 0):
         now = monotonic()
         if self._last_wait is None or now - self._last_wait >= self.RECOVER_INTERVAL or cooldown_seconds:
             self._next_probe = max(self._next_probe, now + cooldown_seconds + self.SUSTAINED_SECONDS)
         self._last_wait = now
+        duration = max(seconds, cooldown_seconds)
+        if duration:
+            if self._blocked and self._blocked[-1][1] >= now:
+                self._blocked[-1][1] = max(self._blocked[-1][1], now + duration)
+            else:
+                self._blocked.append([now, now + duration])
         if seconds:
             if not self._waits or self._waits[-1][0] != int(now):
                 self._waits.append([int(now), 0, 0])
@@ -149,6 +177,18 @@ class DownloadBackoff:
             self._trial = None
             self._last_reduction = now
             return
+        # Keep a measured improvement across short waits, but recheck it
+        # every minute. A new account cooldown always takes precedence.
+        if self._proven:
+            rate, count, expiry = self._proven
+            if not cooldown_seconds and 0 < seconds <= 15 and self.cap is not None:
+                if now < expiry:
+                    return
+                measured, waits, _ = self.recent()
+                if measured >= rate * 0.9 and waits <= count:
+                    self._proven = (rate, count, now + self.RECOVER_INTERVAL)
+                    return
+            self._proven = None
         # Concurrent chunks report the same wait. Do not halve once per task.
         if self._last_reduction is None or now - self._last_reduction >= self.REDUCE_INTERVAL:
             current = max(1, total_window)
@@ -166,37 +206,44 @@ class DownloadBackoff:
             previous, baseline, _ = self._trial
             self._trial = None
             self._sustained_trial = False
-            measured = self.recent()[0]
-            rollback = measured < baseline * 1.05
+            measured, count, _ = self.recent()
+            rollback = measured * 10 < baseline * 11 or count > self._trial_waits
+            if not rollback and count:
+                self._proven = (measured, count, now + self.RECOVER_INTERVAL)
             self.last_trial = (previous, baseline, measured, "回退" if rollback else "保留")
             if rollback:
                 self.cap = previous
-            elif self.cap >= total_window:
+            elif self.cap >= total_window and not count:
                 self.cap = None
                 self._last_reduction = None
                 self._recover_after = 0.0
                 return total_window
             self._recover_after = max(self._recover_after, now + self.RECOVER_INTERVAL)
-        if (not self._trial and active == self.cap == 1 and total_window >= 2
+        if (not self._trial and active == self.cap and self.cap < total_window
                 and now >= self._next_probe and now < self._recover_after):
             rate, count, seconds = self.recent()
             if rate > 0 and count >= 2 and seconds < 60 and all(
-                duration <= 15 for ts, _, duration in self._waits if ts > now - 60
+                duration <= 15 for ts, _, duration in self._waits if ts >= int(now - 60)
             ):
-                self._trial = (1, rate, now + self.RECOVER_INTERVAL)
+                self._trial_waits = count
+                self._trial = (self.cap, rate, now + self.RECOVER_INTERVAL)
+                self._proven = None
                 self._sustained_trial = True
                 self._next_probe = now + self.PROBE_INTERVAL
-                self.cap = 2
+                self.cap += 1
                 self._recover_after = now + self.RECOVER_INTERVAL
         if (not self._trial and self.cap < total_window and active == self.cap
                 and self._recover_after - 30 <= now < self._recover_after):
             rate, count, seconds = self.recent()
             if rate > 0 and count == 1 and seconds <= 5:
+                self._trial_waits = count
                 self._trial = (self.cap, rate, now + 60)
+                self._proven = None
                 self.cap += 1
                 self._recover_after = now + 60
         if now >= self._recover_after:
             steps = 1 + int((now - self._recover_after) // self.RECOVER_INTERVAL)
+            self._proven = None
             self.cap += steps
             self._recover_after += steps * self.RECOVER_INTERVAL
             if self.cap >= total_window:

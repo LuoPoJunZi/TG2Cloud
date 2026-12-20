@@ -613,6 +613,18 @@ class TaskDB:
                 for row in self._conn.execute(query, params).fetchall()
             ]
 
+    def next_listener_head(self, previous):
+        """Read just the oldest ready task of the next source, even beyond the first page."""
+        with self._lock:
+            row = self._conn.execute(
+                """SELECT * FROM tasks WHERE id=(
+                    SELECT MIN(id) FROM tasks WHERE state='queued' AND read_identity!='bot'
+                    AND cancel_requested=0 AND next_retry_at<=? AND source_id IS NOT NULL
+                    GROUP BY source_id ORDER BY source_id<=?, source_id LIMIT 1)""",
+                (time.time(), previous),
+            ).fetchone()
+            return dict(row) if row else None
+
     def batch_states(self, sender_id, ids):
         if not ids:
             return []

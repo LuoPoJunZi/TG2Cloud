@@ -67,6 +67,26 @@ def schedule_summary(service):
     return "".join(line + "\n" for line in lines)
 
 
+def flow_summary(service):
+    added, incoming, finished, outgoing = service.db.monitoring.day_flow(time.time())
+    net = incoming - outgoing
+    return (f"近 24 小时新增 {added} 项 {incoming/2**30:.2f} GiB · 完成 {finished} 项 {outgoing/2**30:.2f} GiB"
+            f"\n新增减完成 {net/2**30:+.2f} GiB"
+            + (" · 新增超过完成" if net > 0 else ""))
+
+
+def pressure_summary(depth, hard):
+    if depth >= hard:
+        return "已达上限，保留进度，请核对历史缺口"
+    if depth * 100 >= 90 * hard:
+        return "优先接收实时消息，暂停新增历史补拉"
+    if depth * 100 >= 85 * hard:
+        return "队列即将满载，请检查调度和限流"
+    if depth * 100 >= 70 * hard:
+        return "队列超过七成，请关注积压趋势"
+    return ""
+
+
 def sample_queue(service, depth):
     minute = int(time.monotonic() // 60)
     samples = getattr(service, "_queue_samples", None)
@@ -78,7 +98,7 @@ def sample_queue(service, depth):
     if samples and minute - samples[-1][0] > 1:
         samples.clear()
     if not samples or samples[-1][0] != minute:
-        samples.append((minute, depth))
+        samples.append((minute, depth, service.db.monitoring.queued_bytes() if depth else 0))
 
 
 def queue_summary(service):
@@ -87,16 +107,19 @@ def queue_summary(service):
     depth = service.db.count_states(("queued",))
     samples = getattr(service, "_queue_samples", ())
     trend = next((f" · 近 {minute-at} 分钟净变化 {depth-value:+d} 项"
-                  for at, value in samples if 0 < minute-at <= 60), "")
+                  for at, value, _ in samples if 0 < minute-at <= 60), "")
     if service.db.is_paused():
         return f"调度已暂停 · 最长排队 {age//3600} 小时 {(age//60)%60} 分"
+    queued = service.db.monitoring.queued_bytes()
+    trend += f"\n排队容量 {queued/2**30:.2f} GiB"
     if depth and len(samples) >= 16 and 0 <= minute - samples[-1][0] <= 1:
-        at, initial = next((at, value) for at, value in samples if minute - at <= 60)
-        decrease = initial - depth
-        if decrease >= 3 and all(value > 0 for _, value in samples):
-            trend += f" · 按净减少速度约 {math.ceil(depth * (minute-at) / decrease)} 分钟清空排队"
-        elif decrease <= 0:
-            trend += " · 排队未减少"
+        at, initial, volume = next(row for row in samples if minute - row[0] <= 60)
+        decrease = volume - queued
+        if decrease > 0 and initial - depth >= 3 and all(row[1] > 0 for row in samples):
+            eta = math.ceil(queued * (minute-at) / decrease)
+            trend += f" · 按容量净减少约 {eta} 分钟清空排队"
+        elif decrease <= 0 or initial <= depth:
+            trend += " · 排队未减少，暂不估时"
     warning = "⚠️ 队列积压 · " if age >= BACKLOG_SECONDS else ""
     return f"{warning}最长排队 {age//3600} 小时 {(age//60)%60} 分{trend}"
 

@@ -143,7 +143,11 @@ async def callback(owner, event, args):
     b = lambda label, *a: planning.token_button(owner, actor, label, ("listen-tool", *a))
     try:
         if action in {"queue", "queue-set"}:
-            from tg2cloud.monitoring.observations import queue_summary
+            from tg2cloud.monitoring.observations import (
+                flow_summary,
+                pressure_summary,
+                queue_summary,
+            )
             from tg2cloud.persistence.inbox import QUEUE_PRESETS, QUEUE_STATES
             inbox = owner.listener.inbox
             if action == "queue-set":
@@ -158,12 +162,15 @@ async def callback(owner, event, args):
             current = inbox.preset()
             soft, hard = inbox.limits()
             depth = owner.db.count_states(QUEUE_STATES)
+            pressure = pressure_summary(depth, hard)
             rows = [[b(("✓ " if key == current else "") + f"{label} · {a} / {z}", "queue-set", current, key)]
                     for (key, (a, z)), label in zip(QUEUE_PRESETS.items(), ("小队列", "标准", "大队列"))]
             rows.append([planning.token_button(owner, actor, "返回监听管理", ("listen",))])
             await planning.output(event, f"监听队列 · 当前 {depth} / {hard}（含手动下载）\n"
                                   f"{queue_summary(owner)}\n"
-                                  f"每轮优先调度前 {soft} 个就绪监听任务，其余先登记，不占下载额度。"
+                                  f"{flow_summary(owner)}\n"
+                                  + (pressure + "\n" if pressure else "")
+                                  + f"优先调度 {soft} 项，其他任务仅登记，不预占下载空间。"
                                   "达到接收上限会延后处理，超过 6 小时可能漏收。\n"
                                   "选择调度范围 / 接收上限，立即生效。调小不删除已有任务。", rows)
         elif action == "gaps":

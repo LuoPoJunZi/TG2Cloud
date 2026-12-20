@@ -342,6 +342,17 @@ class ManagementTests(unittest.IsolatedAsyncioTestCase):
             self.save_template()
         self.assertEqual(self.repo.c.execute("SELECT value FROM service_meta WHERE key=?", (key,)).fetchone()[0], raw)
 
+    async def test_history_preserves_live_capacity_at_preview_and_approval(self):
+        preview = await management.history_preview(self.owner, self.admin, self.source["id"], 1)
+        with patch.object(self.db, "count_states", return_value=1800), self.assertRaises(PlanningError):
+            await management.register_history(self.owner, self.admin, preview)
+        self.assertEqual(self.repo.pending(self.admin), [])
+        await management.register_history(self.owner, self.admin, preview)
+        plan = self.repo.pending(self.admin)[0]
+        with patch.object(self.db, "count_states", return_value=1800), self.assertRaises(PlanningError):
+            self.repo.submit(self.admin, plan["id"], plan["revision"])
+        self.assertEqual(len(self.repo.pending(self.admin)), 5)
+
     async def test_history_preview_is_readonly_then_registers_five_pending_without_cursor_change(self):
         before = self.repo.source(self.admin, self.source["id"])
         preview = await management.history_preview(self.owner, self.admin, self.source["id"], 1)

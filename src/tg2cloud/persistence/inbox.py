@@ -15,7 +15,7 @@ EVENT_LIMIT = 20_000
 TRIM_BATCH = 1_000
 GAP_STATUS = "超出补拉窗口，可能存在缺口；请核对历史"
 QUEUE_STATES = ("queued", "reserved", "downloading", "streaming")
-QUEUE_PRESETS = {"small": (50, 100), "normal": (100, 300), "large": (150, 500)}
+QUEUE_PRESETS = {"small": (50, 500), "normal": (100, 2000), "large": (150, 5000)}
 BUFFER_WAIT = "已登记，等待进入监听调度范围"
 
 
@@ -60,6 +60,23 @@ class ListenerInbox:
 
     def limits(self):
         return QUEUE_PRESETS[self.preset()]
+
+    def full(self, depth, source_id, *, history=False):
+        """Keep the last tenth for live messages and other active sources."""
+        hard = self.limits()[1]
+        reserve_at = hard - hard // 10
+        if depth < reserve_at:
+            return False
+        if history or depth >= hard:
+            return True
+        if not self.conn.execute(
+            "SELECT 1 FROM listener_sources WHERE enabled=1 AND deleted=0 AND id!=? LIMIT 1", (source_id,)
+        ).fetchone():
+            return False
+        return self.conn.execute(
+            "SELECT count(*) FROM tasks WHERE source_id=? AND state IN ('queued','reserved','downloading','streaming')",
+            (source_id,),
+        ).fetchone()[0] >= reserve_at
 
     def chunk_deadline(self):
         with self._lock:

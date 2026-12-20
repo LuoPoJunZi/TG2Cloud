@@ -31,6 +31,10 @@ def observations(service, now: float, *, prefs=None) -> dict[str, bool | None]:
         1000, service.settings.remote_health_interval + 45)
     kind = getattr(service, "destination_failure_kind", "")
     review, task_auth, blocked = service.db.monitoring.task_alerts()
+    listener = getattr(service, "listener", None)
+    if getattr(listener, "inbox", None) is not None:
+        from tg2cloud.persistence.inbox import QUEUE_STATES
+        blocked = blocked or service.db.count_states(QUEUE_STATES) * 100 >= listener.inbox.limits()[1] * 85
     blocked = not service.db.is_paused() and (
         blocked or idle_minutes(service) >= 15 or service.db.monitoring.queue_age(now) >= BACKLOG_SECONDS
     )
