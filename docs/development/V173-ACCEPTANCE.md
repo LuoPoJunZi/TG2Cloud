@@ -6,6 +6,10 @@
 
 [首次安装器检查](https://github.com/LuoPoJunZi/TG2Cloud/actions/runs/50576217667)发现等待占比测试导入了仅 Bot 使用的 Telethon。已将该用例移至监听传输测试组，保留全部断言，宿主 CLI 依赖不变。
 
+本地全量 1,938 项，1,903 通过、35 条件跳过。调整测试分组后，纯标准库定向检查 30 项和传输相关检查 33 项通过。
+
+提交 A 54204af8d3272467cde5618d084560c064c727e1 通过 [repository-quality](https://github.com/LuoPoJunZi/TG2Cloud/actions/runs/50576477183)、[website-docs](https://github.com/LuoPoJunZi/TG2Cloud/actions/runs/50576477177)、[docs-quality](https://github.com/LuoPoJunZi/TG2Cloud/actions/runs/50576477133)、[VPS installer checks](https://github.com/LuoPoJunZi/TG2Cloud/actions/runs/50576477184)、[tests](https://github.com/LuoPoJunZi/TG2Cloud/actions/runs/50576477181)。公网与内网安装入口均固定至此提交。
+
 待发布。同标签原生双架构检查待执行。当前未生成发布文件，不填写虚构摘要。待核对 SHA256 清单及以下文件。
 
 - `TG2Cloud-v1.7.3-source.tar.gz`
