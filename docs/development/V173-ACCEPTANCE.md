@@ -10,11 +10,17 @@
 
 提交 A 54204af8d3272467cde5618d084560c064c727e1 通过 [repository-quality](https://github.com/LuoPoJunZi/TG2Cloud/actions/runs/50576477183)、[website-docs](https://github.com/LuoPoJunZi/TG2Cloud/actions/runs/50576477177)、[docs-quality](https://github.com/LuoPoJunZi/TG2Cloud/actions/runs/50576477133)、[VPS installer checks](https://github.com/LuoPoJunZi/TG2Cloud/actions/runs/50576477184)、[tests](https://github.com/LuoPoJunZi/TG2Cloud/actions/runs/50576477181)。公网与内网安装入口均固定至此提交。
 
-待发布。同标签原生双架构检查待执行。当前未生成发布文件，不填写虚构摘要。待核对 SHA256 清单及以下文件。
+提交 B 0878e22fc2bbf14b98927ffb8566da17d2815f95 通过 [repository-quality](https://github.com/LuoPoJunZi/TG2Cloud/actions/runs/50577099297)、[website-docs](https://github.com/LuoPoJunZi/TG2Cloud/actions/runs/50577099329)、[docs-quality](https://github.com/LuoPoJunZi/TG2Cloud/actions/runs/50577099334)、[VPS installer checks](https://github.com/LuoPoJunZi/TG2Cloud/actions/runs/50577099349)、[tests](https://github.com/LuoPoJunZi/TG2Cloud/actions/runs/50577099336)。
 
-- `TG2Cloud-v1.7.3-source.tar.gz`
-- `TG2Cloud-v1.7.3-compose-clouddrive2.tar.gz`
-- `TG2Cloud-v1.7.3-compose-openlist.tar.gz`
+[同标签原生双架构检查与源码发布](https://github.com/LuoPoJunZi/TG2Cloud/actions/runs/50577451632)和[镜像与部署包发布](https://github.com/LuoPoJunZi/TG2Cloud/actions/runs/50577774295)通过。已核对 Linux AMD64、ARM64 镜像版本与提交，两个部署包共用镜像 `ghcr.io/luopojunzi/tg2cloud@sha256:e0e2f4c4854aa1b8d3e281003d500c9377aab4e201ad57f3d732c69cf8a4ec25`。
+
+## 资产 SHA256
+
+- `COMPOSE-SHA256SUMS.txt` c06fccf06c3787843683f7387b47115a02118096140b28823af39f06eeedd3ec
+- `SHA256SUMS.txt` 04c66e6b6f25a83649ca5b299a01929f4eb84efd06d010da82e093707c519cd0
+- `TG2Cloud-v1.7.3-compose-clouddrive2.tar.gz` f9a94cd25dc95fd478cc24dde851d8dd156968122a61f9e6befeac25213037c2
+- `TG2Cloud-v1.7.3-compose-openlist.tar.gz` a8bbb080b77acb6ae34916dd047bad37e0f4e85c2f3bcf8b421315ad8e78145a
+- `TG2Cloud-v1.7.3-source.tar.gz` f77a3635feab623bf96914b2fdb390f34d6c8af0122402e71d3c6d8313c532da
 
 ## 兼容与回退
 

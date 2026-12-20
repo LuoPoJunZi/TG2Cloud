@@ -2,7 +2,7 @@
 
 ## TG2Cloud v1.7.3
 
-2026-12-20，待发布。监听队列标准档接收上限提高到 2,000 项，优化来源轮换、限流后错峰恢复和下载并发试探。新增吞吐、等待占比、每日容量与积压趋势诊断。沿用 schema 3，增加 v1.7.2 双网关升级基线。见[本版记录](docs/development/V173-ACCEPTANCE.md)。
+2026-12-20，[v1.7.3 正式版](https://github.com/LuoPoJunZi/TG2Cloud/releases/tag/v1.7.3)已发布，源码、双架构镜像与两套 Compose 包已核验。监听队列标准档接收上限提高到 2,000 项，优化来源轮换、限流后错峰恢复和下载并发试探。新增吞吐、等待占比、每日容量与积压趋势诊断。沿用 schema 3，增加 v1.7.2 双网关升级基线。见[本版记录](docs/development/V173-ACCEPTANCE.md)。
 
 ## TG2Cloud v1.7.2
 
