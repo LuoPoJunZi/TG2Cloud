@@ -2,7 +2,7 @@
 
 ## TG2Cloud v1.7.5
 
-待发布。修复公网 NAT 复用外部 Nginx 时的升级预检，区分待确认地址与 HTTPS 故障。新增站点访问限制、出站检查和维护政策。沿用 schema 3，增加 v1.7.4 双网关升级基线。见[本版记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/docs/development/V175-ACCEPTANCE.md)与[完整更新记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/CHANGELOG.md)。
+2026-12-21，[v1.7.5 正式版](https://github.com/LuoPoJunZi/TG2Cloud/releases/tag/v1.7.5)已发布，源码、双架构镜像与两套 Compose 包已核验。修复公网 NAT 复用外部 Nginx 时的升级预检，区分待确认地址与 HTTPS 故障。新增站点访问限制、出站检查和维护政策。沿用 schema 3，增加 v1.7.4 双网关升级基线。见[本版记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/docs/development/V175-ACCEPTANCE.md)与[完整更新记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/CHANGELOG.md)。
 
 ## TG2Cloud v1.7.4
 

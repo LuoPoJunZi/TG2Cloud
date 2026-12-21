@@ -46,7 +46,7 @@
 
 ## 开发与发布
 
-- [v1.7.5 发布准备](development/V175-ACCEPTANCE.md) · 公网 NAT 升级与访问策略。
+- [v1.7.5 发布与兼容记录](development/V175-ACCEPTANCE.md) · 公网 NAT 升级与访问策略。
 - [v1.7.4 发布与兼容记录](development/V174-ACCEPTANCE.md) · 监听积压处理与 HTTPS 安装。
 - [v1.7.3 发布与兼容记录](development/V173-ACCEPTANCE.md) · 监听积压管理、限流恢复与吞吐统计。
 
