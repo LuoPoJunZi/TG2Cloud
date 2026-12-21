@@ -283,6 +283,36 @@ class LifecycleTests(unittest.TestCase):
     def target(self):
         return state_with_route(self.current, CLOUDDRIVE2_PRODUCT, "cd.example.com")
 
+    def test_webroot_repairs_restrictive_umask_and_waits_for_reload(self):
+        import os
+        from contextlib import ExitStack
+
+        directory = self.adapter.assets / "webroot/.well-known/acme-challenge"
+        directory.mkdir(parents=True)
+        calls = []
+
+        def probe(args, **kwargs):
+            calls.append(args)
+            return "" if len(calls) == 1 else args[-1].split("/")[-1]
+
+        self.adapter.docker.command.side_effect = probe
+        with ExitStack() as stack:
+            stack.enter_context(patch("time.sleep"))
+            if os.name == "posix":
+                chown = stack.enter_context(patch("os.chown"))
+            ExternalEntry.verify_webroot(self.adapter, "cd.example.com")
+            self.assertEqual(len(calls), 2)
+            if os.name == "posix":
+                for path in (directory.parent, directory):
+                    chown.assert_any_call(path, 0, 101)
+                    self.assertEqual(path.stat().st_mode & 0o777, 0o750)
+            self.adapter.docker.command.side_effect = None
+            self.adapter.docker.command.return_value = "wrong"
+            with self.assertRaisesRegex(ValueError, "HTTP-01"):
+                ExternalEntry.verify_webroot(self.adapter, "cd.example.com")
+            self.assertEqual(list(directory.iterdir()), [])
+            self.adapter.obtain.assert_not_called()
+
     def test_install_and_repeat_no_external_start_stop_or_recreate(self):
         self.adapter.transaction(self.target(), domain="cd.example.com")
         self.assertEqual(self.current["version"], 3)
@@ -292,6 +322,13 @@ class LifecycleTests(unittest.TestCase):
         self.assertFalse(self.adapter.journal.exists())
         self.assertFalse(self.adapter.docker.command.called)
         self.assertTrue(self.adapter.docker.reload.called)
+
+    def test_reload_settles_without_reissuing_certificate(self):
+        self.adapter.verify.side_effect = [ValueError("old worker"), None]
+        with patch("time.sleep"):
+            self.adapter.transaction(self.target(), domain="cd.example.com")
+        self.adapter.obtain.assert_called_once()
+        self.assertEqual(self.adapter.verify.call_count, 2)
 
     def test_issuance_failure_rolls_back_own_files(self):
         self.adapter.certificate_valid.return_value = False

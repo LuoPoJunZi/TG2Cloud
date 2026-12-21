@@ -187,6 +187,7 @@ def _listener_order(owner, batch):
         split = keys.index(previous) + 1
         keys = keys[split:] + keys[:split]
     turn = getattr(owner, "_listener_turn", 0)
+    limited = getattr(getattr(getattr(owner, "listener", None), "download_backoff", None), "cap", None) == 1
     if turn % 4 == 0:
         first = batch[0]["source_id"]
         keys.remove(first)
@@ -199,7 +200,8 @@ def _listener_order(owner, batch):
             small = 0 if (turn % 4 == 0 and not result) else (turn + phase + len(result)) % 2
             # On small-file turns favour fresh attempts; aging turns
             # remain strictly oldest-first even after a retry.
-            choice = min(rows, key=lambda t: (t.get("download_retries", 0), t["file_size"])) if small else rows[0]
+            prefer_small = small or (limited and turn % 4 and not result)
+            choice = min(rows, key=lambda t: (t.get("download_retries", 0), t["file_size"])) if prefer_small else rows[0]
             rows.remove(choice)
             result.append(choice)
         keys = [k for k in keys if groups[k]]
@@ -219,6 +221,15 @@ def _queued_batches(self, states: tuple[str, ...]):
             if len(manual) < 200:
                 break
         soft, _ = self.listener.inbox.limits()
+        deadline = getattr(self.listener, "chunk_until", 0)
+        if deadline > time.time():
+            # One status refresh per wait, without re-sorting a blocked queue every tick.
+            if getattr(self, "_reported_chunk_until", None) != deadline:
+                blocked = self.db.list_states(states, limit=soft, ready_only=True, listener_only=True)
+                if blocked:
+                    yield blocked
+                    self._reported_chunk_until = deadline
+            return
         ready = self.db.list_states(states, limit=soft, ready_only=True, listener_only=True)
         if ready:
             ordered = _listener_order(self, ready)

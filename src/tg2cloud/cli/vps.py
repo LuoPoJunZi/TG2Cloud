@@ -148,6 +148,9 @@ def main(argv: list[str] | None = None, *, friendly: bool | None = None) -> int:
                     install.execute_plan(plan, release, source, baseline, session, log, ui, verify=args.verify)
             log("TG2CLOUD_CLI_RESULT=BASE_HTTPS_OK；WebDAV 是否验收请以独立结果为准")
         return 0
+    except install.PublicIPCancelled:
+        log("TG2CLOUD_CLI_RESULT=CANCELLED；未确认公网 IP，未执行安装/升级/HTTPS 变更")
+        return 0
     except KeyboardInterrupt:
         log("TG2CLOUD_CLI_RESULT=INTERRUPTED；请核对安装器回退日志；不假定状态已恢复")
         return 130

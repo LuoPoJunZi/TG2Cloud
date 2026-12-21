@@ -26,6 +26,7 @@ class Copy:
     size: int
     identity: tuple
     blocked: str
+    failure_kind: str = ""
 
     @property
     def category(self):
@@ -131,7 +132,7 @@ def copies(owner, now):
             _, identity = found
             size = identity[2]
             yield Copy(task["id"], task["updated_at"], task["failed_at"], task["file_name"],
-                       size, identity, _blocked(owner, task, size, now))
+                       size, identity, _blocked(owner, task, size, now), task.get("failure_kind") or "")
 
 
 def _remove(owner, copy, policy, reason):

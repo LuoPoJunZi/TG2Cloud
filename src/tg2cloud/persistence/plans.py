@@ -342,6 +342,59 @@ class Plans:
             raise PlanningError("确认模式无效")
         return result
 
+    def defer_inaccessible(self, actor, source):
+        """Let other sources run, then retry access on the next queued task."""
+        with self.transaction(actor, admin=True):
+            now = time.time()
+            self.c.execute(
+                """UPDATE tasks SET next_retry_at=?,wait_reason='来源访问受限，稍后重新核验'
+                   WHERE state='queued' AND sender_id=? AND source_id=? AND read_identity=?
+                   AND cancel_requested=0 AND next_retry_at<=?
+                   AND EXISTS (SELECT 1 FROM listener_sources WHERE id=? AND revision=?)""",
+                (now+1800, actor, source["id"], f"listener:{source['account']}", now,
+                 source["id"], source["revision"]),
+            )
+
+    def deleted_backlog(self, actor):
+        self.authorize(actor, admin=True)
+        with self.db._lock:
+            return self.c.execute(
+                """SELECT s.id,s.title,s.revision,count(*) AS total
+                   FROM listener_sources s JOIN tasks t ON t.source_id=s.id
+                   WHERE s.deleted=1 AND t.sender_id=? AND t.state='queued'
+                   AND t.read_identity='listener:'||s.account AND t.cancel_requested=0
+                   GROUP BY s.id ORDER BY s.id""", (actor,)
+            ).fetchall()
+
+    def pending_downloads(self, actor, sid):
+        """Snapshot only untouched listener jobs. No filesystem cleanup is needed."""
+        self.authorize(actor, admin=True)
+        with self.db._lock:
+            return tuple(row[0] for row in self.c.execute(
+                """SELECT t.id FROM tasks t JOIN listener_sources s ON t.source_id=s.id
+                   WHERE s.id=? AND t.sender_id=? AND t.read_identity='listener:'||s.account
+                   AND t.state='queued' AND t.cancel_requested=0 AND t.downloaded_bytes=0
+                   AND t.uploaded_bytes=0 AND NOT coalesce(length(t.local_path),0)
+                   AND NOT coalesce(length(t.remote_path),0) AND NOT coalesce(length(t.remote_temp_path),0)
+                   AND NOT coalesce(length(t.remote_final_path),0)
+                   AND NOT EXISTS (SELECT 1 FROM task_events e WHERE e.task_id=t.id AND e.new_state!='queued')
+                   ORDER BY t.id""", (sid, actor)
+            ))
+
+    def cancel_backlog(self, actor, sid, revision, preview, *, delete=False):
+        with self.transaction(actor, admin=True):
+            source = self.source(actor, sid)
+            if source["revision"] != revision or bool(source["deleted"]) == delete:
+                raise PlanningError("来源已变化，请刷新。")
+            if delete:
+                self.change_source(actor, sid, revision, delete=True)
+            eligible = set(self.pending_downloads(actor, sid)).intersection(preview)
+            self.c.executemany(
+                """UPDATE tasks SET state='cancelled',updated_at=?,next_retry_at=0,wait_reason=NULL
+                   WHERE id=? AND state='queued'""", ((time.time(), tid) for tid in eligible)
+            )
+            return len(eligible)
+
     def change_source(
         self,
         actor,

@@ -166,9 +166,11 @@ class ReportTests(unittest.TestCase):
             check.assert_not_called()
 
     def test_good_recent_observations_do_not_claim_transfer_or_public_acceptance(self):
-        _, instance, session = self.report_fixture()
+        value, instance, session = self.report_fixture()
+        value["observations"] = {"destination_authentication": {"count": 2, "last_at": 1000, "bounded": False}}
         with patch.object(host, "inspect_entry", return_value=("HTTPS 管理入口", "本机检查通过")):
             report = host.collect(instance, session)
+        self.assertIn("当前目录探测通过", report)
         self.assertIn("本次未发现明确处理项", report)
         self.assertIn("不把只读诊断当作完整验收", report)
         self.assertIn("不含公网", report)

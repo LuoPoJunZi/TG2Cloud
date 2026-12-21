@@ -255,20 +255,42 @@ class NatProxyTests(unittest.TestCase):
         manager._validate_environment(manager.probe(self.DOMAIN))
         self.assertEqual(prompt.call_count, 1)
 
-    def test_terminal_requires_independent_input_and_default_no_confirmation(self):
-        for answer, accepted in (("", True), (self.PUBLIC, False), (self.PUBLIC, True)):
-            with self.subTest(answer=answer, accepted=accepted):
-                ui = Mock()
-                ui.ask.return_value = answer
-                ui.confirm.return_value = accepted
-                result = terminal.confirm_nat_public_ipv4(ui, self.DOMAIN, self.ENVIRONMENT, Mock())
-                self.assertEqual(result, self.PUBLIC if answer and accepted else "")
-                self.assertNotIn("default", ui.ask.call_args.kwargs)
-                if not answer:
-                    ui.confirm.assert_not_called()
-        ui.ask.return_value = "8.8.8.8"
-        with self.assertRaisesRegex(ValueError, "不一致"):
-            terminal.confirm_nat_public_ipv4(ui, self.DOMAIN, self.ENVIRONMENT, Mock())
+    def test_terminal_confirms_only_displayed_dns_candidate_without_retyping(self):
+        for address in (self.PUBLIC, "8.8.8.8"):
+            for accepted in (False, True):
+                with self.subTest(address=address, accepted=accepted):
+                    ui, log = Mock(), Mock()
+                    ui.confirm.return_value = accepted
+                    env = replace(self.ENVIRONMENT, dns_a=(address,))
+                    result = terminal.confirm_nat_public_ipv4(ui, self.DOMAIN, env, log)
+                    self.assertEqual(result, address if accepted else "")
+                    ui.ask.assert_not_called()
+                    log.assert_any_call("公网 IP：" + address)
+                    ui.confirm.assert_called_once_with("确认地址正确且已开放 80/443？")
+
+    def test_terminal_does_not_offer_unsafe_or_ambiguous_ip(self):
+        for change in ({"dns_a": ()}, {"dns_a": ("8.8.8.8", self.PUBLIC)},
+                       {"dns_a": ("10.1.2.3",)}, {"dns_aaaa": ("2001:db8::99",)},
+                       {"port_80": "FOREIGN"}, {"port_443": "UNKNOWN"}):
+            ui = Mock()
+            env = replace(self.ENVIRONMENT, **change)
+            self.assertEqual(terminal.confirm_nat_public_ipv4(ui, self.DOMAIN, env, Mock()), "")
+            ui.confirm.assert_not_called()
+            ui.ask.assert_not_called()
+
+    def test_verified_external_nginx_is_not_labelled_as_managed(self):
+        from tg2cloud.deployment.proxy.external_entry import ExternalEntry
+
+        adapter = Mock()
+        external = ExternalEntry.environment(adapter, self.DOMAIN, self.ENVIRONMENT)
+        adapter.docker.check_ports.assert_called_once_with(adapter.context.return_value)
+        self.assertTrue(external.ports_safe)
+        detail = proxy.dns_diagnostic(replace(external, confirmed_public_ipv4=self.PUBLIC), "127.0.0.1")
+        self.assertEqual(detail.count("复用已有 Docker Nginx"), 2)
+        self.assertNotIn("TG2Cloud 代理持有", detail)
+        managed = replace(self.ENVIRONMENT, port_80="OWN", port_443="OWN")
+        self.assertEqual(proxy.dns_diagnostic(managed, "127.0.0.1").count("TG2Cloud 代理持有"), 2)
+        self.assertFalse(replace(external, port_443="FOREIGN").ports_safe)
 
     def test_configure_rechecks_and_never_prompts_inside_write_lock(self):
         manager, prompt = self.manager()
@@ -316,7 +338,7 @@ class NatProxyTests(unittest.TestCase):
                 session = Mock()
                 session.run.return_value = (0, self.output(self.ENVIRONMENT))
                 ui = Mock()
-                ui.ask.side_effect = [self.DOMAIN, "", self.PUBLIC]
+                ui.ask.side_effect = [self.DOMAIN, ""]
                 ui.confirm.return_value = True
                 created = []
 
@@ -336,6 +358,8 @@ class NatProxyTests(unittest.TestCase):
                       patch.object(install, "apply_base") as apply):
                     plan = install.make_plan(fresh, releases.Release("v" + product.app_version, "a" * 40), root, None,
                                              session, SafeLog(Mock()), ui)
+                self.assertEqual(ui.ask.call_count, 2)
+                ui.confirm.assert_called_once_with("确认地址正确且已开放 80/443？")
                 self.assertTrue(plan.configure_https)
                 self.assertEqual(plan.domain, self.DOMAIN)
                 self.assertEqual(created[0].probe(self.DOMAIN).confirmed_public_ipv4, self.PUBLIC)

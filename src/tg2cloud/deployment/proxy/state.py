@@ -42,6 +42,8 @@ class ProxyEnvironment:
     local_addresses: tuple[str, ...] = ()
     # Ephemeral operator confirmation; never read from remote markers or state.
     confirmed_public_ipv4: str = ""
+    # Display only. Set after the external adapter has verified the port owners.
+    external_nginx: bool = False
 
     @property
     def ports_safe(self) -> bool:
@@ -316,7 +318,8 @@ def dns_diagnostic(environment: ProxyEnvironment, ssh_host: str) -> str:
     def display(values: tuple[str, ...] | set[str]) -> str:
         return ", ".join(sorted(values)) if values else "无"
 
-    ports = {"FREE": "空闲", "OWN": "TG2Cloud 代理持有", "FOREIGN": "其他服务占用"}
+    owner = "复用已有 Docker Nginx" if environment.external_nginx else "TG2Cloud 代理持有"
+    ports = {"FREE": "空闲", "OWN": owner, "FOREIGN": "其他服务占用"}
     confirmation = ("；NAT 公网 IPv4：" + environment.confirmed_public_ipv4 + "（本次人工确认，入站仍待验证）"
                     if environment.confirmed_public_ipv4 else "")
     return (

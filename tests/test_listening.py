@@ -1023,6 +1023,25 @@ class ListenerTests(unittest.IsolatedAsyncioTestCase):
         await self.listener.receive(self.source, message(2))
         self.assertEqual(len(self.repo.pending(self.admin)), 1)
 
+    async def test_source_access_delay_is_scoped_and_preserves_later_retry(self):
+        from tg2cloud.listening.service import SourceAccessDenied
+        tasks = []
+        for mid in range(1, 4):
+            tasks.append(self.db.create_task(sender_id=self.admin, chat_id=-1001, message_id=mid,
+                         file_name=f"sample{mid}.bin", file_size=5, read_identity="listener:42",
+                         source_id=self.source["id"])[0])
+        later = time.time() + 3600
+        self.db.update(tasks[2]["id"], next_retry_at=later)
+        self.db.update(tasks[0]["id"], state="downloading")
+        manual, _ = self.db.create_task(sender_id=self.admin, chat_id=self.admin, message_id=12,
+                                         file_name="manual.bin", file_size=5)
+        self.checked.side_effect = SourceAccessDenied("来源不是已加入且可访问的频道或群组")
+        with self.assertRaises(SourceAccessDenied):
+            await CheckedSource(self.listener, tasks[0]).get_messages(-1001, ids=1)
+        self.assertGreater(self.db.get(tasks[1]["id"])["next_retry_at"], time.time()+1790)
+        self.assertEqual(self.db.get(tasks[2]["id"])["next_retry_at"], later)
+        self.assertEqual(self.db.get(manual["id"])["next_retry_at"], 0)
+
     async def test_download_routes_by_identity_and_never_member_or_bot_fallback(self):
         await self.listener.receive(self.source, message())
         p = self.repo.pending(self.admin)[0]
@@ -1383,10 +1402,22 @@ class ListenerTests(unittest.IsolatedAsyncioTestCase):
             await asyncio.gather(*self.owner.download_tasks.values())
             self.assertEqual(self.db.get(manual["id"])["state"], "reserved")
             self.assertIn("分块等待", self.db.get(watched["id"])["wait_reason"])
+            with patch.object(self.db, "list_states", wraps=self.db.list_states) as scans:
+                await self.owner._start_downloads()
+                self.assertFalse(any(call.kwargs.get("listener_only") for call in scans.call_args_list))
             replacement.chunk_until = 0
             await self.owner._start_downloads()
             await asyncio.gather(*self.owner.download_tasks.values())
             self.assertEqual(self.db.get(watched["id"])["state"], "reserved")
+
+    def test_throttled_listener_prefers_small_but_reserves_age_turn(self):
+        from tg2cloud.transfer.scheduler import _listener_order
+        rows = [{"source_id": 1, "file_size": size} for size in (500, 4)]
+        self.listener.download_backoff.cap = 1
+        self.owner._listener_turn = 2
+        self.assertEqual(_listener_order(self.owner, rows)[0], rows[1])
+        self.owner._listener_turn = 4
+        self.assertEqual(_listener_order(self.owner, rows)[0], rows[0])
 
     def test_listener_fairness_turns_and_short_wait_throughput_trial(self):
         from tg2cloud.listening.transport import DownloadBackoff

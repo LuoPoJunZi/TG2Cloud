@@ -142,7 +142,36 @@ async def callback(owner, event, args):
     action, *values = args
     b = lambda label, *a: planning.token_button(owner, actor, label, ("listen-tool", *a))
     try:
-        if action in {"queue", "queue-set"}:
+        if action == "backlog":
+            entries = repo.deleted_backlog(actor)
+            size = planning.SOURCE_PAGE_SIZE
+            page = min(values[0], max(0, (len(entries)-1)//size))
+            rows = [[b(f"#{s['id']} {s['title'][:20]} · {s['total']} 项", "backlog-offer", s["id"], s["revision"], page)]
+                    for s in entries[page*size:(page+1)*size]]
+            nav = [b(label, "backlog", n) for label, n in (("上一页", page-1), ("下一页", page+1))
+                   if 0 <= n*size < len(entries)]
+            if nav:
+                rows.append(nav)
+            rows.append([b("返回监听队列", "queue")])
+            await planning.output(event, "已删除来源 · 选择来源核对排队任务" if entries else "已无已删除来源的排队任务。", rows)
+        elif action == "backlog-offer":
+            sid, rev, page = values
+            source = repo.source(actor, sid)
+            if not source["deleted"] or source["revision"] != rev:
+                raise PlanningError("来源已变化，请刷新。")
+            pending = repo.pending_downloads(actor, sid)
+            rows = [[b("确认取消排队", "cancel-backlog", sid, rev, pending, False)]] if pending else []
+            rows.append([b("返回已删除来源", "backlog", page)])
+            await planning.output(event, f"#{sid} {source['title'][:30]} · 可取消 {len(pending)} 项\n"
+                                  "仅取消未开始的任务，包括仍可读取的任务。保留回队任务、本地和云端文件。", rows)
+        elif action == "cancel-backlog":
+            sid, rev, pending, delete = values
+            count = repo.cancel_backlog(actor, sid, rev, pending, delete=delete)
+            rows = [[planning.token_button(owner, actor, "返回监听管理", ("listen",))]]
+            if not delete:
+                rows.insert(0, [b("返回已删除来源", "backlog", 0)])
+            await planning.output(event, ("来源已删除。" if delete else "") + f"已取消 {count} 项排队任务。", rows)
+        elif action in {"queue", "queue-set"}:
             from tg2cloud.monitoring.observations import (
                 flow_summary,
                 pressure_summary,
@@ -165,6 +194,9 @@ async def callback(owner, event, args):
             pressure = pressure_summary(depth, hard)
             rows = [[b(("✓ " if key == current else "") + f"{label} · {a} / {z}", "queue-set", current, key)]
                     for (key, (a, z)), label in zip(QUEUE_PRESETS.items(), ("小队列", "标准", "大队列"))]
+            backlog = sum(row["total"] for row in repo.deleted_backlog(actor))
+            if backlog:
+                rows.append([b(f"已删除来源 · {backlog} 项排队", "backlog", 0)])
             rows.append([planning.token_button(owner, actor, "返回监听管理", ("listen",))])
             await planning.output(event, f"监听队列 · 当前 {depth} / {hard}（含手动下载）\n"
                                   f"{queue_summary(owner)}\n"

@@ -16,6 +16,7 @@ from tg2cloud.monitoring.observations import (
     flow_summary,
     local_usage,
     queue_summary,
+    recent_events,
     schedule_summary,
 )
 from tg2cloud.monitoring.progress import (
@@ -667,6 +668,11 @@ class TaskViews:
                 + (f"下次允许探测：约 {remaining} 秒后；刷新不会绕过冷却\n" if remaining else "下次允许探测：可执行；等待后台检查或主动刷新\n")
                 + ("冷却结束不代表服务端已经解除限流。\n" if kind == "rate_limited" else "")
             )
+        auth = recent_events(self).get("destination_authentication")
+        if auth:
+            minutes = max(0, int((time.time() - auth["last_at"]) / 60))
+            status = "当前目录探测通过" if self._destination_ready() else "当前未就绪，请核对最新探测"
+            probe_details += f"上次 WebDAV 认证异常：{minutes} 分钟前 · {status}\n"
         return (
             "运行诊断\n\n"
             "首页失败数按本周统计，诊断报告按近 7 天更新统计，失败保留只统计本地副本。\n"

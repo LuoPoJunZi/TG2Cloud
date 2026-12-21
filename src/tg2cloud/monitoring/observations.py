@@ -121,6 +121,8 @@ def queue_summary(service):
         elif decrease <= 0 or initial <= depth:
             trend += " · 排队未减少，暂不估时"
     warning = "⚠️ 队列积压 · " if age >= BACKLOG_SECONDS else ""
+    if age >= 24 * 3600:
+        trend += "\n排队已满 24 小时，请核对限流与监听队列中的已删除来源。"
     return f"{warning}最长排队 {age//3600} 小时 {(age//60)%60} 分{trend}"
 
 

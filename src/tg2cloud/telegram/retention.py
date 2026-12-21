@@ -93,11 +93,14 @@ async def _files(owner, event, page):
     now = time.time()
     offset = page * PAGE_SIZE
     items = list(itertools.islice(retention.copies(owner, now), offset, offset + PAGE_SIZE + 1))
-    lines = ["失败保留文件", "点击任务查看详情，可设置永久保留。"]
+    lines = ["失败保留文件", "点击任务核对后重试或保留，远端待核对时先检查云端。"]
+    reasons = {"network": "网络异常", "authentication": "认证失败", "permission": "权限不足",
+               "server": "网关异常", "remote_conflict": "远端冲突", "rate_limited": "限流"}
     rows = []
     for item in items[:PAGE_SIZE]:
         age = max(0, int((now - item.failed_at) / 3600))
-        lines.append(f"#{item.task_id} · {format_bytes(item.size)} · 已保留 {age} 小时 · {item.blocked or '可清理'}")
+        reason = reasons.get(item.failure_kind, "原因见详情")
+        lines.append(f"#{item.task_id} · {reason} · {format_bytes(item.size)} · 已保留 {age} 小时 · {item.blocked or '可清理'}")
         rows.append([planning.task_link(owner, f"#{item.task_id} {item.name[:30]}", item.task_id,
                                          ("返回保留文件", ("retention", "files", page)))])
     if not items:

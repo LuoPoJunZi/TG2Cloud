@@ -87,6 +87,76 @@ class BotMenuTests(unittest.IsolatedAsyncioTestCase):
         await self.bot._on_message(e)
         self.capture(e)
 
+    def watched(self, source, mid):
+        return self.db.create_task(sender_id=self.admin, chat_id=source["chat"], message_id=mid,
+                                   file_name=f"watch{mid}.bin", file_size=4, read_identity="listener:42",
+                                   source_id=source["id"])[0]["id"]
+
+    async def test_delete_choice_cancels_only_previewed_untouched_tasks(self):
+        source = self.source(1)
+        queued, started, protected = [self.watched(source, i) for i in range(3, 6)]
+        self.db.update(protected, remote_temp_path="temp")
+        manual = self.task(10)
+        await self.click(b"menu:listen")
+        await self.click(next(label for label in self.labels() if "来源1" in label))
+        await self.click("删除来源")
+        self.db.update(started, state="reserved")
+        late = self.watched(source, 7)
+        await self.click("删除并取消 2 项排队")
+        self.assertIn("已取消 1 项", self.text)
+        self.assertEqual(self.db.get(queued)["state"], "cancelled")
+        self.assertEqual(self.db._conn.execute("SELECT released FROM quota_ledger WHERE task_id=?", (queued,)).fetchone()[0], 1)
+        self.assertEqual(self.db.get(started)["state"], "reserved")
+        for tid in (late, protected, manual["id"]):
+            self.assertEqual(self.db.get(tid)["state"], "queued")
+
+    async def test_deleted_queue_review_and_stale_confirmation(self):
+        source = self.source(1)
+        tid = self.watched(source, 2)
+        await self.click(b"menu:listen")
+        await self.click(next(label for label in self.labels() if "来源1" in label))
+        await self.click("删除来源")
+        await self.click("仅删除来源，保留任务")
+        await self.click("监听队列")
+        await self.click("已删除来源 · 1 项排队")
+        await self.click(self.labels()[0])
+        stale = callback_data(self.find("确认取消排队"))
+        self.source(1)
+        await self.click(stale)
+        self.assertEqual(self.db.get(tid)["state"], "queued")
+        with self.assertRaises(PermissionError):
+            self.repo.cancel_backlog(self.admin+1, source["id"], 1, (tid,))
+
+    async def test_deleted_queue_keeps_requeued_and_other_sources(self):
+        source = self.source(1)
+        tid = self.watched(source, 2)
+        recovered = self.watched(source, 3)
+        self.db.update(recovered, state="downloading")
+        self.db.update(recovered, state="queued")
+        other = self.watched(self.source(2), 4)
+        self.repo.change_source(self.admin, source["id"], source["revision"], delete=True)
+        await self.click(b"menu:listen")
+        await self.click("监听队列")
+        await self.click("已删除来源 · 2 项排队")
+        await self.click(self.labels()[0])
+        self.assertIn("可取消 1 项", self.text)
+        await self.click("确认取消排队")
+        self.assertEqual(self.db.get(tid)["state"], "cancelled")
+        for task_id in (other, recovered):
+            self.assertEqual(self.db.get(task_id)["state"], "queued")
+
+    async def test_doctor_separates_history_from_current_probe_and_old_queue(self):
+        from tg2cloud.monitoring.observations import record_event
+        self.bot.destination_error = ""
+        record_event(self.bot, "destination_authentication")
+        self.db.create_task(chat_id=self.admin, message_id=99, sender_id=self.admin, file_name="old.bin",
+                            file_size=4, created_at=time.time()-90000)
+        self.assertIn("当前目录探测通过", self.bot._format_doctor())
+        self.assertIn("排队已满 24 小时", self.bot._format_doctor())
+        self.bot.destination_healthy = False
+        self.assertIn("当前未就绪", self.bot._format_doctor())
+        self.assertNotIn("认证异常", self.bot._format_vps_resources())
+
     async def test_listener_queue_presets_and_compact_resources(self):
         self.source(1)
         await self.click(b"menu:listen")
@@ -334,10 +404,11 @@ class BotMenuTests(unittest.IsolatedAsyncioTestCase):
             task = self.task(i, "upload_failed_retained")
             path = self.settings.download_dir / f"{task['id']}-sample{i}.bin"
             path.write_bytes(b"data")
-            self.db.update(task["id"], local_path=str(path))
+            self.db.update(task["id"], local_path=str(path), failure_kind="network")
         await self.click(b"menu:transfer")
         await self.click("失败保留管理")
         await self.click("查看文件")
+        self.assertIn("网络异常", self.text)
         await self.click("下一页")
         await self.click(self.rows[0][0].text)
         await self.click("永久保留")

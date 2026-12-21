@@ -79,6 +79,10 @@ class ListenerReadError(RuntimeError):
     failure_kind = "source_access"
 
 
+class SourceAccessDenied(ListenerReadError):
+    """Membership check failed for the source, not just one message."""
+
+
 class ListenerRateLimited(ListenerReadError):
     """A bounded wait ended; preserve the cooldown without blaming permissions."""
     failure_kind = "rate_limited"
@@ -133,7 +137,7 @@ async def verified_chat(client, reference):
         or getattr(entity, "left", True)
         or getattr(entity, "deactivated", False)
     ):
-        raise ListenerReadError("来源不是已加入且可访问的频道或群组")
+        raise SourceAccessDenied("来源不是已加入且可访问的频道或群组")
     from telethon.tl.custom.participantpermissions import ParticipantPermissions
 
     permissions = await client.get_permissions(entity, "me")
@@ -147,7 +151,7 @@ async def verified_chat(client, reference):
             getattr(member, "left", None) is not False
             or getattr(rights, "view_messages", None) is not False
         ):
-            raise ListenerReadError("账号已退出或不能读取此来源")
+            raise SourceAccessDenied("账号已退出或不能读取此来源")
     elif not (permissions.has_default_permissions or permissions.is_admin):
         raise ListenerReadError("无法确认来源成员权限")
     return entity
@@ -206,6 +210,10 @@ class CheckedSource:
                 message = await client.get_messages(entity, ids=ids)
                 if self._identity()[0] is not client:
                     raise ListenerReadError("监听连接已变化；请重新核验附件")
+        except SourceAccessDenied:
+            if self._identity()[0] is client:
+                self.listener.plans.defer_inaccessible(self.listener.admin, source)
+            raise
         except ListenerReadError:
             raise
         except Exception as exc:
@@ -288,6 +296,8 @@ class CheckedSource:
             "UserNotParticipantError",
             "ChatAdminRequiredError", "ChatForwardsRestrictedError", "MediaEmptyError",
         }:
+            if type(exc).__name__ in {"ChannelPrivateError", "UserNotParticipantError"}:
+                self.listener.plans.defer_inaccessible(self.listener.admin, source)
             await self.listener.source_failure(source, exc)
             raise ListenerReadError(
                 source_error(exc)

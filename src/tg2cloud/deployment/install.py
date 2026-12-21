@@ -33,6 +33,10 @@ from tg2cloud.deployment.proxy.state import (
 )
 
 
+class PublicIPCancelled(ValueError):
+    """The operator declined the public address before installation."""
+
+
 @dataclass
 class Plan:
     instance: instances.Instance
@@ -110,10 +114,16 @@ def make_plan(
     if action in {"upgrade", "install"}:
         # The stable repair helper can adopt foreign CD2 containers; refuse them.
         instances.check_foreign_gateway(instance.product, session)
+
+    def confirm_public_ipv4(domain, environment):
+        address = terminal.confirm_nat_public_ipv4(ui, domain, environment, log)
+        if not address:
+            raise PublicIPCancelled("未确认公网 IP")
+        return address
+
     manager = DomainProxyManager(
         session, instance.product, {"vps_host": "127.0.0.1", "install_dir": str(instance.directory)}, log,
-        confirm_public_ipv4=(lambda domain, environment: terminal.confirm_nat_public_ipv4(ui, domain, environment, log))
-        if ui is not None else None,
+        confirm_public_ipv4=confirm_public_ipv4 if ui is not None else None,
     )
     manager.prepare()
     state = manager.read_state()

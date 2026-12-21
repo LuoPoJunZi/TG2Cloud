@@ -800,12 +800,15 @@ async def _dispatch(owner, event, actor, command):
             else:
                 await source_card(owner, event, sid, "已启用监听。" if args[2] else "已暂停监听。")
         elif action == "delete-offer":
-            await output(
-                event,
-                "确认删除此监听来源？停止新接收，保留任务和云端文件。",
-                [[token_button(owner, actor, "确认删除", ("delete", *args))],
-                 [token_button(owner, actor, "取消返回来源", ("source", args[0]))]],
-            )
+            sid, rev = args
+            queued_ids = repo.pending_downloads(actor, sid)
+            rows = [[token_button(owner, actor, "仅删除来源，保留任务", ("delete", sid, rev))]]
+            if queued_ids:
+                rows.append([token_button(owner, actor, f"删除并取消 {len(queued_ids)} 项排队",
+                                          ("listen-tool", "cancel-backlog", sid, rev, queued_ids, True))])
+            rows.append([token_button(owner, actor, "取消返回来源", ("source", sid))])
+            await output(event, "确认删除此监听来源？停止接收并忽略待确认计划。\n"
+                         "仅可取消尚未开始的排队任务，保留进行中任务、本地和云端文件。", rows)
         elif action in {"test", "test-results"}:
             from tg2cloud.telegram.listening_tools import test_page
             sid = args[0]

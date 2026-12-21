@@ -12,8 +12,7 @@ from tg2cloud.deployment.host import SafeLog
 from tg2cloud.deployment.profiles import ProductProfile
 from tg2cloud.deployment.proxy.state import (
     ProxyEnvironment,
-    dns_diagnostic,
-    validate_public_ipv4,
+    nat_public_ipv4_candidate,
 )
 
 
@@ -106,18 +105,14 @@ class Terminal:
 
 
 def confirm_nat_public_ipv4(ui: Terminal, domain: str, environment: ProxyEnvironment, log: SafeLog) -> str:
-    """Ask the operator for an independent console value; never prefill DNS."""
-    log("域名 " + domain + " 未匹配本机网卡，可能使用公网 NAT。")
-    log(dns_diagnostic(environment, "127.0.0.1"))
-    address = ui.ask("云控制台分配给本机的公网 IPv4（留空取消）",
-                     validate=lambda value: validate_public_ipv4(value) if value else "")
-    if not address:
+    """Offer only the vetted DNS candidate. The operator confirms the mapping."""
+    address = nat_public_ipv4_candidate(environment)
+    if not address or not environment.ports_safe:
         return ""
-    if address not in environment.dns_a:
-        raise ValueError("云控制台公网 IPv4 与域名 A 记录不一致，请核对 DNS；未放行 HTTPS。")
-    if not ui.confirm("确认该公网 IPv4 直接映射到本机，且已配置 80/443 入站规则？"):
+    log(f"管理域名：{domain}")
+    log(f"公网 IP：{address}")
+    if not ui.confirm("确认地址正确且已开放 80/443？"):
         return ""
-    log("本次已人工确认 NAT 公网 IPv4；公网入站仍须通过证书签发及后续外部验收。")
     return address
 
 

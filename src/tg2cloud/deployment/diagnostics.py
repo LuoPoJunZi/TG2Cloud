@@ -230,7 +230,12 @@ def collect(instance, session) -> str:
             lines += ["", "## 最近24小时本进程临时异常观察",
                       "每类最多保留64次；重启后重新计数，未包含 SDK 内部全部日志。当前状态与历史观察分别判断。"]
             for kind, item in sorted(observed.items()):
-                lines.append(EVENT_LABELS[kind] + "：" + ("至少 " if item["bounded"] else "") + str(item["count"]) + " 次")
+                detail = ""
+                if kind == "destination_authentication":
+                    minutes = max(0, int((datetime.now(timezone.utc).timestamp() - item["last_at"]) / 60))
+                    status = "当前目录探测通过" if checks["destination"] == "ok" else "当前未确认恢复，请核对最新探测"
+                    detail = f"（最近 {minutes} 分钟前，{status}）"
+                lines.append(EVENT_LABELS[kind] + "：" + ("至少 " if item["bounded"] else "") + str(item["count"]) + " 次" + detail)
             if not observed:
                 lines.append("当前快照无临时异常观察；不代表历史上从未发生。")
         else:
