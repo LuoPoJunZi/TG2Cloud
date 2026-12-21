@@ -2,7 +2,7 @@
 
 ## TG2Cloud v1.7.4
 
-待发布。删除监听来源时可以保留任务或取消尚未开始的排队任务。新增已删除来源队列管理，减少来源失权和 Telegram 限流时的重复调度，改进 WebDAV 诊断、失败副本提示与 HTTPS 安装。沿用 schema 3，增加 v1.7.3 双网关升级基线。见[本版记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/docs/development/V174-ACCEPTANCE.md)与[完整更新记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/CHANGELOG.md)。
+2026-12-21，[v1.7.4 正式版](https://github.com/LuoPoJunZi/TG2Cloud/releases/tag/v1.7.4)已发布，源码、双架构镜像与两套 Compose 包已核验。删除监听来源时可以保留任务或取消尚未开始的排队任务。新增已删除来源队列管理，减少来源失权和 Telegram 限流时的重复调度，改进 WebDAV 诊断、失败副本提示与 HTTPS 安装。沿用 schema 3，增加 v1.7.3 双网关升级基线。见[本版记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/docs/development/V174-ACCEPTANCE.md)与[完整更新记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/CHANGELOG.md)。
 
 ## TG2Cloud v1.7.3
 

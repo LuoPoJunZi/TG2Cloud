@@ -2,7 +2,7 @@
 
 TG2Cloud 维护 Linux 一键脚本和 Docker Compose。下表区分已实现的平台检查、CI 与真实环境验收；同一架构上的构建通过不代表任意发行版、NAS 或实际网盘都已通过。
 
-平台检查保留原生 AMD64／ARM64 区分。源码、共享镜像与两版部署包的实际核验见[本版记录](development/V173-ACCEPTANCE.md)，历史验收见[版本记录](../CHANGELOG.md)。
+平台检查保留原生 AMD64／ARM64 区分。源码、共享镜像与两版部署包的实际核验见[本版记录](development/V174-ACCEPTANCE.md)，历史验收见[版本记录](../CHANGELOG.md)。
 
 ## 支持范围
 
@@ -51,7 +51,7 @@ CloudDrive2 保留 `/dev/fuse`、privileged、host PID 与挂载传播权限；O
 
 只有私有网卡地址的公网 NAT 主机，需要按严格条件核对云控制台公网 IPv4、DNS 和端口归属；确认后仍须完成 ACME 与 TLS 自检。旧离线工具缺少人工确认步骤时先更新，见[VPS 指南](VPS-INSTALL.md#公网-nat-与域名检查)。历史反馈继续保留在[完整更新记录](../CHANGELOG.md)。
 
-新源码在严格候选条件下显示域名对应的公网 IPv4，用户须与云控制台核对并确认。不自动查询出口 IP，不改网卡、DNS、防火墙或代理所有权。确认仅存于内存，绑定本次域名、DNS 和原有网卡地址，增加受管 Docker 网桥不使它失效，地址移除／DNS 或域名改变则停止复用。错误 AAAA、多 A、其他公网 IPv4 网卡和不安全端口不能走此分支；无交互确认仍按原规则拒绝。此前手输地址的 CloudDrive2 首装及证书流程有实机验收记录，新交互仍待单独验收。
+安装向导在严格候选条件下显示域名对应的公网 IPv4，用户须与云控制台核对并确认。不自动查询出口 IP，不改网卡、DNS、防火墙或代理所有权。确认仅存于内存，绑定本次域名、DNS 和原有网卡地址，增加受管 Docker 网桥不使它失效，地址移除／DNS 或域名改变则停止复用。错误 AAAA、多 A、其他公网 IPv4 网卡和不安全端口不能走此分支；无交互确认仍按原规则拒绝。此前手输地址的 CloudDrive2 首装及证书流程有实机验收记录，新交互仍待单独验收。
 
 Oracle 的 [VNIC 元数据](https://docs.oracle.com/en-us/iaas/Content/Network/Tasks/managingVNICs.htm)提供私有网卡信息，不能凭此假定已经取得并核实公网 IPv4 映射。此实现不请求云账号权限、不安装 OCI CLI、不读取云凭据。
 
@@ -87,4 +87,4 @@ OpenList 将 edition 换为 `openlist`。`--check` 仅预检，不部署；正�
 
 CI 使用原生 AMD64、ARM64 Linux Runner，分别验证 CLI Python 3.10 / 3.13、共享 Bot、镜像平台、网关 HTTP／FUSE 和隔离代理。Release 从同一 Tag 验证源码，再发布相匹配的共享多架构镜像与 Compose 部署包。
 
-自动检查不能代替真实 DNS／ACME、Telegram、网盘上传、NAS、长期续期或灾难恢复。当前检查结果和未执行清单见[发布记录](development/V173-ACCEPTANCE.md)，维护命令见[开发指南](development/DEVELOPMENT.md)。
+自动检查不能代替真实 DNS／ACME、Telegram、网盘上传、NAS、长期续期或灾难恢复。当前检查结果和未执行清单见[发布记录](development/V174-ACCEPTANCE.md)，维护命令见[开发指南](development/DEVELOPMENT.md)。

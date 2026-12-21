@@ -8,11 +8,17 @@
 
 本地全量 1,948 项，1,917 通过、31 条件跳过。修正更新日志索引后重新运行通过。网站 41 项、Ruff、编译、Bandit、ShellCheck 和安装清单检查通过。
 
-待发布。同标签原生双架构检查待执行。当前未生成发布文件，不填写虚构摘要。待核对 SHA256 清单及以下文件。
+提交 B aa4cf2f316fecc3028c52f4387c47896e9b7fc4b 通过 [docs-quality](https://github.com/LuoPoJunZi/TG2Cloud/actions/runs/50724362111)、[website-docs](https://github.com/LuoPoJunZi/TG2Cloud/actions/runs/50724362177)、[tests](https://github.com/LuoPoJunZi/TG2Cloud/actions/runs/50724362174)、[repository-quality](https://github.com/LuoPoJunZi/TG2Cloud/actions/runs/50724362145)、[VPS installer checks](https://github.com/LuoPoJunZi/TG2Cloud/actions/runs/50724362172)。
 
-- `TG2Cloud-v1.7.4-source.tar.gz`
-- `TG2Cloud-v1.7.4-compose-clouddrive2.tar.gz`
-- `TG2Cloud-v1.7.4-compose-openlist.tar.gz`
+[同标签原生双架构检查与源码发布](https://github.com/LuoPoJunZi/TG2Cloud/actions/runs/50724797798)和[镜像与部署包发布](https://github.com/LuoPoJunZi/TG2Cloud/actions/runs/50725306036)通过。已核对 Linux AMD64、ARM64 镜像版本与提交，两套部署包固定同一镜像 `ghcr.io/luopojunzi/tg2cloud@sha256:e7a966337d434a38565464036ecfff6f156043ee01941ac18a226c84b118280c`。发布源码和部署包逐文件比对通过。
+
+## 资产 SHA256
+
+- `COMPOSE-SHA256SUMS.txt` 3e5e479e9eb73f0e3e3dfbd3fb86715ae592980ac2b4831178e7d36634a23591
+- `SHA256SUMS.txt` 5a72a3e3ee9e438d228062fa65349b39e5d01278a2d540ecb1e008a1580b3510
+- `TG2Cloud-v1.7.4-compose-clouddrive2.tar.gz` d2f08734578bb624b9b641cab2c8a23c642a9f32e3c2063f69a52a79d819ca9a
+- `TG2Cloud-v1.7.4-compose-openlist.tar.gz` 9b6da51d584f7a63f0f8e02efaf2a548a692630eafecb2bc0d515e9fff366b8f
+- `TG2Cloud-v1.7.4-source.tar.gz` be5995cc04d16d50d2b06be48f0c827c320a0d24f88f7946521b974d0c65d6ec
 
 ## 兼容与验收
 

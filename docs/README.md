@@ -46,7 +46,7 @@
 
 ## 开发与发布
 
-- [v1.7.4 发布准备](development/V174-ACCEPTANCE.md) · 监听积压处理与 HTTPS 安装。
+- [v1.7.4 发布与兼容记录](development/V174-ACCEPTANCE.md) · 监听积压处理与 HTTPS 安装。
 - [v1.7.3 发布与兼容记录](development/V173-ACCEPTANCE.md) · 监听积压管理、限流恢复与吞吐统计。
 - [v1.7.2 发布与兼容记录](development/V172-ACCEPTANCE.md) · 调度与重试诊断、满队列保护。
 
