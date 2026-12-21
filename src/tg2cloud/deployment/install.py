@@ -127,10 +127,12 @@ def make_plan(
     )
     manager.prepare()
     state = manager.read_state()
-    report = manager.status(state)
+    report = manager.status(state, interactive=ui is not None and (action == "upgrade" or configure_https))
     log(instance.product.display_name + " HTTPS：" + report.message)
     plan = Plan(instance, action, manager, dict(instance.config), report.domain)
     needs_https = action == "install" or configure_https
+    if report.state == "nat_pending" and (action == "upgrade" or configure_https):
+        raise ValueError(report.message)
     if action == "upgrade" and report.state != "healthy" and not configure_https:
         raise ValueError("已有 HTTPS 未通过；先用 --configure-https 显式修复，不在升级中隐式变更域名")
     if configure_https and action == "newer":

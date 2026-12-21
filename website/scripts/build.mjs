@@ -4,6 +4,7 @@ import {fileURLToPath} from 'node:url';
 import {createHash} from 'node:crypto';
 import {renderMarkdown,escapeHtml} from './markdown.mjs';
 import {renderPage} from '../src/templates.mjs';
+import {buildGuard} from './access.mjs';
 
 const root=resolve(dirname(fileURLToPath(import.meta.url)),'..');
 const dist=join(root,'dist');
@@ -85,7 +86,7 @@ if(config.siteUrl){
   await writeFile(join(dist,'sitemap.xml'),'<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'+urls.map(path=>`<url><loc>${escapeHtml(config.siteUrl+path)}</loc><lastmod>${config.verifiedAt}</lastmod></url>`).join('\n')+'\n</urlset>\n');
   robots+=`Sitemap: ${config.siteUrl}/sitemap.xml\n`;
 }
-await writeFile(join(dist,'robots.txt'),robots);
+await buildGuard(root,dist,robots);
 await writeFile(join(dist,'llms.txt'),`# TG2Cloud Docs\n\nDocumented version: ${config.version}\nPublished version: ${config.publishedVersion}\nRelease status: ${config.releaseStatus}\nContent verified: ${config.verifiedAt}\nProject: ${config.repo}\n\n`+pages.map(p=>`- [${p.title}](${config.siteUrl}/${p.slug}/)`).join('\n')+'\n');
 console.log(`Built ${pages.length} articles + homepage + 404, ${searchIndex.length} local search records.`);
 console.log(`Output: ${dist}`);

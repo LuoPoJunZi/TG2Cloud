@@ -32,6 +32,8 @@ from .external_transaction import SiteTransaction, atomic, canonical, read
 from .state import (
     ProxyReport,
     certificate_domains,
+    dns_matches_environment,
+    nat_public_ipv4_candidate,
     normalize_state,
     routes_from_state,
     state_with_route,
@@ -556,14 +558,27 @@ class ExternalEntry:
             self.transaction(target, domain=domain, email=email)
         return self.status(self.manager.read_state())
 
-    def status(self, state):
+    def status(self, state, *, interactive=False):
         route = state["domains"].get(self.product.key)
         if not route:
             return ProxyReport("", "not_configured", "当前 Edition 尚未配置域名访问。", ())
         domain = route["domain"]
         try:
             self.preflight()
-            self.manager._validate_environment(self.manager.probe(domain))
+            environment = self.manager.probe(domain)
+        except (ValueError, OSError, RuntimeError) as exc:
+            return ProxyReport(domain, "running_error", str(exc), (("外部 Docker Nginx 入口", "失败"),))
+        host = self.manager.values["vps_host"]
+        if (environment.core == "OK" and environment.docker == "OK" and environment.ports_safe
+                and not dns_matches_environment(environment, host) and nat_public_ipv4_candidate(environment)):
+            # Prompt only on explicit interactive checks, never during a locked write or renewal.
+            # Let the installer's cancellation propagate without reporting a broken site.
+            if interactive:
+                environment = self.manager.confirm_nat(domain, environment)
+            if not environment.confirmed_public_ipv4:
+                return ProxyReport(domain, "nat_pending", "公网 IP 待确认，请在交互式升级或检查 HTTPS 时核对。", ())
+        try:
+            self.manager._validate_environment(environment)
             self.verify(state)
             if any(self.entry["certificates"][name]["owner"] == "tg2cloud" for name in certificate_domains(state)) and not self.schedule_healthy():
                 raise ValueError("证书续期调度缺失或 cron 服务未运行；请修复后重试。")

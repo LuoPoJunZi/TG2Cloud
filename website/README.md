@@ -1,6 +1,6 @@
 # TG2Cloud Docs
 
-**TG2Cloud v1.7.4**，资料核对日期为 2026-12-21。[正式版与下载](https://github.com/LuoPoJunZi/TG2Cloud/releases/tag/v1.7.4)。
+**TG2Cloud v1.7.5**（待发布），资料核对日期为 2026-12-21。[正式版与下载](https://github.com/LuoPoJunZi/TG2Cloud/releases/tag/v1.7.4)。
 
 这是静态文档网站，部署网站不会部署 TG2Cloud 服务。项目来源：[LuoPoJunZi/TG2Cloud](https://github.com/LuoPoJunZi/TG2Cloud)；上游致谢：[whyhhh20/TG115](https://github.com/whyhhh20/TG115)。完整版本事实见[更新日志](docs/changelog.md)。
 
@@ -152,7 +152,7 @@ npm test
 
 ## 来源与许可
 
-采用 MIT 许可证，保留上游版权说明。详见 [LICENSE](LICENSE)、[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) 与站内“项目来源与致谢”。
+保留上游 MIT 及版权说明。获授权的原创新增部分采用 MITNC-1.0，详见[项目许可](../LICENSE)、[访问政策](../security/README.md)与 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。构建需要完整仓库的 security 目录。请按[运行说明](../security/OPERATIONS.md)部署 Pages Worker，不能把 dist 当作普通公开文件目录托管。
 
 Cloudflare 官方参考：
 - [Build configuration](https://developers.cloudflare.com/pages/configuration/build-configuration/)

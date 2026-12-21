@@ -190,9 +190,13 @@ class Management:
                  + "\n网关状态：" + states["gateway"][0])
 
     def show_proxy_report(self, report):
-        values = {"healthy": "本机通过", "not_configured": "未配置", "running_error": "未通过", "certificate_error": "证书检查未通过"}
+        values = {"healthy": "本机通过", "not_configured": "未配置", "running_error": "未通过",
+                  "certificate_error": "证书检查未通过", "nat_pending": "公网 IP 待确认"}
         self.log("\n── 连接状态 ──\n访问模式：HTTPS\n管理地址：" + ("https://" + report.domain if isinstance(report.domain, str) and report.domain else "未配置")
                  + "\n入口检查：" + values.get(report.state, "未核实"))
+        if report.state == "nat_pending":
+            self.log("请在「域名证书管理 → 检查 HTTPS」核对公网 IP，当前尚未完成 HTTPS 检查。")
+            return
         markers = dict(report.markers) if isinstance(report.markers, (tuple, list)) else {}
         if markers.get("PROXY_CERT_END"):
             try:
@@ -368,7 +372,7 @@ class Management:
             return False
         if action == "1":
             self.log("正在检查 HTTPS，请稍候……")
-            self.show_proxy_report(self.proxy().status())
+            self.show_proxy_report(self.proxy().status(interactive=True))
         elif action == "2":
             manager = self.proxy()
             state = manager.read_state()

@@ -124,6 +124,8 @@ def inspect_entry(instance, session) -> tuple[str, str]:
         report = manager.status()
         if report.state == "healthy":
             return "HTTPS 管理入口", "本机检查通过；有维护提醒" if report.warnings else "本机检查通过"
+        if report.state == "nat_pending":
+            return "HTTPS 管理入口", "公网 IP 待确认，请在域名证书管理中检查 HTTPS"
         if report.state == "not_configured":
             return "HTTPS 管理入口", "未配置"
         if report.state in {"running_error", "certificate_error"}:

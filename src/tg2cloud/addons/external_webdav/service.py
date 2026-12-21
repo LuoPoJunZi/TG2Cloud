@@ -100,11 +100,15 @@ class Service:
             directory_path = root / "nginx/conf.d"
             if {path.name for path in directory_path.iterdir()} != {Path(name).name for name in files if name.startswith("conf.d/")}:
                 raise ValueError("共享代理含未知或缺失路由文件。")
-            for name, content in files.items():
+            actual = {}
+            for name in files:
                 path = root / "nginx" / name
                 config.canonical(path)
-                if not path.is_file() or path.read_text() != content:
+                if not path.is_file():
                     raise ValueError("共享 Nginx 文件与状态不一致；先人工恢复受管基线。")
+                actual[name] = path.read_text()
+            if actual != files and actual != render_config_set(state, legacy=True):
+                raise ValueError("共享 Nginx 文件与状态不一致；先人工恢复受管基线。")
         elif state["domains"] or state.get("external_webdav"):
             raise ValueError("共享代理有状态但运行配置缺失。")
         existing_domain = next(iter(certificate_domains(state)), "")

@@ -1,6 +1,6 @@
 # 来源、致谢与素材说明
 
-**TG2Cloud v1.7.4**，资料核对日期为 2026-12-21。项目与上游的版权及许可证见下文。
+**TG2Cloud v1.7.5**（待发布），资料核对日期为 2026-12-21。项目与上游的版权及许可证见下文。
 
 ## 主项目与上游
 
@@ -8,7 +8,7 @@
 - https://github.com/LuoPoJunZi/TG2Cloud
 - https://github.com/whyhhh20/TG115
 
-TG2Cloud 的公开 LICENSE 为 MIT，版权行为 `Copyright (c) 2026 TG115 Contributors`。完整许可保留在根目录 LICENSE 与静态产物 LICENSE.txt 中。
+TG2Cloud 有权授权且首次按新条款分发的原创新增部分采用 MITNC-1.0。上游及原 MIT 部分保留 MIT，版权行为 `Copyright (c) 2026 TG115 Contributors`。完整许可保留在根目录 LICENSE 与静态产物 LICENSE.txt 中。
 - https://github.com/LuoPoJunZi/TG2Cloud/blob/main/LICENSE
 
 主要技术资料：

@@ -51,7 +51,9 @@ jobs:
 
       - name: Linux runtime regression and real WebDAV integration
         run: |
+          python -I -B security/check.py
           python -m pip install -r requirements/dev.lock.txt
+          python -I -B security/check.py --yaml
           python -B .github/scripts/linux_validation.py test
 
       - name: Python quality, syntax, version and dependency audit

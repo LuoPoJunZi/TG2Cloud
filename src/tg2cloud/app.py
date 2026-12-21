@@ -77,6 +77,8 @@ class TransferService(TaskService, TelegramHandlers, CommandHandlers, TaskViews)
         await self._stop.wait()
 
 async def async_main() -> None:
+    from tg2cloud import install_network_policy
+    install_network_policy()
     settings = Settings.from_env()
     service = TransferService(settings)
     loop = asyncio.get_running_loop()

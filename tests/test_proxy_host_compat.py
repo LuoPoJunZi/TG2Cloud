@@ -329,6 +329,115 @@ class NatProxyTests(unittest.TestCase):
         manager._commit_state.assert_not_called()
         self.assertEqual(prompt.call_count, 1)
 
+    def existing_route(self, edition="clouddrive2"):
+        from test_external_proxy import state as external_state
+
+        from tg2cloud.deployment.proxy.external_entry import ExternalEntry
+
+        manager, prompt = self.manager(edition)
+        state = proxy_state.state_with_route(external_state(), manager.product, self.DOMAIN)
+        state["entry"]["certificates"][self.DOMAIN] = ExternalEntry.new_certificate(
+            self.DOMAIN, "external", "/cert/chain.pem", "/cert/key.pem")
+        manager.read_state = Mock(return_value=state)
+        manager._entry_state = state
+        adapter = ExternalEntry(manager, state["entry"])
+        adapter.preflight = Mock()
+        adapter.verify = Mock()
+        adapter.transaction = Mock()
+        adapter.obtain = Mock()
+        adapter.docker = Mock()
+        adapter.context = Mock(return_value={"ports": {}})
+        manager.external_entry = Mock(return_value=adapter)
+        return manager, prompt, adapter
+
+    def upgrade_plan(self, manager, ui, **options):
+        product = manager.product
+        root = Path(__file__).resolve().parents[1]
+        instance = instances.Instance(product, Path(product.install_dir), True, "1.7.3", True,
+                                      install.payload.gateway_image(root, product))
+
+        def factory(*args, **kwargs):
+            manager.confirm_public_ipv4 = kwargs["confirm_public_ipv4"]
+            return manager
+
+        manager.prepare = Mock()
+        with (patch.object(install, "DomainProxyManager", side_effect=factory),
+              patch.object(install.upgrade, "assert_unmodified"),
+              patch.object(instances, "check_foreign_gateway"),
+              patch.object(preflight, "resource_check")):
+            return install.make_plan(instance, releases.Release("v1.7.4", "a" * 40), root, root,
+                                     manager.session, SafeLog(Mock()), ui, **options)
+
+    def test_oracle_nat_upgrade_reuses_verified_external_route(self):
+        for edition in PRODUCTS:
+            with self.subTest(edition=edition):
+                manager, _, adapter = self.existing_route(edition)
+                ui = Mock()
+                ui.confirm.return_value = True
+                plan = self.upgrade_plan(manager, ui)
+                self.assertEqual(plan.action, "upgrade")
+                self.assertEqual(plan.domain, self.DOMAIN)
+                self.assertFalse(plan.configure_https)
+                adapter.verify.assert_called_once()
+                extended = replace(self.ENVIRONMENT, local_addresses=(*self.ENVIRONMENT.local_addresses, "172.18.0.1"))
+                manager.session.run.return_value = (0, self.output(extended))
+                manager.recheck_upgrade_nat(plan.domain)
+                self.assertEqual(manager.status().state, "healthy")
+                ui.confirm.assert_called_once()
+                ui.ask.assert_not_called()
+                adapter.transaction.assert_not_called()
+                adapter.obtain.assert_not_called()
+
+    def test_existing_nat_readonly_and_decline_never_repair(self):
+        manager, prompt, adapter = self.existing_route()
+        self.assertEqual(manager.status().state, "nat_pending")
+        prompt.assert_not_called()
+        with self.assertRaisesRegex(ValueError, "公网 IP 待确认"):
+            self.upgrade_plan(manager, None)
+        ui = Mock()
+        ui.confirm.return_value = False
+        with self.assertRaises(install.PublicIPCancelled):
+            self.upgrade_plan(manager, ui)
+        ui.confirm.assert_called_once()
+        adapter.verify.assert_not_called()
+        adapter.transaction.assert_not_called()
+
+    def test_existing_nat_does_not_hide_real_errors_or_confirm_drift(self):
+        manager, _, adapter = self.existing_route()
+        ui = Mock()
+        ui.confirm.return_value = True
+        adapter.verify.side_effect = ValueError("证书加载失败")
+        with self.assertRaisesRegex(ValueError, "已有 HTTPS 未通过"):
+            self.upgrade_plan(manager, ui)
+        adapter.verify.assert_called_once()
+        adapter.transaction.assert_not_called()
+        manager.session.run.return_value = (0, self.output(replace(self.ENVIRONMENT, dns_a=("8.8.8.8",))))
+        self.assertEqual(manager.status().state, "nat_pending")
+        ui.confirm.assert_called_once()
+        adapter.docker.check_ports.side_effect = ValueError("端口归属不符")
+        self.assertEqual(manager.status(interactive=True).state, "running_error")
+        ui.confirm.assert_called_once()
+
+    def test_existing_nat_upgrade_rechecks_before_replacing_cli(self):
+        for change in ({"dns_a": ("8.8.8.8",)}, {"local_addresses": ("172.17.0.1",)},
+                       {"dns_aaaa": ("2001:db8::99",)}):
+            with self.subTest(change=change):
+                manager, prompt, adapter = self.existing_route()
+                self.assertEqual(manager.status(interactive=True).state, "healthy")
+                manager.session.run.return_value = (0, self.output(replace(self.ENVIRONMENT, **change)))
+                with self.assertRaisesRegex(ValueError, "重新确认"):
+                    manager.recheck_upgrade_nat(self.DOMAIN)
+                prompt.assert_called_once()
+                adapter.transaction.assert_not_called()
+
+    def test_existing_direct_route_never_asks_for_nat(self):
+        manager, _, adapter = self.existing_route()
+        manager.session.run.return_value = (0, self.output(replace(self.ENVIRONMENT, local_addresses=(self.PUBLIC,))))
+        ui = Mock()
+        self.assertFalse(self.upgrade_plan(manager, ui).configure_https)
+        ui.confirm.assert_not_called()
+        adapter.verify.assert_called_once()
+
     def test_fresh_install_plans_nat_without_installing_before_confirmation(self):
         root = Path(__file__).resolve().parents[1]
         for edition in PRODUCTS:

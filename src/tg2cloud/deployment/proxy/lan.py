@@ -111,7 +111,9 @@ def state_for(product: ProductProfile, address: str) -> dict:
             "install_dir": product.install_dir, "proxy_image": NGINX_IMAGE}
 
 
-def render_files(product: ProductProfile, address: str) -> dict[str, str]:
+def render_files(product: ProductProfile, address: str, *, legacy=False) -> dict[str, str]:
+    from .rendering import access_rules
+    geo, guard = ("", "") if legacy else access_rules(address)
     state = state_for(product, address)
     port = product.management_port
     directory = LAN_ROOT / product.key
@@ -141,10 +143,10 @@ http {{
     uwsgi_temp_path /tmp/uwsgi;
     scgi_temp_path /tmp/scgi;
     map $http_upgrade $connection_upgrade {{ default upgrade; '' close; }}
-    server {{
+    {geo}server {{
         listen {address}:{port};
         server_name {address};
-        add_header X-TG2Cloud-LAN {product.key} always;
+        {guard}add_header X-TG2Cloud-LAN {product.key} always;
         if ($host != '{address}') {{ return 403; }}
         location ~* ^/dav(?:/|$) {{ return 403; }}
         location / {{
@@ -185,7 +187,9 @@ def load_state(product: ProductProfile) -> dict | None:
         info = path.stat()
         if info.st_size > 128 * 1024 or (os.name == "posix" and (info.st_uid != 0 or info.st_mode & 0o022)):
             raise ValueError("内网入口文件权限/大小不安全")
-        if path.read_text(encoding="utf-8") != expected:
+        content = path.read_text(encoding="utf-8")
+        if content != expected and not (name == "nginx.conf" and
+                content == render_files(product, state["bind_ip"], legacy=True)[name]):
             raise ValueError("内网入口配置被修改；停止，不覆盖手改配置")
     return state
 

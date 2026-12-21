@@ -11,8 +11,10 @@ def interrupted(_signal, _frame):
 
 
 def main(argv: list[str] | None = None) -> int:
+    from tg2cloud import install_network_policy
     from tg2cloud.version import VERSION
 
+    install_network_policy()
     parser = argparse.ArgumentParser(prog="tg2cloud", description="TG2Cloud Linux 安装与维护入口")
     parser.add_argument("--version", action="version", version="TG2Cloud CLI v" + VERSION)
     parser.add_argument("command", choices=("install", "lan", "uninstall", "webdav", "manage", "compose", "proxy", "naming-preview", "listen"), nargs="?", default="manage")

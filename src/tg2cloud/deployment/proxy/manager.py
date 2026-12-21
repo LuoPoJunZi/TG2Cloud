@@ -537,6 +537,18 @@ fi
                                   frozenset(environment.local_addresses))
         return replace(environment, confirmed_public_ipv4=address)
 
+    def recheck_upgrade_nat(self, domain: str) -> None:
+        """Revalidate an interactive NAT decision before replacing the CLI or Bot."""
+        if self._nat_confirmation is None:
+            return
+        state = self.read_state()
+        if state.get("version") != 3 or state["domains"].get(self.product.key, {}).get("domain") != domain:
+            raise ValueError("预览后 HTTPS 入口已变化，请重新检查。")
+        environment = self.probe(domain)
+        if not environment.confirmed_public_ipv4:
+            raise ValueError("预览后公网 IP、DNS 或网卡已变化，请重新确认。")
+        self._validate_environment(environment)
+
     def _validate_environment(self, environment: ProxyEnvironment) -> None:
         if environment.core != "OK":
             raise RuntimeError(f"请先完成 {self.product.display_name} 基础部署并确认管理页在 VPS 回环端口可访问。")
@@ -761,11 +773,11 @@ fi
             raise RuntimeError("无法确认共享代理状态文件是否存在。")
         self._commit_state(state)
 
-    def status(self, state: dict[str, Any] | None = None) -> ProxyReport:
+    def status(self, state: dict[str, Any] | None = None, *, interactive: bool = False) -> ProxyReport:
         current = state or self.read_state()
         adapter = self.external_entry(current)
         if adapter:
-            return adapter.status(current)
+            return adapter.status(current, interactive=interactive)
         item = current["domains"].get(self.product.key)
         if not item:
             return ProxyReport("", "not_configured", "当前 Edition 尚未配置域名访问。", ())

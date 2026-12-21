@@ -46,9 +46,9 @@
 
 ## 开发与发布
 
+- [v1.7.5 发布准备](development/V175-ACCEPTANCE.md) · 公网 NAT 升级与访问策略。
 - [v1.7.4 发布与兼容记录](development/V174-ACCEPTANCE.md) · 监听积压处理与 HTTPS 安装。
 - [v1.7.3 发布与兼容记录](development/V173-ACCEPTANCE.md) · 监听积压管理、限流恢复与吞吐统计。
-- [v1.7.2 发布与兼容记录](development/V172-ACCEPTANCE.md) · 调度与重试诊断、满队列保护。
 
 - [贡献指南](../.github/CONTRIBUTING.md)
 - [仓库结构与维护规范](development/REPOSITORY.md)
@@ -61,6 +61,6 @@
 
 - [项目首页](../README.md) · [English README](../README_EN.md)
 - [品牌规范](development/BRAND-GUIDE.md)
-- [第三方组件](第三方组件说明.md) · [安全政策](../.github/SECURITY.md) · [MIT 许可证](../LICENSE)
+- [第三方组件](第三方组件说明.md) · [安全政策](../.github/SECURITY.md) · [MIT 与 MITNC 适用范围](../LICENSE)
 
 本目录是仓库的完整阅读入口，网站提供独立的同主题教程。上游致谢、版权和许可证保留；现有实例的数据库及配置兼容说明保留在对应指南，不提供自动导入其他项目数据的承诺。不要公开凭据、Session、数据库或备份。

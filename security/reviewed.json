@@ -1,0 +1,23 @@
+{
+  ".github/dependabot.yml": "7332e562c55b0afc849a2c6db75295707f4d91f02e9419cf0ffe570861e2d28c",
+  ".github/workflows/actions-cleanup.yml": "88ad81a476a8899ca239fdba0b299fc7a52e2ca5aa8b0455f8068ece7646c705",
+  ".github/workflows/compose-images.yml": "9e2d5ddd26906a0817a149632686b98eb861e7944b3589252405ee0d514adf7d",
+  ".github/workflows/docs.yml": "18a96136c612b36fb54094afdb7cc1e839a99fe9dfc1593ca258cc9e22453f96",
+  ".github/workflows/release-cleanup.yml": "132026e2831707e33c4a9016347ceabe142bf13313af047c05f0526c27b39073",
+  ".github/workflows/release.yml": "aec369449c5cfa0bf922d663f69b5cd9410aa4028f3476e9dd37fb7c10614377",
+  ".github/workflows/repository.yml": "6c8733fd31617f50c494861c05b36bdbca22251d93e4e04652fa946cb61c25ed",
+  ".github/workflows/tests.yml": "f13fd8c0c2db940ee11096e2a503076416a9f3649232e114f9496315c3662c8f",
+  ".github/workflows/vps-installer.yml": "d0db07cb4edfa50a5e7f0b0685f303890178d9d8838a5ddda3acec704c9cb2f7",
+  ".github/workflows/website-docs.yml": "8efde60a8e9a80e93ba00a54a91fdcc025c710e9048e68cbae7e4cbbfe7f0b76",
+  "packaging/Dockerfile": "793a1dcd93c8d859b180f6fdf8f3a8f42c55882178a55c2ed9c12c5167c2efe6",
+  "packaging/compose/docker-compose.clouddrive2.yml": "0425b98da5865bcadfee42ce4cea5bc2ab2158963d10557dffde798dab7288c3",
+  "packaging/compose/docker-compose.openlist.yml": "f11b907304c9417e6bf63624bf7e9125154aa1bae53a2414ce5a35a3b65d4657",
+  "pyproject.toml": "b3108373d17d0658f41f606bfcd8524516ff0b7dbff3747551cee2343dc0bcc2",
+  "requirements/bot.lock.txt": "2fda770a068c4a8d1df6873f0c3bcae8c4bc24a2cda079d401a93c4ab3a8fac7",
+  "requirements/dev.lock.txt": "35b6a726637e126e9f96a475f6267b531260dfb1270d6e75671cb0ea2b00e975",
+  "website/package-lock.json": "49f6235257bf2b138d128353866dd262a4b23e74a44d0f06464f26f689696c0e",
+  "website/package.json": "492779a05c9ff0db852854bb9548b4f63e5df40498ea2c616a2c57226aab01fd",
+  "website/scripts/access.mjs": "ed2773bc29a60d9285be29030262c7d08ba946413d2adf360286eab6c6938250",
+  "website/scripts/build.mjs": "0fd4e71c8c414a564dc7a90063959258a1ab47dee1b31da13eb9f19a864653e0",
+  "website/src/access.mjs": "51c0b7861c4b183ce8b60e5752a1e854b9e2c69a1da02a1d00441160b2fd3ae9"
+}

@@ -216,6 +216,8 @@ def interactive(service, args, *, operation=None) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
+    from tg2cloud import install_network_policy
+    install_network_policy()
     args = parser().parse_args(argv)
     os.umask(0o077)
     from tg2cloud.cli.commands import interrupted

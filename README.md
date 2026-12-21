@@ -9,7 +9,7 @@
 <p align="center">
   <a href="https://github.com/LuoPoJunZi/TG2Cloud/releases/latest"><img alt="最新版本" src="https://img.shields.io/github/v/release/LuoPoJunZi/TG2Cloud?style=flat-square&amp;label=release&amp;color=1677ff"></a>
   <a href="https://github.com/LuoPoJunZi/TG2Cloud/actions/workflows/tests.yml"><img alt="自动测试" src="https://img.shields.io/github/actions/workflow/status/LuoPoJunZi/TG2Cloud/tests.yml?branch=main&amp;style=flat-square&amp;label=tests"></a>
-  <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/github/license/LuoPoJunZi/TG2Cloud?style=flat-square&amp;color=22a06b"></a>
+  <a href="LICENSE"><img alt="MIT + MITNC-1.0" src="https://img.shields.io/badge/license-MIT%20%2B%20MITNC--1.0-226b53?style=flat-square"></a>
 </p>
 
 <p align="center">
@@ -98,7 +98,7 @@ tg2cloud uninstall --edition all --check
 | 家庭与手机读取 | [Bot 家人授权](docs/FAMILY-SHARING.md) · [外部 WebDAV 只读入口](docs/external-webdav.md) |
 | 可选功能 | [文件分类、通知与配额](docs/FEATURE-ENHANCEMENTS.md) · [复用已有 Nginx](docs/DOCKER-NGINX.md) |
 | 运行与故障排查 | [管理命令、日志与 HTTPS 维护](docs/OPERATIONS.md) · [任务恢复、验证与备份](docs/RECOVERY.md) |
-| 当前维护 | [v1.7.4 发布与兼容](docs/development/V174-ACCEPTANCE.md) · [已发布版本记录](CHANGELOG.md) |
+| 当前维护 | [v1.7.5 发布准备](docs/development/V175-ACCEPTANCE.md) · [已发布版本记录](CHANGELOG.md) |
 | 卸载 | [卸载指南](docs/UNINSTALL.md) |
 | 开发与测试 | [贡献指南](.github/CONTRIBUTING.md) · [仓库结构](docs/development/REPOSITORY.md) · [Linux 开发与测试](docs/development/DEVELOPMENT.md) |
 | 版本与发布 | [所有版本分别做了什么](CHANGELOG.md) · [当前发布说明](RELEASE_NOTES.md) |
@@ -140,6 +140,6 @@ TG2Cloud 从该项目演进而来，以原项目代码为基础并保留 MIT 许
 
 ## 许可证与免责声明
 
-本项目采用 [MIT License](LICENSE)。
+上游 TG115 与原 MIT 部分保留 MIT。权利人有权授权且首次以新条款分发的 TG2Cloud 原创新增部分采用 [MIT + NO CLAUDE（MITNC-1.0）](LICENSE)。详见[适用范围与维护政策](security/README.md)。
 
 本项目与 Telegram、CloudDrive2、OpenList、各云存储服务及其运营方没有隶属、授权或官方合作关系。使用者应自行评估账号、数据、网络、VPS 权限和第三方闭源组件风险。

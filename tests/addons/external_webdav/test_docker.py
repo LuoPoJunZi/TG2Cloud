@@ -153,6 +153,11 @@ class ExternalNginxTests(unittest.TestCase):
                     for bad_user, bad_secret in ((user, SECRET + "-bad"), ("bot-user", SECRET), ("admin", SECRET)):
                         self.assertEqual(request("PROPFIND", "/dav/", bad_user, bad_secret)[0], 401)
                     before = len(observed)
+                    for agent in ("ClaudeBot/1", "Claude-User", "Claude-SearchBot", "Chrome (cLaUdE-Agent/1)"):
+                        status, _, headers = request("GET", "/dav/video.mp4", headers={"User-Agent": agent})
+                        self.assertEqual(status, 403)
+                        self.assertIn("no-store", headers["Cache-Control"])
+                    self.assertEqual(len(observed), before, "policy must run before authenticated WebDAV reads")
                     for method in ("PUT", "DELETE", "MOVE", "COPY", "MKCOL", "PROPPATCH", "LOCK", "UNLOCK", "POST", "PATCH"):
                         for path in ("/dav", "/dav/", "/dav/test-only"):
                             with self.subTest(method=method, path=path):
@@ -167,6 +172,9 @@ class ExternalNginxTests(unittest.TestCase):
                     for path in ("/dav/%E4%B8%AD%E6%96%87%20video.mp4", "/dav/file%25name.mp4"):
                         self.assertEqual(request("GET", path, headers={"Range": "bytes=0-0"})[:2], (206, b"x"))
                     self.assertEqual(request("HEAD", "/dav/video.mp4")[0], 200)
+                    forwarded = {"CF-Connecting-IP": "160.79.104.1", "X-Forwarded-For": "160.79.104.1",
+                                 "Forwarded": "for=160.79.104.1", "User-Agent": "WebDAV-SDK/1"}
+                    self.assertEqual(request("HEAD", "/dav/video.mp4", headers=forwarded)[0], 200)
                     self.assertEqual(request("OPTIONS", "/dav/video.mp4")[0], 204)
                     for path in ("/davevil/", "/admin"):
                         self.assertEqual(request("GET", path)[0], 404)

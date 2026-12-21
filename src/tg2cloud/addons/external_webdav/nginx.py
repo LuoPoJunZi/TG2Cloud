@@ -1,16 +1,18 @@
 """Read-only reverse proxy, not a WebDAV implementation or path sandbox."""
 from __future__ import annotations
 
+from tg2cloud.deployment.proxy.rendering import access_rules
 from tg2cloud.deployment.proxy.state import EDITION_BACKEND_PORTS, validate_domain
 
 
-def render_route(route: dict) -> str:
+def render_route(route: dict, *, legacy=False) -> str:
     domain = validate_domain(route["domain"])
     edition = route["edition"]
     if edition not in EDITION_BACKEND_PORTS or route["auth_file"] != f"external-auth/{edition}.htpasswd":
         raise ValueError("Invalid external route")
     port = EDITION_BACKEND_PORTS[edition]
     prefix = "extdav_" + edition
+    geo, guard = ("", "") if legacy else access_rules(domain)
     limits = f"""limit_req_zone $binary_remote_addr zone={prefix}_requests:1m rate=30r/s;
 limit_conn_zone $binary_remote_addr zone={prefix}_connections:1m;
 map $request_method ${prefix}_listing {{ default ""; PROPFIND $binary_remote_addr; }}
@@ -20,7 +22,7 @@ limit_req_zone ${prefix}_listing zone={prefix}_propfind:1m rate=2r/s;
     listen 80;
     listen [::]:80;
     server_name {domain};
-    if ($host != {domain}) {{ return 444; }}
+    {guard}if ($host != {domain}) {{ return 444; }}
     access_log off;
     error_log /dev/null;
     location ^~ /.well-known/acme-challenge/ {{ root /var/www/certbot; try_files $uri =404; }}
@@ -80,11 +82,11 @@ limit_req_zone ${prefix}_listing zone={prefix}_propfind:1m rate=2r/s;
 """
         locations += f"    location {location} {{\n        {policy}\n    }}\n"
     locations += "    location @external_redirect_denied { return 502; }\n"
-    return limits + http + f"""server {{
+    return geo + limits + http + f"""server {{
     listen 443 ssl;
     listen [::]:443 ssl;
     server_name {domain};
-    if ($host != {domain}) {{ return 444; }}
+    {guard}if ($host != {domain}) {{ return 444; }}
     # Run before location selection: limit_except does not inherit location
     # rewrite directives, so a location-level return would be skipped there.
     if ($request_method !~ ^(GET|HEAD|OPTIONS|PROPFIND)$) {{ return 405; }}

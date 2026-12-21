@@ -15,6 +15,7 @@ const server=http.createServer(async(req,res)=>{
   let pathname;
   try{pathname=decodeURIComponent(new URL(req.url,'http://127.0.0.1').pathname);}catch{res.writeHead(400);res.end('Bad request');return;}
   if(pathname.includes('\0')||pathname.includes('\\')){res.writeHead(400);res.end();return;}
+  if(/^\/+_(worker\.js|routes\.json)$/i.test(pathname)){res.writeHead(404);res.end();return;}
   let target=resolve(root,'.'+pathname);
   if(target!==resolve(root)&&!target.startsWith(resolve(root)+sep)){res.writeHead(403);res.end();return;}
   try{

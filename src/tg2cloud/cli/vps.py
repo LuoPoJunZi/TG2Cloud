@@ -142,6 +142,9 @@ def main(argv: list[str] | None = None, *, friendly: bool | None = None) -> int:
                 log("TG2CLOUD_CLI_RESULT=CANCELLED；未执行安装/升级/HTTPS变更")
                 return 0
             with runtime.lifecycle_lock() if manage_runtime else nullcontext():
+                for plan, _ in actionable:
+                    if plan.action == "upgrade" and not plan.configure_https:
+                        plan.manager.recheck_upgrade_nat(plan.domain)
                 if manage_runtime:
                     log.cli = runtime.install_release(source, release, log)
                 for plan, baseline in actionable:

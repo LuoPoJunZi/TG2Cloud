@@ -52,6 +52,19 @@ class ManagementPagesTests(unittest.TestCase):
         self.assertNotIn("running / healthy", self.text())
         self.assertEqual(self.session.run.call_count, 2)
 
+    def test_nat_summary_waits_for_explicit_https_check(self):
+        self.proxy.read_state.return_value = {"domains": {"clouddrive2": {"domain": "manage.example.test"}}}
+        pending = ProxyReport("manage.example.test", "nat_pending", "待确认", ())
+        healthy = ProxyReport("manage.example.test", "healthy", "已核对", ())
+        self.proxy.status.side_effect = [pending, healthy]
+        self.ui.ask.return_value = "1"
+        self.manager.entry(self.instance)
+        self.assertIn("公网 IP 待确认", self.text())
+        self.assertIn("入口检查：本机通过", self.text())
+        self.assertNotIn("未通过项目", self.text())
+        self.proxy.status.assert_called_with(interactive=True)
+        self.proxy.configure.assert_not_called()
+
     def test_unknown_container_response_does_not_become_healthy_or_leak_raw_output(self):
         self.session.run.return_value = (1, "PRIVATE_FIXTURE_PASSWORD")
         self.manager.status(self.instance)

@@ -1,5 +1,9 @@
 # 更新日志
 
+## TG2Cloud v1.7.5
+
+待发布。修复公网 NAT 复用外部 Nginx 时的升级预检，区分待确认地址与 HTTPS 故障。新增站点访问限制、出站检查和维护政策。沿用 schema 3，增加 v1.7.4 双网关升级基线。见[本版记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/docs/development/V175-ACCEPTANCE.md)与[完整更新记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/CHANGELOG.md)。
+
 ## TG2Cloud v1.7.4
 
 2026-12-21，[v1.7.4 正式版](https://github.com/LuoPoJunZi/TG2Cloud/releases/tag/v1.7.4)已发布，源码、双架构镜像与两套 Compose 包已核验。删除监听来源时可以保留任务或取消尚未开始的排队任务。新增已删除来源队列管理，减少来源失权和 Telegram 限流时的重复调度，改进 WebDAV 诊断、失败副本提示与 HTTPS 安装。沿用 schema 3，增加 v1.7.3 双网关升级基线。见[本版记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/docs/development/V174-ACCEPTANCE.md)与[完整更新记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/CHANGELOG.md)。
@@ -10,7 +14,7 @@
 
 ## TG2Cloud v1.7.2
 
-2026-12-19，[v1.7.2 正式版](https://github.com/LuoPoJunZi/TG2Cloud/releases/tag/v1.7.2)已发布，源码、双架构镜像与两套 Compose 包已核验。监听队列满时减少重复请求并保留进度。运行诊断新增手动暂停与恢复记录、长时间无传输提示、并发试探结果和排队时间估算。任务详情可查询自动重试安排。沿用 schema 3，增加 v1.7.1 双网关升级基线。见[本版记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/docs/development/V172-ACCEPTANCE.md)与[完整更新记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/CHANGELOG.md)。
+2026-12-19，[v1.7.2 正式版](https://github.com/LuoPoJunZi/TG2Cloud/releases/tag/v1.7.2)已发布，源码、双架构镜像与两套 Compose 包已核验。监听队列满时减少重复请求并保留进度。运行诊断新增手动暂停与恢复记录、长时间无传输提示、并发试探结果和排队时间估算。任务详情可查询自动重试安排。沿用 schema 3，增加 v1.7.1 双网关升级基线。见[本版记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/c18a8cd53711bdf6e8d8dd4ef4e71075e6ac038a/docs/development/V172-ACCEPTANCE.md)与[完整更新记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/CHANGELOG.md)。
 
 ## TG2Cloud v1.7.1
 
@@ -130,12 +134,13 @@
 
 v1.4.3 新增可选分类、管理员通知、家庭成员配额和白名单诊断报告。分类／通知默认关闭，成员默认不限额；涉及业务 schema 2，升级前备份。见[转存](/usage/first-transfer/)、[个人配额](/usage/commands/)、[维护](/operations/maintenance/)和[备份](/operations/backup/)。
 
-这里记录 TG2Cloud **全部历史版本**做了什么，而非仅列出目前还能下载的 Release。v1.0.0 至 v1.7.4 共 55 个版本，逐版说明如下；更细的修复与兼容记录见[仓库完整更新记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/CHANGELOG.md)。
+这里记录 TG2Cloud **全部历史版本**做了什么，而非仅列出目前还能下载的 Release。v1.0.0 至 v1.7.5 共 56 个版本，逐版说明如下；更细的修复与兼容记录见[仓库完整更新记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/CHANGELOG.md)。
 
 GitHub Releases 在完整正式发布后保留最近三个正式稳定版及其官方下载附件；主分支详细验收同样保留最近三个正式稳定版，更早版本保留历史变更说明、Git Tag 与镜像，其详细验收通过固定历史提交链接查阅。下面的测试结论按当时版本理解，不表示今日仍能下载，也不替代当前环境验收。当前安装与下载见[下载与校验](/download/)。
 
 | 版本 | 这一版主要做了什么 |
 | --- | --- |
+| [v1.7.5](#tg2cloud-v1-7-5) | 公网 NAT 升级、访问策略与许可范围 |
 | [v1.7.4](#tg2cloud-v1-7-4) | 已删除来源积压管理、限流调度与 HTTPS 安装修复 |
 | [v1.7.3](#tg2cloud-v1-7-3) | 扩大监听接收队列，优化限流恢复和容量诊断。 |
 | [v1.7.2](#tg2cloud-v1-7-2) | 满队列轮询保护、调度记录与自动重试诊断。 |

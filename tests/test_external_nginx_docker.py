@@ -100,7 +100,7 @@ class ExternalNginxDockerTests(unittest.TestCase):
         self.before = self.run_docker("inspect", "--format", "{{.Id}}", self.frontend).strip()
         self.assertEqual(self.request("http://original.example.test/"), "original site")
 
-    def request(self, url, *, code=False, credentials=None, peer=False):
+    def request(self, url, *, code=False, credentials=None, peer=False, agent=""):
         # Use the existing image as a short-lived network client. No host port,
         # Docker Socket, credentials or certificate-verification bypass.
         hostname = url.split("/")[2]
@@ -114,7 +114,9 @@ class ExternalNginxDockerTests(unittest.TestCase):
                   "C=http.client.HTTPSConnection if secure else http.client.HTTPConnection; "
                   "c=C(host,443 if secure else 80,timeout=8,**({'context':context} if secure else {})); "
                   "c.connect();fingerprint=hashlib.sha256(c.sock.getpeercert(binary_form=True)).hexdigest() if secure else ''; "
-                  "c.request('GET',path,headers=({'Authorization':sys.argv[5]} if sys.argv[5] else {}));r=c.getresponse(); "
+                  "headers={'Authorization':sys.argv[5]} if sys.argv[5] else {}; "
+                  "headers.update({'User-Agent':sys.argv[6]} if sys.argv[6] else {}); "
+                  "c.request('GET',path,headers=headers);r=c.getresponse(); "
                   "print(fingerprint if sys.argv[4]=='peer' else str(r.status) if sys.argv[4]=='code' else r.read().decode(),end='')")
         # A per-client host alias uses the current frontend IP; the production
         # upstream still uses variable Docker DNS and its stable gateway alias.
@@ -122,7 +124,7 @@ class ExternalNginxDockerTests(unittest.TestCase):
         return self.run_docker("run", "--rm", "--network", self.key, "--add-host", hostname + ":" + ip,
             "--mount", f"type=bind,src={self.root},dst=/test,readonly", "--entrypoint", "python", CERTBOT_IMAGE,
             "-c", python, hostname, "1" if url.startswith("https:") else "0", "/" + url.split("/", 3)[3],
-            "peer" if peer else "code" if code else "body", authorization)
+            "peer" if peer else "code" if code else "body", authorization, agent)
 
     def reload(self):
         self.run_docker("exec", self.frontend, "nginx", "-t")
@@ -237,6 +239,9 @@ class ExternalNginxDockerTests(unittest.TestCase):
         time.sleep(0.5)
         self.assertEqual(self.request("https://cloud.example.test/"), "CloudDrive test backend")
         self.assertEqual(self.request("https://cloud.example.test/dav/", code=True), "403")
+        self.assertEqual(self.request("https://cloud.example.test/", code=True, agent="ClaudeBot/1.0"), "403")
+        self.assertEqual(self.request("http://cloud.example.test/", code=True, agent="Claude-Agent"), "403")
+        self.assertEqual(self.request("http://original.example.test/", agent="Claude-Agent"), "original site")
         self.assertEqual(self.request("http://original.example.test/"), "original site")
         path.write_text("invalid nginx directive;\n")
         failure = subprocess.run(["docker", "exec", self.frontend, "nginx", "-t"], capture_output=True, timeout=30, check=False)

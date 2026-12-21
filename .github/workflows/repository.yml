@@ -29,6 +29,12 @@ jobs:
         with:
           python-version: "3.13"
 
+      - name: Enforce project egress and dependency policy
+        run: |
+          python -I -B security/check.py
+          python -B security/generate.py
+          python -B -m unittest discover -s security -p 'test_*.py'
+
       - name: Check public files, build inputs and document index
         run: python -B .github/scripts/check_repository.py
 

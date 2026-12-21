@@ -203,4 +203,6 @@ def main(argv=None, *, session=None, ui=None, log=None):
 
 
 if __name__ == "__main__":
+    from tg2cloud import install_network_policy
+    install_network_policy()
     raise SystemExit(main())

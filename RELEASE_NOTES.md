@@ -1,14 +1,13 @@
-## TG2Cloud v1.7.4
+## TG2Cloud v1.7.5
 
-删除监听来源时可以保留任务或取消尚未开始的排队任务。新增已删除来源队列管理，减少来源失权和 Telegram 限流时的重复调度，改进 WebDAV 诊断、失败副本提示与 HTTPS 安装。
+修复公网 NAT 复用外部 Nginx 时的升级预检，区分待确认地址与 HTTPS 故障。新增站点访问限制、出站检查和维护政策。
 
 ## 主要变化
 
-- 在「监听管理 → 监听队列」按已删除来源核对积压。取消前重新检查任务状态，保留已启动或回队任务和已有文件。
-- 来源明确失权时，同来源已到调度时间的排队任务延后 30 分钟。单窗口优先调度小文件，同时保留老任务轮次。
-- 排队满 24 小时显示提醒，运行诊断区分历史认证错误与当前探测状态，失败保留列表显示原因。
-- 公网 IP 与端口合并确认，修正外部 Nginx 归属提示、验证目录权限及重载后检查时序。
+- 复用外部 Docker Nginx 的公网 NAT 实例可以在升级向导中确认公网 IP。通过检查后保留现有域名与证书。旧管理工具遇到此问题时，请通过在线一键脚本升级。
+- 新生成的管理入口、外部 WebDAV 和文档站增加访问规则。已有反代需单独核对生效状态。
+- 增加项目进程出站检查及 CI 依赖审核。TG115 与既有 MIT 授权保留，有权授权的原创新增部分适用 MITNC-1.0，详见[许可范围](https://github.com/LuoPoJunZi/TG2Cloud/blob/v1.7.5/LICENSE)。
 
 ## 升级与验收
 
-沿用 schema 3，增加 v1.7.3 双网关升级基线。按原部署方式升级，升级前备份配置、数据库、Session 和网关数据。回退时恢复旧程序及配套备份。真实 VPS、Telegram 实号和两种网关实际转存尚待验收。见[发布记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/docs/development/V174-ACCEPTANCE.md)。
+沿用 schema 3，增加 v1.7.4 双网关升级基线。先备份配置、数据库、Session 与网关数据，按原部署方式升级，回退使用旧程序和配套备份。真实用户 VPS、Telegram 实号、ACME 和双网关实际转存尚未执行。见[发布记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/docs/development/V175-ACCEPTANCE.md)。
