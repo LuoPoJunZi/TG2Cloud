@@ -2,7 +2,7 @@
 
 ## TG2Cloud v1.7.6
 
-待发布。新增按用户保存的转存通知设置。默认开启手动成功通知，关闭监听成功通知和定时汇总。失败提醒和已有回执更新保留。沿用 schema 3，增加 v1.7.5 双网关升级基线。见[本版记录](docs/development/V176-ACCEPTANCE.md)。
+2026-12-22，[v1.7.6 正式版](https://github.com/LuoPoJunZi/TG2Cloud/releases/tag/v1.7.6)已发布，源码、双架构镜像与两套 Compose 包已核验。新增按用户保存的转存通知设置。默认开启手动成功通知，关闭监听成功通知和定时汇总。失败提醒和已有回执更新保留。沿用 schema 3，增加 v1.7.5 双网关升级基线。见[本版记录](docs/development/V176-ACCEPTANCE.md)。
 
 ## TG2Cloud v1.7.5
 

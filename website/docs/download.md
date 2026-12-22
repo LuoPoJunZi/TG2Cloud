@@ -1,8 +1,6 @@
 # 安装、下载与校验
 
-**TG2Cloud v1.7.6** 待发布，见[发布准备](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/docs/development/V176-ACCEPTANCE.md)。
-
-当前稳定版为 **TG2Cloud v1.7.5**，核对日期为 2026-12-21。下载见[正式版 Release](https://github.com/LuoPoJunZi/TG2Cloud/releases/tag/v1.7.5)。真实 VPS 验收范围见[本版记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/docs/development/V175-ACCEPTANCE.md)。
+当前稳定版为 **TG2Cloud v1.7.6**，核对日期为 2026-12-22。下载见[正式版 Release](https://github.com/LuoPoJunZi/TG2Cloud/releases/tag/v1.7.6)。真实 VPS 验收范围见[本版记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/docs/development/V176-ACCEPTANCE.md)。
 
 业务部署只使用正式稳定源码，部署平台为 Linux。已有外部 WebDAV 工具须在主菜单 11 的子菜单选择 9 升级维护组件，才会使用新向导。
 
@@ -79,8 +77,8 @@ tg2cloud uninstall --edition all --check
 
 | 文件 | 用途 |
 | --- | --- |
-| [TG2Cloud-v1.7.5-source.tar.gz](https://github.com/LuoPoJunZi/TG2Cloud/releases/download/v1.7.5/TG2Cloud-v1.7.5-source.tar.gz) | 同标签源码，包含两 Edition 运行资源 |
-| [SHA256SUMS.txt](https://github.com/LuoPoJunZi/TG2Cloud/releases/download/v1.7.5/SHA256SUMS.txt) | 对应该次 Actions 源码包的校验清单 |
+| [TG2Cloud-v1.7.6-source.tar.gz](https://github.com/LuoPoJunZi/TG2Cloud/releases/download/v1.7.6/TG2Cloud-v1.7.6-source.tar.gz) | 同标签源码，包含两 Edition 运行资源 |
+| [SHA256SUMS.txt](https://github.com/LuoPoJunZi/TG2Cloud/releases/download/v1.7.6/SHA256SUMS.txt) | 对应该次 Actions 源码包的校验清单 |
 
 将两个文件保存到同一目录，在 Linux 中执行：
 
@@ -88,9 +86,9 @@ tg2cloud uninstall --edition all --check
 sha256sum -c SHA256SUMS.txt
 ```
 
-v1.7.5 源码包的 SHA256 为 `c8870db27621312260ad10bd5e00297b5d9598cc593ab52dc6f0322cc751c7b2`。校验不一致时停止，不混用其他版本的清单。校验和不是数字签名。
+v1.7.6 源码包的 SHA256 为 `d6e792c7c8bf814b43f0d5af36472c04fade1ba1fcf3bbeb6356d33d7a6ad54f`。校验不一致时停止，不混用其他版本的清单。校验和不是数字签名。
 
-[本版 Release](https://github.com/LuoPoJunZi/TG2Cloud/releases/tag/v1.7.5) · [最新 Release](https://github.com/LuoPoJunZi/TG2Cloud/releases/latest) · [全部 Releases](https://github.com/LuoPoJunZi/TG2Cloud/releases)
+[本版 Release](https://github.com/LuoPoJunZi/TG2Cloud/releases/tag/v1.7.6) · [最新 Release](https://github.com/LuoPoJunZi/TG2Cloud/releases/latest) · [全部 Releases](https://github.com/LuoPoJunZi/TG2Cloud/releases)
 
 ### 在线入口与源码资产的区别
 
@@ -100,6 +98,6 @@ v1.7.5 源码包的 SHA256 为 `c8870db27621312260ad10bd5e00297b5d9598cc593ab52d
 
 ## 发布与验收范围
 
-源码、镜像和两版 Compose 部署包须使用同一版本；Compose 下载和摘要核对见[完整教程](/deploy/compose/)。GitHub Releases 的三版自动清理默认仅预览；完整版本事实见[更新日志](/changelog/)，当前资产和实机验收范围见[发布记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/docs/development/V175-ACCEPTANCE.md)。
+源码、镜像和两版 Compose 部署包须使用同一版本；Compose 下载和摘要核对见[完整教程](/deploy/compose/)。GitHub Releases 的三版自动清理默认仅预览；完整版本事实见[更新日志](/changelog/)，当前资产和实机验收范围见[发布记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/docs/development/V176-ACCEPTANCE.md)。
 
 发布及校验成功不等于真实 VPS、Telegram、DNS／ACME 或网盘转存已验收。测试结论按实际版本和范围理解，不提供 EXE 下载和桌面构建步骤。
