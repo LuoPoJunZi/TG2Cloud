@@ -4,6 +4,8 @@
 
 ## 发布验证
 
+提交 A ec550dbe94960a3b2adc4f716cdcd5b21b7faf67 通过 [docs](https://github.com/LuoPoJunZi/TG2Cloud/actions/runs/50970153436)、[website-docs](https://github.com/LuoPoJunZi/TG2Cloud/actions/runs/50970148793)、[repository](https://github.com/LuoPoJunZi/TG2Cloud/actions/runs/50970144247)、[vps-installer](https://github.com/LuoPoJunZi/TG2Cloud/actions/runs/50970138059)、[tests](https://github.com/LuoPoJunZi/TG2Cloud/actions/runs/50970132017)。公网与内网安装入口均固定到此提交，82 个辅助文件已逐一核对。
+
 本地全量 1,957 项，1,926 通过、31 条件跳过。安全策略 11 项、网站 47 项、Ruff、编译、Bandit、ShellCheck 和安装清单检查通过。
 
 待发布。同标签原生双架构检查待执行。当前未生成发布文件，不填写虚构摘要。待核对 SHA256 清单及以下文件。
