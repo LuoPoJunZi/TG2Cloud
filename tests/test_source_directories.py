@@ -474,7 +474,7 @@ class SourceDirectoryTests(unittest.IsolatedAsyncioTestCase):
                     ["切换确认模式", "命名设置"],
                     ["待确认列表", "修正记录"],
                     ["目录别名管理", "失败保留管理"],
-                    ["返回系统状态"],
+                    ["通知设置", "返回系统状态"],
                 ],
             )
             self.source()

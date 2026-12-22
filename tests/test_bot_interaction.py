@@ -756,6 +756,75 @@ class BotMenuTests(unittest.IsolatedAsyncioTestCase):
         self.bot.client.send_message.assert_awaited_once()
         self.assertIn("取消 1 · 重复跳过 1", self.bot.client.send_message.return_value.edit.await_args.args[0])
 
+    async def test_notice_settings_and_silent_history(self):
+        from tg2cloud.telegram import notices
+        self.bot.client = NS(send_message=AsyncMock())
+        await self.click(b"menu:transfer")
+        await self.click("通知设置")
+        self.assertEqual(self.labels(), ["手动成功：开", "监听成功：关", "定时汇总：关", "恢复默认", "返回转存设置"])
+        manual = self.task(1, "completed")["id"]
+        await notices.deliver(self.bot, self.admin, manual, "ok")
+        self.bot.client.send_message.assert_awaited_once()
+        self.bot.client.send_message.reset_mock()
+        await self.click("手动成功：开")
+        receipt = self.bot._receipts[self.admin, manual]
+        receipt.message = NS(edit=AsyncMock(side_effect=RuntimeError))
+        await notices.deliver(self.bot, self.admin, manual, "ok")
+        self.bot.client.send_message.assert_not_awaited()
+        await self.click("定时汇总：关")
+        await self.click("每6小时")
+        self.assertEqual(planning.store(self.bot).notice_options(self.admin)["hours"], 6)
+        await self.click("恢复默认")
+        self.assertIn("手动成功：开", self.labels())
+        self.assertIn("定时汇总：关", self.labels())
+        await self.click("返回转存设置")
+        await self.click("返回系统状态")
+        self.assertNotIn("通知设置", self.labels())
+        tid = self.watched(self.source(1), 2)
+        self.db.update(tid, state="waiting_upload")
+        await notices.deliver(self.bot, self.admin, tid, "downloaded")
+        self.bot.client.send_message.assert_not_awaited()
+        self.db.update(tid, state="completed")
+        await notices.deliver(self.bot, self.admin, tid, "done")
+        self.bot.client.send_message.assert_not_awaited()
+        await self.click(b"queue:1")
+        await self.click("筛选任务")
+        await self.click("转存完成")
+        self.assertIn(f"查看 #{tid}", self.labels())
+        failed = self.watched(self.repo.source(self.admin, 1), 3)
+        self.db.update(failed, state="download_failed")
+        await notices.deliver(self.bot, self.admin, failed, "failed")
+        self.bot.client.send_message.assert_awaited_once()
+
+    async def test_digests_are_private_and_restart_safe(self):
+        from tg2cloud.telegram import notices
+        send = AsyncMock()
+        self.bot.client = NS(send_message=send)
+        self.task(1, "completed")
+        self.repo.set_notice(self.admin, "hours", 1)
+        start = self.repo.notice_options(self.admin)["since"]
+        self.task(2, "download_failed")
+        self.db.update(2, state="completed")
+        self.db.update(2, state="confirmed")
+        self.task(3, "download_failed")
+        self.db.update(self.watched(self.source(1), 4), state="completed")
+        other, _ = self.db.create_task(chat_id=987, sender_id=987, message_id=9, file_name="private.bin", file_size=9)
+        self.db.update(other["id"], state="completed")
+        await notices.send_digests(self.bot, start + 3599)
+        send.assert_not_awaited()
+        await notices.send_digests(self.bot, start + 3600)
+        self.assertIn("成功 2 · 失败 1", send.await_args.args[1])
+        self.assertIn("手动成功 1 · 监听成功 1", send.await_args.args[1])
+        await notices.send_digests(self.bot, start + 7200)
+        send.assert_awaited_once()
+        self.task(6, "completed")
+        send.side_effect = RuntimeError
+        await notices.send_digests(self.bot, start + 10800)
+        send.side_effect = None
+        await notices.send_digests(self.bot, start + 10860)
+        self.assertEqual(send.await_count, 3)
+        self.assertIn("成功 1 · 失败 0", send.await_args.args[1])
+
     async def test_listener_media_group_summary_uses_persisted_task_ids(self):
         from tg2cloud.telegram import notices
         src = self.source(1)
@@ -771,6 +840,11 @@ class BotMenuTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.bot._receipts[self.admin, 1].ids, [1, 2])
         self.db.update(1, state="completed")
         self.db.update(2, state="completed")
+        await notices.deliver(self.bot, self.admin, 2, "done")
+        self.bot.client.send_message.assert_not_awaited()
+        await self.click(b"menu:transfer")
+        await self.click("通知设置")
+        await self.click("监听成功：关")
         await notices.deliver(self.bot, self.admin, 2, "done")
         self.assertIn("成功 2", self.bot.client.send_message.await_args.args[1])
 

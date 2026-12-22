@@ -42,6 +42,32 @@ class FamilyTests(unittest.IsolatedAsyncioTestCase):
         self.db.update(task["id"], state=state)
         return self.db.get(task["id"])
 
+    async def test_private_notices_reopen_and_revocation(self):
+        from tg2cloud.telegram import notices, planning
+        self.grant(name="家人")
+        repo = planning.store(self.service)
+        with self.assertRaises(PermissionError):
+            repo.set_notice(123, "listener", True)
+        repo.set_notice(123, "manual", False)
+        repo.set_notice(123, "hours", 1)
+        self.assertTrue(repo.notice_options(self.admin)["manual"])
+        self.task(123, state="completed")
+        self.task(self.admin, message=2, state="completed")
+        reopened = TaskDB(self.path)
+        self.addCleanup(reopened.close)
+        self.service.db = reopened
+        prefs = planning.store(self.service).notice_options(123)
+        self.assertFalse(prefs["manual"])
+        await notices.send_digests(self.service, prefs["since"] + 3600)
+        send = self.service.client.send_message
+        self.assertEqual(send.await_args.args[0], 123)
+        self.assertIn("成功 1", send.await_args.args[1])
+        self.assertNotIn("监听", send.await_args.args[1])
+        self.task(123, message=3, state="completed")
+        self.grant("disable")
+        await notices.send_digests(self.service, prefs["since"] + 7200)
+        send.assert_awaited_once()
+
     def test_grants_no_ddl_preserve_tasks_and_immutable_admin(self):
         task = self.task(self.admin)
         before = self.db._conn.execute("SELECT sql FROM sqlite_master ORDER BY name").fetchall()

@@ -13,7 +13,7 @@
 
 一键脚本与 Compose 是不同部署方式，已有实例按原方式升级，不能相互覆盖或接管。
 
-教程按当前功能组织；历史版本改动集中在[完整版本记录](../CHANGELOG.md)。当前发布、验证与兼容范围见[本版记录](development/V173-ACCEPTANCE.md)，两种部署按原方式升级。
+教程按当前功能组织；历史版本改动集中在[完整版本记录](../CHANGELOG.md)。当前发布、验证与兼容范围见[本版记录](development/V175-ACCEPTANCE.md)，两种部署按原方式升级。
 
 ## 遇到问题从哪里查
 
@@ -46,9 +46,9 @@
 
 ## 开发与发布
 
+- [v1.7.6 发布准备](development/V176-ACCEPTANCE.md) · 转存通知与定时汇总。
 - [v1.7.5 发布与兼容记录](development/V175-ACCEPTANCE.md) · 公网 NAT 升级与访问策略。
 - [v1.7.4 发布与兼容记录](development/V174-ACCEPTANCE.md) · 监听积压处理与 HTTPS 安装。
-- [v1.7.3 发布与兼容记录](development/V173-ACCEPTANCE.md) · 监听积压管理、限流恢复与吞吐统计。
 
 - [贡献指南](../.github/CONTRIBUTING.md)
 - [仓库结构与维护规范](development/REPOSITORY.md)

@@ -85,6 +85,72 @@ class Plans:
                     self.c.execute("RELEASE plan_operation")
                 raise
 
+    def notice_options(self, actor):
+        with self.db._lock:
+            self.authorize(actor)
+            row = self.c.execute("SELECT value FROM service_meta WHERE key=?", (f"notice:{actor}",)).fetchone()
+            return json.loads(row[0]) if row else {
+                "manual": True, "listener": False, "hours": 0, "since": 0, "cursor": 0,
+            }
+
+    def _save_notices(self, actor, options):
+        self.c.execute("INSERT OR REPLACE INTO service_meta(key,value) VALUES(?,?)",
+                       (f"notice:{actor}", json.dumps(options)))
+
+    def set_notice(self, actor, key, value=None):
+        with self.transaction(actor):
+            if key == "listener" and actor != self.admin:
+                raise PermissionError("监听通知仅限管理员")
+            if key == "reset":
+                self.c.execute("DELETE FROM service_meta WHERE key=?", (f"notice:{actor}",))
+                return
+            options = self.notice_options(actor)
+            if key in {"manual", "listener"} and type(value) is bool:
+                options[key] = value
+            elif key == "hours" and type(value) is int and value in (0, 1, 6, 24):
+                if value == options[key]:
+                    return
+                options.update(hours=value, since=time.time(), cursor=self._event_cursor())
+            else:
+                raise ValueError("通知选项无效")
+            self._save_notices(actor, options)
+
+    def _event_cursor(self):
+        return self.c.execute("SELECT COALESCE(MAX(id),0) FROM task_events").fetchone()[0]
+
+    def notice_users(self):
+        with self.db._lock:
+            return [int(row[0].split(":")[1]) for row in
+                    self.c.execute("SELECT key FROM service_meta WHERE key GLOB 'notice:*'")]
+
+    def digest(self, actor, now):
+        """Count terminal tasks once, ignoring retries and subsequent user confirmations."""
+        with self.db._lock:
+            options = self.notice_options(actor)
+            if not options["hours"] or now < options["since"] + options["hours"] * 3600:
+                return None
+            end = self._event_cursor()
+            totals = self.c.execute("""
+                SELECT COUNT(*) FILTER (WHERE state='completed' AND identity='bot'),
+                       COUNT(*) FILTER (WHERE state='completed' AND identity!='bot'),
+                       COUNT(*) FILTER (WHERE state!='completed'),
+                       COALESCE(SUM(size) FILTER (WHERE state='completed'),0)
+                FROM (
+                    SELECT DISTINCT t.id,e.new_state AS state,t.read_identity AS identity,t.file_size AS size
+                    FROM task_events e JOIN tasks t ON t.id=e.task_id
+                    WHERE e.id>? AND e.id<=? AND t.sender_id=?
+                      AND e.new_state IN ('completed','download_failed','verification_failed_retained','upload_failed_retained')
+                      AND (t.state=e.new_state OR (e.new_state='completed' AND t.state='confirmed'))
+                )""", (options["cursor"], end, actor)).fetchone()
+            return options, end, tuple(totals)
+
+    def finish_digest(self, actor, previous, end, now):
+        with self.transaction(actor):
+            options = self.notice_options(actor)
+            if all(options[k] == previous[k] for k in ("hours", "since", "cursor")):
+                options.update(since=now, cursor=end)
+                self._save_notices(actor, options)
+
     def preferences(self, actor, updates=None):
         with self.transaction(actor):
             row = self.c.execute(

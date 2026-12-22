@@ -1,6 +1,6 @@
 # 资料来源与验证边界
 
-本文对应源码 **v1.7.5**。当前正式版为 [v1.7.5](https://github.com/LuoPoJunZi/TG2Cloud/releases/tag/v1.7.5)，核对日期为 **2026 年 12 月 21 日**。
+本文对应源码 **v1.7.6**（待发布）。当前正式版为 [v1.7.5](https://github.com/LuoPoJunZi/TG2Cloud/releases/tag/v1.7.5)，核对日期为 **2026 年 12 月 22 日**。
 
 ## 主要来源
 

@@ -348,7 +348,8 @@ async def settings(owner, event, notice=""):
             token_button(owner, actor, "目录别名管理", ("aliases",)),
             token_button(owner, actor, "失败保留管理", ("retention", "home")),
         ])
-    rows.append([Button.inline("返回系统状态", data=b"menu:home")])
+    rows.append([token_button(owner, actor, "通知设置", ("notice",)),
+                 Button.inline("返回系统状态", data=b"menu:home")])
     await output(
         event,
         (notice + "\n\n" if notice else "") + "转存设置\n确认模式："
@@ -640,7 +641,10 @@ async def _dispatch(owner, event, actor, command):
             owner.listener.require_admin(actor)
         if action in {"listen", "settings", "source", "pending", "view"}:
             interactions(owner).pop(actor, None)
-        if action == "task-filter":
+        if action == "notice":
+            from tg2cloud.telegram import notices
+            await notices.settings(owner, event, actor, *args)
+        elif action == "task-filter":
             await task_filter(owner, event, actor, *args)
         elif action == "check-staging":
             await check_staging(owner, event, actor, *args)
