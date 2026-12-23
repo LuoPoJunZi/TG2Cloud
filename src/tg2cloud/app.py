@@ -41,10 +41,12 @@ class TransferService(TaskService, TelegramHandlers, CommandHandlers, TaskViews)
         me = await self.client.get_me()
         self.log.info("Telegram Bot 已登录：@%s", me.username)
         await self._register_bot_menu()
+        from tg2cloud.monitoring.gateway import run as gateway_guard
         from tg2cloud.monitoring.notifications import run as notifications
         from tg2cloud.telegram.notices import digest_loop
         from tg2cloud.transfer.retention import run as maintain_retained
         self._background = [
+            asyncio.create_task(gateway_guard(self), name="gateway-guard"),
             asyncio.create_task(maintain_retained(self), name="retained-cleanup"),
             asyncio.create_task(self.listener.run(), name="optional-listener"),
             asyncio.create_task(notifications(self), name="optional-notifications"),

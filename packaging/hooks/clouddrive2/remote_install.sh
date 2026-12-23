@@ -387,6 +387,19 @@ RELEASE_STAGE="$(mktemp -d /opt/tg2cloud-clouddrive2-release-XXXXXXXX)"
 CANDIDATE_TAG="tg2cloud-clouddrive2-candidate:$(date +%s)-$$"
 log "在隔离目录预检新程序和配置"
 cp -a "$SOURCE_DIR/." "$RELEASE_STAGE/"
+# Run the target release's renderer even when upgrading through an older CLI.
+python3 -I -B - "$RELEASE_STAGE" "$INSTALL_DIR" <<'PY'
+import sys
+from pathlib import Path
+
+stage, root = map(Path, sys.argv[1:])
+sys.path.insert(0, str(stage / "app"))
+from tg2cloud.deployment.payload import check_monitor_paths, monitor_compose
+
+check_monitor_paths(root)
+compose = stage / "docker-compose.yml"
+compose.write_text(monitor_compose(compose.read_text(encoding="utf-8")), encoding="utf-8", newline="\n")
+PY
 install -m 600 "$CONFIG_FILE" "$RELEASE_STAGE/.env"
 # Accept configuration produced by older Windows deployers as well.
 sed -i 's/\r$//' "$RELEASE_STAGE/.env"

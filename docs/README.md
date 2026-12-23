@@ -46,9 +46,9 @@
 
 ## 开发与发布
 
+- [v1.7.7 发布准备](development/V177-ACCEPTANCE.md) · 网关保护与暂停告警。
 - [v1.7.6 发布与兼容记录](development/V176-ACCEPTANCE.md) · 转存通知与定时汇总。
 - [v1.7.5 发布与兼容记录](development/V175-ACCEPTANCE.md) · 公网 NAT 升级与访问策略。
-- [v1.7.4 发布与兼容记录](development/V174-ACCEPTANCE.md) · 监听积压处理与 HTTPS 安装。
 
 - [贡献指南](../.github/CONTRIBUTING.md)
 - [仓库结构与维护规范](development/REPOSITORY.md)

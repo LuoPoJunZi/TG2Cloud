@@ -158,7 +158,7 @@ def recommendations(checks: dict, failures: dict, configuration: str, containers
     if checks.get("capacity") == "failed":
         tips.append("下载资源不足：核对可用内存、容器内存上限、暂存额度与文件系统可用空间；不降低保护阈值或删除失败保留文件。")
     if checks.get("queue") == "paused":
-        tips.append("调度已手动暂停：确认暂停原因解决后再恢复；诊断不会自动恢复调度。")
+        tips.append("调度已暂停：请用 /doctor 核对手动暂停或网关保护原因，解决后再恢复；诊断不会自动恢复调度。")
     if checks.get("queue") == "failed":
         tips.append("队列存在无进度下载：查看进度健康与回收状态；旧协程退出后才会按次数限制重试，不重复启动同一任务或删除 Session。")
     if failures.get("remote_conflict", 0):

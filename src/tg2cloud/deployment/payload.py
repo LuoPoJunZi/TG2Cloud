@@ -8,6 +8,23 @@ from tg2cloud.deployment.compatibility import legacy_payload
 from tg2cloud.deployment.fingerprints import source_files
 from tg2cloud.deployment.profiles import ProductProfile
 
+MONITOR_MARKER = "      # gateway-monitor: read-only"
+MONITOR_BINDS = {"/gateway-temp": "clouddrive/config/temp", "/gateway-log": "clouddrive/config/log"}
+
+
+def monitor_compose(text: str) -> str:
+    # The distributed base file must still pass the previous Compose manager's
+    # exact four-mount validation during an in-place upgrade.
+    binds = "\n".join(f"      - ./{path}:{target}:ro" for target, path in MONITOR_BINDS.items())
+    return text.replace(MONITOR_MARKER, binds)
+
+
+def check_monitor_paths(root: Path) -> None:
+    for relative in MONITOR_BINDS.values():
+        path = root / relative
+        if path.resolve() != path.absolute() or path.is_symlink() or (path.exists() and not path.is_dir()):
+            raise ValueError("网关监测目录经过链接或不是目录；停止")
+
 
 def payload_sources(root: Path, product: ProductProfile, *, strict: bool = True) -> dict[str, Path]:
     if root.is_symlink() or root.absolute() != root.resolve():

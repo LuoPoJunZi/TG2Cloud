@@ -9,6 +9,17 @@
 
 ## 适用范围
 
+### CloudDrive2 网关保护
+
+新安装在执行 setup 时启用监测。使用旧版独立 Compose 工具升级到含此功能的部署包后，若 `/doctor` 显示网关缓存和上传日志未采集，在当前实例目录执行以下两步。请先暂停调度并等待活动任务结束，第二步会重建 Bot 容器。升级后已采集的实例无需重复操作。
+
+```bash
+bash manage.sh gateway-monitor
+docker compose up -d --no-deps tg2cloud-clouddrive2-bot
+```
+
+只读挂载本实例的 `clouddrive/config/temp` 和 `clouddrive/config/log`。Bot 统计缓存占用和新增上传错误，不挂载 Docker 套接字或整个网关配置目录。若仍显示未采集，检查目录和文件权限，不要把网关配置目录开放给所有用户。OpenList 仅按上传任务结果监测。详见[网关保护](/usage/status/#网关保护)。
+
 ### Compose 会帮你运行什么
 
 你可以把 Compose 理解为“一份文件管理几个配套容器”。本项目部署包中的 `docker-compose.yml` 会运行 Bot 和你选择的存储网关；另有一个临时 `setup` 服务，负责收集信息、检查配置和备份。

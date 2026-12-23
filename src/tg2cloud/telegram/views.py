@@ -508,6 +508,8 @@ class TaskViews:
                 return f"🟡 WebDAV 冷却中 · {destination}"
             return f"🔴 存储连接异常 · {destination}"
         if self.db.is_paused():
+            if getattr(self, "gateway_guard", None) and self.db.monitoring.gateway_state().get("reason"):
+                return f"🟡 网关保护暂停 · {destination}"
             return f"🟡 调度已暂停 · {destination}"
         if reason := self._resource_block():
             return f"🟡 {reason} · {destination}"

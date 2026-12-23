@@ -154,7 +154,7 @@ def initialize(root, session, log, ui):
 
 def main(argv=None, *, session=None, ui=None, log=None):
     parser = argparse.ArgumentParser(description="TG2Cloud Compose 本地管理；不接管脚本实例或未知容器")
-    parser.add_argument("action", nargs="?", default="manage", choices=("manage", "status", "check", "upgrade", "uninstall"))
+    parser.add_argument("action", nargs="?", default="manage", choices=("manage", "status", "check", "upgrade", "uninstall", "gateway-monitor"))
     parser.add_argument("--root", type=Path, default=Path.cwd())
     args = parser.parse_args(argv)
     log = log or InstallerLog(SafeLog(terminal_output))
@@ -182,6 +182,15 @@ def main(argv=None, *, session=None, ui=None, log=None):
         if args.action == "manage":
             return manager.run()
         instance = manager.discover()
+        if args.action == "gateway-monitor":
+            if manager.product.is_openlist:
+                log("OpenList 已按任务监测上传失败，无需挂载 CloudDrive2 目录。")
+                return 0
+            with runtime.operation_lock(root):
+                manager.recheck(instance)
+                runtime.enable_gateway_monitor(root)
+            log("请在无活动任务时运行 docker compose up -d --no-deps " + manager.product.bot_service + " 应用监测挂载。")
+            return 0
         if args.action == "check":
             from tg2cloud.deployment.readiness import check
             return 0 if check(instance, session, log) else 1

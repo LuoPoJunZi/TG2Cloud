@@ -36,6 +36,25 @@ class ManagementTests(unittest.TestCase):
         core, _ = self.fixture.candidate(edition)
         return management.ComposeManagement(core.root, core.session, self.fixture.log, Mock(), source=ROOT)
 
+    def test_monitor_mounts_preserve_legacy_compose_and_reject_foreign_paths(self):
+        from tg2cloud.deployment import payload, uninstall
+        manager = self.manager("clouddrive2")
+        manager.discover()
+        path = manager.root / "docker-compose.yml"
+        path.write_text(payload.monitor_compose(path.read_text(encoding="utf-8")), encoding="utf-8")
+        mounts = self.fixture.containers[manager.product.bot_container]["mounts"]
+        for dest, relative in payload.MONITOR_BINDS.items():
+            directory = manager.root / relative
+            directory.mkdir()
+            mounts.append({"Type": "bind", "Destination": dest, "Source": str(directory), "RW": False})
+        manager.discover()
+        mounts[-1]["RW"] = True
+        with self.assertRaises(uninstall.UninstallError):
+            manager.discover()
+        mounts[-1].update(RW=False, Source=str(manager.root))
+        with self.assertRaises(management.runtime.ComposeError):
+            manager.discover()
+
     def test_both_editions_discover_read_only_and_keep_container_identity(self):
         for edition in PRODUCTS:
             self.fixture.containers.clear()

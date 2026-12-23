@@ -42,6 +42,7 @@ services:
       - ./downloads:/downloads
       - ./logs:/logs
       - ./config:/config
+      # gateway-monitor: read-only
     extra_hosts:
       - "host.docker.internal:host-gateway"
     cap_drop:

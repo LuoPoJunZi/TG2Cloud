@@ -10,7 +10,7 @@
   ".github/workflows/vps-installer.yml": "d0db07cb4edfa50a5e7f0b0685f303890178d9d8838a5ddda3acec704c9cb2f7",
   ".github/workflows/website-docs.yml": "8efde60a8e9a80e93ba00a54a91fdcc025c710e9048e68cbae7e4cbbfe7f0b76",
   "packaging/Dockerfile": "793a1dcd93c8d859b180f6fdf8f3a8f42c55882178a55c2ed9c12c5167c2efe6",
-  "packaging/compose/docker-compose.clouddrive2.yml": "0425b98da5865bcadfee42ce4cea5bc2ab2158963d10557dffde798dab7288c3",
+  "packaging/compose/docker-compose.clouddrive2.yml": "c4d7fc872736296460b48aa39b31b9645ffd1e983f0866ca74f6ee087755c536",
   "packaging/compose/docker-compose.openlist.yml": "f11b907304c9417e6bf63624bf7e9125154aa1bae53a2414ce5a35a3b65d4657",
   "pyproject.toml": "b3108373d17d0658f41f606bfcd8524516ff0b7dbff3747551cee2343dc0bcc2",
   "requirements/bot.lock.txt": "2fda770a068c4a8d1df6873f0c3bcae8c4bc24a2cda079d401a93c4ab3a8fac7",

@@ -151,6 +151,13 @@ def upgrade(manager, instance):
             if active or current.running and not paused:
                 raise ValueError("请先通过服务启停管理暂停新任务并等待活动任务结束；旧版可在 Bot 发送 /pause")
             previous, target = public_files(manager.root), public_files(candidate)
+            if not manager.product.is_openlist:
+                from tg2cloud.deployment.payload import (
+                    check_monitor_paths,
+                    monitor_compose,
+                )
+                check_monitor_paths(manager.root)
+                target["docker-compose.yml"] = monitor_compose(target["docker-compose.yml"].decode()).encode()
             states = {name: backup.container(manager.session, name) for name in
                       (manager.product.bot_container, manager.product.storage_container)}
             if tuple(states[name]["id"] for name in (manager.product.bot_container, manager.product.storage_container)) != current.container_ids:

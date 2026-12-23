@@ -240,6 +240,32 @@ def own_directory(path, uid):
         os.chown(path, uid, uid)
 
 
+def enable_gateway_monitor(root):
+    from tg2cloud.compose.packaging import render
+    from tg2cloud.deployment.payload import check_monitor_paths, monitor_compose
+
+    info = metadata(root)
+    if info["edition"] != "clouddrive2" or info["format"] != 3:
+        return False
+    compose = regular(root, "docker-compose.yml")
+    original = render(root / "https-tools", info["edition"], info["image"])
+    enabled = monitor_compose(original)
+    actual = compose.read_text(encoding="utf-8")
+    if actual == enabled:
+        return False
+    if actual != original:
+        raise ComposeError("基础 Compose 已修改，不覆盖自定义配置")
+    check_monitor_paths(root)
+    staged = root / (".gateway-" + secrets.token_hex(8))
+    write_exclusive(staged, enabled.encode())
+    try:
+        staged.chmod(0o644)
+        os.replace(staged, compose)
+    finally:
+        staged.unlink(missing_ok=True)
+    return True
+
+
 def setup(root, ui):
     info = metadata(root)
     product = PRODUCTS[info["edition"]]
@@ -302,6 +328,7 @@ def setup(root, ui):
     else:
         own_directory(root / "clouddrive/config", 0)
         own_directory(root / "clouddrive/mounts", 0)
+        enable_gateway_monitor(root)
     # Commit private files last. An interruption never overwrites an old .env.
     content = "".join(f"{key}={value}\n" for key, value in config.items()).encode()
     state = (json.dumps({"format": 1, "edition": product.key, "state": "ready",

@@ -17,6 +17,7 @@ from pathlib import Path
 from tg2cloud.compose import packaging, runtime
 from tg2cloud.deployment import architecture, uninstall
 from tg2cloud.deployment.host import LocalSession, SafeLog
+from tg2cloud.deployment.payload import check_monitor_paths, monitor_compose
 from tg2cloud.deployment.profiles import PRODUCTS
 from tg2cloud.deployment.proxy.maintenance import parse_compose_registry
 from tg2cloud.deployment.proxy.manager import (
@@ -157,8 +158,11 @@ class ComposeInstance:
         if not isinstance(image, str) or not packaging.IMAGE.fullmatch(image) or not re.search(r"@sha256:[a-f0-9]{64}$", image):
             raise runtime.ComposeError("HTTPS 只接受部署包中固定 digest 的 Bot 镜像")
         expected = packaging.render(self.source, self.product.key, image, legacy=self.info["format"] < 3)
-        if (self.root / "docker-compose.yml").read_text(encoding="utf-8") != expected:
+        actual = (self.root / "docker-compose.yml").read_text(encoding="utf-8")
+        if actual != expected and (self.product.is_openlist or actual != monitor_compose(expected)):
             raise runtime.ComposeError("基础 Compose 已修改或不属于当前部署包；停止")
+        if actual != expected:
+            check_monitor_paths(self.root)
         if loopback and self.config.get("TG2CLOUD_BIND_IP", "127.0.0.1") != "127.0.0.1":
             raise runtime.ComposeError("HTTPS 要求现有网关绑定 127.0.0.1；请先自行调整并重建网关，此工具不修改 .env 或重启业务")
         architecture.check_docker(self.session)
@@ -178,7 +182,7 @@ class ComposeInstance:
             project = candidate
             if item.get("network") in {"host", "none", "container"} or str(item.get("network", "")).startswith("container:"):
                 raise runtime.ComposeError("业务容器网络不属于当前基础 Compose")
-            mounts = {"/" + child: str(self.root / child) for child in ("data", "downloads", "logs", "config")}
+            mounts = uninstall.bot_mounts(self.root, self.product, item)
             reference = image
             if service == self.product.key:
                 mounts = ({"/opt/openlist/data": str(self.root / "openlist/data")} if self.product.is_openlist else

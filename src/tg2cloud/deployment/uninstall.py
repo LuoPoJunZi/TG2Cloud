@@ -157,6 +157,18 @@ def bind_map(item: dict) -> dict:
     return result
 
 
+def bot_mounts(directory: Path, product, item: dict) -> dict:
+    from tg2cloud.deployment.payload import MONITOR_BINDS, check_monitor_paths
+    expected = {"/" + child: str(directory / child) for child in ("data", "downloads", "logs", "config")}
+    if not product.is_openlist and set(bind_map(item)) & MONITOR_BINDS.keys():
+        check_monitor_paths(directory)
+        for mount in item["mounts"]:
+            if mount.get("Destination") in MONITOR_BINDS and mount.get("RW") is not False:
+                raise UninstallError("网关监测挂载必须只读")
+        expected.update({dest: str(directory / path) for dest, path in MONITOR_BINDS.items()})
+    return expected
+
+
 def mount_overlaps(item: dict, root: Path) -> bool:
     """Parent bind mounts also expose the subtree about to be removed."""
     for mount in item.get("mounts", []):
@@ -189,7 +201,7 @@ def core_identity(product: ProductProfile, name: str, item: dict) -> str:
     project = (item.get("labels") or {}).get(COMPOSE + "project", "")
     if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,127}", project):
         raise UninstallError("容器缺少有效 Compose 项目身份")
-    expected = {"/" + child: str(directory / child) for child in ("data", "downloads", "logs", "config")}
+    expected = bot_mounts(directory, product, item)
     if name == product.storage_container:
         expected = ({"/opt/openlist/data": str(directory / "openlist/data")} if product.is_openlist else
                     {"/Config": str(directory / "clouddrive/config"),

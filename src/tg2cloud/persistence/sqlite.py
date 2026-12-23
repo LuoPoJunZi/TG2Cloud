@@ -273,6 +273,9 @@ class TaskDB:
                 self._conn.execute("INSERT OR REPLACE INTO service_meta(key,value) VALUES('paused',?)",
                                    ("1" if paused else "0",))
                 self.monitoring.record_control("手动暂停" if paused else "手动恢复", time.time())
+                if not paused:
+                    self._conn.execute("INSERT OR REPLACE INTO service_meta(key,value) VALUES('gateway.guard',?)",
+                                       (json.dumps({"resumed": time.time()}),))
                 self._conn.execute("COMMIT")
             except BaseException:
                 self._conn.execute("ROLLBACK")

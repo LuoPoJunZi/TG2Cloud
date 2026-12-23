@@ -25,7 +25,7 @@ class MonitoringStore:
                     events = json.loads(row[0])
                     if isinstance(events, list):
                         return [(name, stamp) for name, stamp in events[-16:]
-                                if name in ("手动暂停", "手动恢复") and type(stamp) is int and 0 < stamp < 32503680000]
+                                if name in ("手动暂停", "手动恢复", "网关保护暂停") and type(stamp) is int and 0 < stamp < 32503680000]
                 except (TypeError, ValueError):
                     pass
             return []
@@ -34,6 +34,56 @@ class MonitoringStore:
         events = self.controls()[-15:] + [(name, int(now))]
         self._conn.execute("INSERT OR REPLACE INTO service_meta(key,value) VALUES('schedule.controls',?)",
                            (json.dumps(events),))
+
+    def gateway_state(self):
+        with self._lock:
+            row = self._conn.execute("SELECT value FROM service_meta WHERE key='gateway.guard'").fetchone()
+            return json.loads(row[0]) if row else {}
+
+    def repeated_upload_failure(self, since):
+        """Only distinct failed writes since the last success, never Telegram download errors."""
+        with self._lock:
+            rows = self._conn.execute("""
+                SELECT e.task_id,e.new_state,t.failure_kind,e.old_state,t.state
+                FROM task_events e JOIN tasks t ON t.id=e.task_id
+                WHERE e.happened_at>? AND e.new_state IN ('completed','upload_failed_retained','download_failed')
+                ORDER BY e.id DESC LIMIT 64
+            """, (since,))
+            failed = set()
+            for tid, state, kind, old, current in rows:
+                if state == "completed":
+                    break
+                if state != current or kind not in {"authentication", "permission", "network", "server"}:
+                    continue
+                if state == "download_failed" and (old != "streaming" or kind not in {"authentication", "permission"}):
+                    continue
+                failed.add(tid)
+                if len(failed) >= 3:
+                    return True
+            return False
+
+    def pause_gateway(self, reason, now, previous):
+        with self._lock:
+            self._conn.execute("BEGIN IMMEDIATE")
+            try:
+                row = self._conn.execute("SELECT value FROM service_meta WHERE key='paused'").fetchone()
+                if (row and row[0] == "1") or self.gateway_state() != previous:
+                    self._conn.execute("ROLLBACK")
+                    return False
+                self._conn.execute("INSERT OR REPLACE INTO service_meta(key,value) VALUES('paused','1')")
+                self._conn.execute("INSERT OR REPLACE INTO service_meta(key,value) VALUES('gateway.guard',?)",
+                                   (json.dumps({**previous, "reason": reason, "since": now}),))
+                self.record_control("网关保护暂停", now)
+                self._conn.execute("COMMIT")
+                return True
+            except BaseException:
+                self._conn.execute("ROLLBACK")
+                raise
+
+    def mark_gateway_alert(self, state):
+        with self._lock:
+            self._conn.execute("UPDATE service_meta SET value=? WHERE key='gateway.guard' AND value=?",
+                               (json.dumps(dict(state, delivered=True)), json.dumps(state)))
 
     def _recoveries(self):
         row = self._conn.execute("SELECT value FROM service_meta WHERE key='transfer.recoveries'").fetchone()

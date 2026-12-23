@@ -25,6 +25,9 @@ def handle(connection, admin: int, request: dict) -> dict:
                 connection.execute("INSERT INTO service_meta(key,value) VALUES('paused',?) "
                                    "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
                                    ("1" if action == "queue-pause" else "0",))
+            if action == "queue-resume":
+                connection.execute("INSERT OR REPLACE INTO service_meta(key,value) VALUES('gateway.guard',?)",
+                                   (json.dumps({"resumed": time.time()}),))
             row = connection.execute("SELECT value FROM service_meta WHERE key='paused'").fetchone()
             count = connection.execute("SELECT COUNT(*) FROM tasks WHERE state IN "
                                        "('reserved','downloading','streaming','uploading','verifying','finalizing','cleanup_pending')").fetchone()[0]

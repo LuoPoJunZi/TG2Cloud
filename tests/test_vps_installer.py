@@ -883,6 +883,13 @@ class InstanceTests(unittest.TestCase):
         expected = file.read_text(encoding="utf-8")
         file.write_text(tgdep_upgrade._clouddrive_repair_compose(expected, "host"), encoding="utf-8")
         tgdep_upgrade.assert_unmodified(instance, ROOT)
+        observed = tgdep_payload.monitor_compose(file.read_text(encoding="utf-8"))
+        file.write_text(observed, encoding="utf-8")
+        tgdep_upgrade.assert_unmodified(instance, ROOT)
+        file.write_text(observed.replace("/gateway-log:ro", "/gateway-log:rw"), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "docker-compose"):
+            tgdep_upgrade.assert_unmodified(instance, ROOT)
+        file.write_text(observed, encoding="utf-8")
         instance.gateway_network_mode = "bridge"
         with self.assertRaisesRegex(ValueError, "docker-compose"):
             tgdep_upgrade.assert_unmodified(instance, ROOT)

@@ -61,6 +61,15 @@ def idle_minutes(service):
 def schedule_summary(service):
     events = service.db.monitoring.controls()
     lines = [name + time.strftime(" %m-%d %H:%M UTC", time.gmtime(stamp)) for name, stamp in events[-2:]]
+    guard = getattr(service, "gateway_guard", None)
+    if guard is not None:
+        from tg2cloud.monitoring.gateway import REASONS
+        reason = service.db.monitoring.gateway_state().get("reason")
+        if reason in REASONS and service.db.is_paused():
+            lines.append("网关保护：" + REASONS[reason] + "，核对后 /resume")
+        if service.settings.storage_backend == "clouddrive2":
+            cache = "未采集" if guard.size is None else f"{guard.size / 2**30:.2f} GiB"
+            lines.append(f"网关缓存 {cache} · 上传日志" + ("未采集" if guard.offsets is None else "监测中"))
     minutes = idle_minutes(service)
     if minutes >= 15:
         lines.append(f"有待处理任务但连续 {minutes} 分钟采样未见活动传输，请核对冷却、配额和资源")

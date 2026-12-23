@@ -62,10 +62,13 @@ def assert_unmodified(instance: instances.Instance, old_source: Path) -> None:
             and instance.product.key == "clouddrive2"
             and actual_bytes != expected_bytes
         ):
+            # Network repair can precede or follow enabling the two read-only mounts.
+            if actual_bytes == payload.monitor_compose(expected_bytes.decode()).encode():
+                continue
             mode = instance.gateway_network_mode
             if re.fullmatch(r"host|container:[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", mode):
                 candidate_repaired = _clouddrive_repair_compose(expected_bytes.decode(), mode).encode()
-                if actual_bytes == candidate_repaired:
+                if actual_bytes in (candidate_repaired, payload.monitor_compose(candidate_repaired.decode()).encode()):
                     continue
         if actual_bytes != expected_bytes:
             raise ValueError("现有程序与已发布版本不一致，需人工核对：" + relative)

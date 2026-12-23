@@ -187,7 +187,7 @@ def admission_lines(value):
 LABELS = {"heartbeat": "运行心跳", "telegram": "Telegram 连接", "destination": "WebDAV 最近目录探测",
           "queue": "队列调度", "capacity": "下载资源保护"}
 STATES = {"ok": "通过", "failed": "未通过", "unknown": "未核实／记录过期",
-          "partial": "仅账号根目录可读，目标目录未确认", "paused": "手动暂停", "cooldown": "冷却中，不追加请求"}
+          "partial": "仅账号根目录可读，目标目录未确认", "paused": "调度暂停", "cooldown": "冷却中，不追加请求"}
 
 WAIT_LABELS = {"retry": "等待重试时间", "member": "等待个人并发额度", "budget": "等待暂存额度",
                "listener_chunk": "监听分块等待", "listener_limit": "监听下载限速",
