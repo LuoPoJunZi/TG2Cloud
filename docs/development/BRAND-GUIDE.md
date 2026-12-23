@@ -15,7 +15,7 @@
 | `tg2cloud-icon-128.png`、`256.png`、`512.png` | 发布页或高分辨率展示 |
 | `tg2cloud.ico` | 网站 favicon 的来源之一 |
 
-SVG 包含已确认的嵌入图形，不宣称它是可任意重绘的纯路径图。参见[资源说明](../../assets/brand/README.md)。
+两份 SVG 都以路径和渐变绘制，背景透明，文字已转为轮廓。横版 SVG 支持随浏览器深色偏好切换文字颜色。各尺寸 PNG 与 ICO 的导出规则见[资源说明](../../assets/brand/README.md)。
 
 ## 网站与项目首页
 

@@ -37,7 +37,7 @@
     "sha256": "51b69137075b965607d5f9f97c0500268efcdc5d78a3f6adebb74616ef8b7d51"
   },
   "sail": {
-    "checked": 1797997674,
+    "checked": 1798003538,
     "deny": [
       "104.155.151.33/32",
       "104.197.132.70/32",
@@ -115,7 +115,7 @@
       "Claude-User": false,
       "ClaudeBot": false
     },
-    "expires": 1798001274,
+    "expires": 1798007138,
     "modified": 1797987711,
     "schema": "draft-kelley-webbotauth-sail-00",
     "sha256": "f0b8dec4db8e4ff99353646e45f71b6c4e85e17267fb6733f0807dc04e8453c2",
