@@ -2,7 +2,7 @@
 
 ## TG2Cloud v1.7.7
 
-待发布。新增网关保护。持续上传失败或 CloudDrive2 缓存异常增长时自动暂停新转存并提醒管理员，保留排队任务和在途传输。见[本版记录](docs/development/V177-ACCEPTANCE.md)。
+2026-12-23，[v1.7.7 正式版](https://github.com/LuoPoJunZi/TG2Cloud/releases/tag/v1.7.7)已发布，源码、双架构镜像与两套 Compose 包已核验。新增网关保护。持续上传失败或 CloudDrive2 缓存异常增长时自动暂停新转存并提醒管理员，保留排队任务和在途传输。见[本版记录](docs/development/V177-ACCEPTANCE.md)。
 
 ## TG2Cloud v1.7.6
 
