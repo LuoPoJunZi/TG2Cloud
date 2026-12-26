@@ -18,6 +18,10 @@ test('Bot button guide keeps the repository steps and diagrams in sync',async()=
   const diagrams=text=>Array.from(text.matchAll(/!\[[^\]]+\]\((?:\/assets\/)?bot-images\/([a-z-]+\.svg)\)/g),m=>m[1]);
   assert.ok(diagrams(site).length>=18);
   assert.deepEqual(diagrams(site),diagrams(guide));
+  for(const file of diagrams(site)){
+    const svg=await read('public/assets/bot-images/'+file);
+    assert.equal(svg.replaceAll('\r',''),(await read('../docs/bot-images/'+file)).replaceAll('\r',''),file);
+  }
 });
 
 test('homepage describes optional authorized listening without promising unrestricted history',()=>{

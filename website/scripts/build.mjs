@@ -31,20 +31,6 @@ for(const page of pages)if(!/^[a-z0-9/-]+$/.test(page.slug)||page.slug.includes(
 await rm(dist,{recursive:true,force:true});
 await mkdir(dist,{recursive:true});
 await cp(join(root,'public'),dist,{recursive:true});
-// Reserve the full height before lazy loading so deep links stay on the selected step.
-async function botIllustrations(html){
-  const directory=join(dist,'assets','bot-images');
-  await mkdir(directory,{recursive:true});
-  const images=html.matchAll(/<img loading="lazy" src="\/assets\/bot-images\/([a-z-]+\.svg)"/g);
-  for(const [tag,name] of images){
-    const svg=await readFile(join(root,'..','docs','bot-images',name),'utf8');
-    const size=svg.match(/^<svg\b[^>]*\bwidth="(\d+)" height="(\d+)"/);
-    if(!size)throw Error('Missing illustration dimensions: '+name);
-    await writeFile(join(directory,name),svg);
-    html=html.replace(tag,tag+' width="'+size[1]+'" height="'+size[2]+'"');
-  }
-  return html;
-}
 const hash=async path=>createHash('sha256').update(await readFile(join(dist,path))).digest('hex').slice(0,12);
 const hashes={css:await hash('assets/style.css'),js:await hash('assets/app.js'),init:await hash('assets/theme-init.js')};
 const searchIndex=[];
@@ -55,8 +41,7 @@ const cleanText=text=>text
 for(let i=0;i<pages.length;i++){
   const page=pages[i];
   const markdown=await readFile(join(root,'docs',page.slug+'.md'),'utf8');
-  const {html:rendered,headings}=renderMarkdown(markdown,{legacyAnchors:legacyAnchors[page.slug]});
-  const html=page.slug==='usage/bot-buttons'?await botIllustrations(rendered):rendered;
+  const {html,headings}=renderMarkdown(markdown,{legacyAnchors:legacyAnchors[page.slug]});
   if(headings.filter(h=>h.level===1).length!==1)throw new Error(`${page.slug}: must have one h1`);
   const lead=markdown.split('\n').find(line=>line.trim()&&!/^(?:#|:::|```|\||[-*]\s|\d+\.\s)/.test(line));
   page.description=cleanText(lead || config.description).slice(0,180);

@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="468" height="244" viewBox="0 0 468 244" role="img" aria-label="通知设置按钮示意">
+  <title>通知设置 · 手动成功：开、监听成功：关，定时汇总：关，恢复默认、返回转存设置</title>
+  <rect width="468" height="244" rx="18" fill="#e4f1f5"/>
+  <rect x="12" y="12" width="444" height="73" rx="12" fill="#fff"/>
+  <g font-family="Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif">
+    <text x="28" y="42" fill="#133456" font-weight="700" font-size="19">通知设置</text>
+    <text x="28" y="68" fill="#435d73" font-size="15">关闭成功通知后，失败仍提醒</text>
+    <text x="438" y="40" text-anchor="end" font-size="12" fill="#53758b">示意图</text>
+    <rect x="12" y="91" width="219" height="41" rx="9" fill="#175880"/>
+    <text x="121.5" y="118" text-anchor="middle" font-size="17" fill="#fff">手动成功：开</text>
+    <rect x="237" y="91" width="219" height="41" rx="9" fill="#175880"/>
+    <text x="346.5" y="118" text-anchor="middle" font-size="17" fill="#fff">监听成功：关</text>
+    <rect x="12" y="138" width="444" height="41" rx="9" fill="#175880"/>
+    <text x="234" y="165" text-anchor="middle" font-size="17" fill="#fff">定时汇总：关</text>
+    <rect x="12" y="185" width="219" height="41" rx="9" fill="#175880"/>
+    <text x="121.5" y="212" text-anchor="middle" font-size="17" fill="#fff">恢复默认</text>
+    <rect x="237" y="185" width="219" height="41" rx="9" fill="#175880"/>
+    <text x="346.5" y="212" text-anchor="middle" font-size="17" fill="#fff">返回转存设置</text>
+  </g>
+</svg>

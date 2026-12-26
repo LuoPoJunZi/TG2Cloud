@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="468" height="197" viewBox="0 0 468 197" role="img" aria-label="系统状态按钮示意">
+  <title>系统状态 · 📋、🖥、🔄，转存设置、监听管理</title>
+  <rect width="468" height="197" rx="18" fill="#e4f1f5"/>
+  <rect x="12" y="12" width="444" height="73" rx="12" fill="#fff"/>
+  <g font-family="Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif">
+    <text x="28" y="42" fill="#133456" font-weight="700" font-size="19">系统状态</text>
+    <text x="28" y="68" fill="#435d73" font-size="15">排队 2 项   ·   下载 1 项   ·   上传 0 项</text>
+    <text x="438" y="40" text-anchor="end" font-size="12" fill="#53758b">示意图</text>
+    <rect x="12" y="91" width="144" height="41" rx="9" fill="#175880"/>
+    <text x="84" y="118" text-anchor="middle" font-size="17" fill="#fff">📋</text>
+    <rect x="162" y="91" width="144" height="41" rx="9" fill="#175880"/>
+    <text x="234" y="118" text-anchor="middle" font-size="17" fill="#fff">🖥</text>
+    <rect x="312" y="91" width="144" height="41" rx="9" fill="#175880"/>
+    <text x="384" y="118" text-anchor="middle" font-size="17" fill="#fff">🔄</text>
+    <rect x="12" y="138" width="219" height="41" rx="9" fill="#175880"/>
+    <text x="121.5" y="165" text-anchor="middle" font-size="17" fill="#fff">转存设置</text>
+    <rect x="237" y="138" width="219" height="41" rx="9" fill="#175880"/>
+    <text x="346.5" y="165" text-anchor="middle" font-size="17" fill="#fff">监听管理</text>
+  </g>
+</svg>
