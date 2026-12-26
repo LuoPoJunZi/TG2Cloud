@@ -9,6 +9,17 @@ const config=JSON.parse(await read('site.config.json'));
 const aliases=JSON.parse(await read('src/legacy-anchors.json'));
 const hashes={css:'test',js:'test',init:'test'};
 
+test('Bot button guide keeps the repository steps and diagrams in sync',async()=>{
+  const site=await read('docs/usage/bot-buttons.md');
+  const guide=await read('../docs/BOT-BUTTONS.md');
+  const normalize=text=>text.replace(/\r\n/g,'\n')
+    .replace(/\]\([^)]+\)/g,']').replace(/[*\\`]/g,'').trim();
+  assert.equal(normalize(site),normalize(guide));
+  const diagrams=text=>Array.from(text.matchAll(/!\[[^\]]+\]\((?:\/assets\/)?bot-images\/([a-z-]+\.svg)\)/g),m=>m[1]);
+  assert.ok(diagrams(site).length>=18);
+  assert.deepEqual(diagrams(site),diagrams(guide));
+});
+
 test('homepage describes optional authorized listening without promising unrestricted history',()=>{
   const html=renderPage({config,page:{slug:'',title:'首页'},body:'',headings:[],hashes,home:true});
   for(const value of ['监听默认关闭','仅管理员','已授权来源','历史补拉须预览并确认','不自动抓取全部历史']){

@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="468" height="291" viewBox="0 0 468 291" role="img" aria-label="包含关键词按钮示意">
+  <title>包含关键词 · 添加、替换列表，删除一项、清空列表，☑ 任意一个、全部包含，返回编辑</title>
+  <rect width="468" height="291" rx="18" fill="#e4f1f5"/>
+  <rect x="12" y="12" width="444" height="73" rx="12" fill="#fff"/>
+  <g font-family="Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif">
+    <text x="28" y="42" fill="#133456" font-weight="700" font-size="19">包含关键词</text>
+    <text x="28" y="68" fill="#435d73" font-size="15">1. 物理      2. 力学</text>
+    <text x="438" y="40" text-anchor="end" font-size="12" fill="#53758b">示意图</text>
+    <rect x="12" y="91" width="219" height="41" rx="9" fill="#175880"/>
+    <text x="121.5" y="118" text-anchor="middle" font-size="17" fill="#fff">添加</text>
+    <rect x="237" y="91" width="219" height="41" rx="9" fill="#175880"/>
+    <text x="346.5" y="118" text-anchor="middle" font-size="17" fill="#fff">替换列表</text>
+    <rect x="12" y="138" width="219" height="41" rx="9" fill="#175880"/>
+    <text x="121.5" y="165" text-anchor="middle" font-size="17" fill="#fff">删除一项</text>
+    <rect x="237" y="138" width="219" height="41" rx="9" fill="#175880"/>
+    <text x="346.5" y="165" text-anchor="middle" font-size="17" fill="#fff">清空列表</text>
+    <rect x="12" y="185" width="219" height="41" rx="9" fill="#175880"/>
+    <text x="121.5" y="212" text-anchor="middle" font-size="17" fill="#fff">☑ 任意一个</text>
+    <rect x="237" y="185" width="219" height="41" rx="9" fill="#175880"/>
+    <text x="346.5" y="212" text-anchor="middle" font-size="17" fill="#fff">全部包含</text>
+    <rect x="12" y="232" width="444" height="41" rx="9" fill="#175880"/>
+    <text x="234" y="259" text-anchor="middle" font-size="17" fill="#fff">返回编辑</text>
+  </g>
+</svg>

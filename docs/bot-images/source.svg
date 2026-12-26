@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="468" height="432" viewBox="0 0 468 432" role="img" aria-label="来源 #3   物理课堂按钮示意">
+  <title>来源 #3   物理课堂 · 暂停、测试规则，筛选规则、命名方案，保存目录、切换自动与确认，规则方案、失败恢复，历史补拉、设置备注，命名规则历史与撤销，删除来源、返回监听管理</title>
+  <rect width="468" height="432" rx="18" fill="#e4f1f5"/>
+  <rect x="12" y="12" width="444" height="73" rx="12" fill="#fff"/>
+  <g font-family="Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif">
+    <text x="28" y="42" fill="#133456" font-weight="700" font-size="19">来源 #3   物理课堂</text>
+    <text x="28" y="68" fill="#435d73" font-size="15">正常监听   ·   确认后转存</text>
+    <text x="438" y="40" text-anchor="end" font-size="12" fill="#53758b">示意图</text>
+    <rect x="12" y="91" width="219" height="41" rx="9" fill="#175880"/>
+    <text x="121.5" y="118" text-anchor="middle" font-size="17" fill="#fff">暂停</text>
+    <rect x="237" y="91" width="219" height="41" rx="9" fill="#175880"/>
+    <text x="346.5" y="118" text-anchor="middle" font-size="17" fill="#fff">测试规则</text>
+    <rect x="12" y="138" width="219" height="41" rx="9" fill="#175880"/>
+    <text x="121.5" y="165" text-anchor="middle" font-size="17" fill="#fff">筛选规则</text>
+    <rect x="237" y="138" width="219" height="41" rx="9" fill="#175880"/>
+    <text x="346.5" y="165" text-anchor="middle" font-size="17" fill="#fff">命名方案</text>
+    <rect x="12" y="185" width="219" height="41" rx="9" fill="#175880"/>
+    <text x="121.5" y="212" text-anchor="middle" font-size="17" fill="#fff">保存目录</text>
+    <rect x="237" y="185" width="219" height="41" rx="9" fill="#175880"/>
+    <text x="346.5" y="212" text-anchor="middle" font-size="17" fill="#fff">切换自动与确认</text>
+    <rect x="12" y="232" width="219" height="41" rx="9" fill="#175880"/>
+    <text x="121.5" y="259" text-anchor="middle" font-size="17" fill="#fff">规则方案</text>
+    <rect x="237" y="232" width="219" height="41" rx="9" fill="#175880"/>
+    <text x="346.5" y="259" text-anchor="middle" font-size="17" fill="#fff">失败恢复</text>
+    <rect x="12" y="279" width="219" height="41" rx="9" fill="#175880"/>
+    <text x="121.5" y="306" text-anchor="middle" font-size="17" fill="#fff">历史补拉</text>
+    <rect x="237" y="279" width="219" height="41" rx="9" fill="#175880"/>
+    <text x="346.5" y="306" text-anchor="middle" font-size="17" fill="#fff">设置备注</text>
+    <rect x="12" y="326" width="444" height="41" rx="9" fill="#175880"/>
+    <text x="234" y="353" text-anchor="middle" font-size="17" fill="#fff">命名规则历史与撤销</text>
+    <rect x="12" y="373" width="219" height="41" rx="9" fill="#924031"/>
+    <text x="121.5" y="400" text-anchor="middle" font-size="17" fill="#fff">删除来源</text>
+    <rect x="237" y="373" width="219" height="41" rx="9" fill="#175880"/>
+    <text x="346.5" y="400" text-anchor="middle" font-size="17" fill="#fff">返回监听管理</text>
+  </g>
+</svg>

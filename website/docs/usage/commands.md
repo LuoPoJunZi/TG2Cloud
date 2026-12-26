@@ -1,5 +1,7 @@
 # Bot 命令速查
 
+不想记命令？打开 [Bot 按钮图解](/usage/bot-buttons/)，按图查找任务、设置通知或添加监听来源。
+
 提供 `/listen`（仅管理员）、`/transfer`、`/pending` 与 `/cancelinput`，见[监听指南](/usage/listening/)；需升级 Bot 与离线工具，原命令继续兼容。
 
 ## 家人个人配额
