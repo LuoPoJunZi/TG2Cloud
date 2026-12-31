@@ -131,7 +131,7 @@ def read(data_dir: Path, *, now: float, started_at: float = 0) -> dict:
         for key in ("queued", "active", "cooldown_seconds"):
             if type(raw[key]) is not int or not 0 <= raw[key] <= 10**12:
                 return result
-        if raw.get("edition") not in {"clouddrive2", "openlist"}:
+        if raw.get("edition") not in {"clouddrive2", "openlist", "media"}:
             return result
         transfers = validated_transfers(raw.get("transfers"))
         if "transfers" in raw and transfers is None:
@@ -153,11 +153,18 @@ def read(data_dir: Path, *, now: float, started_at: float = 0) -> dict:
     return result
 
 
+def data_directory() -> Path:
+    root = os.environ.get("TG2CLOUD_MEDIA_ROOT")
+    if root and "DATA_DIR" not in os.environ and Path(root).is_absolute():
+        return Path(root) / "bot" / "data"
+    return Path(os.environ.get("DATA_DIR", "/data"))
+
+
 def main():
     # Executed INSIDE the selected Bot; the host CLI still needs only stdlib.
     import psutil
     try:
-        value = read(Path(os.environ.get("DATA_DIR", "/data")), now=time.time(),
+        value = read(data_directory(), now=time.time(),
                      started_at=psutil.Process(1).create_time())
     except (OSError, psutil.Error):
         value = {"schema": 1, "checks": {key: "unknown" for key in CHECKS}, "ready": False, "version": VERSION}

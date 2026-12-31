@@ -716,6 +716,24 @@ class ListenerTests(unittest.IsolatedAsyncioTestCase):
         self.checked = self.verify.start()
         self.addCleanup(self.verify.stop)
 
+    async def test_approve_rechecks_original_chat_and_media_in_both_editions(self):
+        for mid, backend in enumerate(("clouddrive2", "openlist"), 1):
+            with self.subTest(backend=backend):
+                self.owner.settings = replace(self.settings, storage_backend=backend)
+                original = message(mid)
+                await self.listener.receive(self.source, original)
+                (plan,) = self.repo.pending(self.admin)
+                args = self.owner, self.admin, plan["id"], plan["revision"]
+                self.listener.client.get_messages.return_value = message(mid + 100)
+                with self.assertRaises(ListenerReadError):
+                    await planning.submit(*args)
+                self.assertEqual(self.repo.get(self.admin, plan["id"])["status"], "pending")
+                self.listener.client.get_messages.return_value = original
+                task, created = await planning.submit(*args)
+                self.assertTrue(created)
+                self.assertEqual(task["chat_id"], self.source["chat"])
+                self.listener.client.get_messages.assert_awaited_with(self.source["chat"], ids=mid)
+
     async def test_album_rule_preview_matches_poll_without_writing(self):
         self.repo.change_source(
             self.admin, self.source["id"], self.source["revision"],

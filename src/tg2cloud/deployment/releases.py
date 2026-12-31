@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import shutil
@@ -87,6 +88,57 @@ class Release:
     @property
     def version(self) -> str:
         return self.tag[1:]
+
+
+def media_package(directory: Path, marker: dict, client, machine: str) -> Path:
+    """Fetch only the Media build matching the stable bootstrap's tag and commit."""
+    from tg2cloud.addons.external_webdav.releases import read_asset
+
+    arch = {"x86_64": "amd64", "aarch64": "arm64"}.get(machine)
+    tag, commit = marker.get("tag"), marker.get("commit")
+    if not arch or not isinstance(tag, str) or not TAG.fullmatch(tag) or not isinstance(commit, str) or not SHA.fullmatch(commit):
+        raise ValueError("Media 需要正式版本和受支持的 Linux 架构")
+    release = Release(tag, commit)
+    if client.resolve(tag) != release:
+        raise ValueError("Media 正式版本提交已变化")
+    meta = client.json(API + "/releases/tags/" + tag)
+    if meta.get("draft") is not False or meta.get("prerelease") is not False or meta.get("tag_name") != tag:
+        raise ValueError("Media 发布元数据不匹配")
+
+    def fetch(name, limit):
+        url = f"https://github.com/LuoPoJunZi/TG2Cloud/releases/download/{tag}/{name}"
+        matches = [a for a in meta.get("assets", []) if a.get("name") == name]
+        if len(matches) != 1 or matches[0].get("browser_download_url") != url:
+            raise ValueError("此正式版缺少匹配的 Media 安装包或校验清单")
+        body = read_asset(url, limit)
+        if matches[0].get("digest") != "sha256:" + hashlib.sha256(body).hexdigest():
+            raise ValueError("Media 发布资源摘要不匹配")
+        return body
+
+    name = f"TG2Cloud-{tag}-media-linux-{arch}.tar.gz"
+    sums = fetch("MEDIA-SHA256SUMS.txt", 4096).decode("ascii")
+    matches = re.findall(r"^([a-f0-9]{64})  " + re.escape(name) + "$", sums, re.MULTILINE)
+    if len(matches) != 1:
+        raise ValueError("Media 安装包缺少唯一校验记录")
+    body = fetch(name, MAX_ARCHIVE)
+    if hashlib.sha256(body).hexdigest() != matches[0]:
+        raise ValueError("Media 安装包校验失败")
+    archive = directory / name
+    with archive.open("xb") as stream:
+        stream.write(body)
+    root = directory / "media-release"
+    extract_source(archive, root)
+    expected = {"tag": tag, "commit": commit, "arch": arch}
+    if (json.loads((root / "media-release.json").read_bytes()) != expected
+            or source_version(root) != release.version or client.resolve(tag) != release):
+        raise ValueError("Media 架构、版本或提交不匹配")
+    binary = root / "media-server"
+    with binary.open("rb") as stream:
+        header = stream.read(20)
+    if header[:6] != b"\x7fELF\x02\x01" or int.from_bytes(header[18:20], "little") != {"amd64": 62, "arm64": 183}[arch]:
+        raise ValueError("Media 程序架构不匹配")
+    binary.chmod(0o700)
+    return root
 
 
 class ReleaseClient:

@@ -38,6 +38,12 @@ def inventory():
 
 def pinned(p):
     path = p.as_posix().lower()
+    if path in ("media/compose_setup.py", ".github/scripts/media_release.py"):
+        return True
+    if path in ("media/backend/go.sum", "media/deploy/.dockerignore", "media/deploy/compose.py",
+                "media/deploy/lifecycle.py", "media/install.py", "media/deploy/console.py", "media/deploy/https.py",
+                "media/deploy/prepare.py", "media/deploy/runtime.py", "media/deploy/health.py"):
+        return True
     return (path.startswith(("requirements/",".github/workflows/",".github/actions/","packaging/compose/"))
             or p.name.lower() in MANIFESTS or p.name.lower().startswith(("requirements","dockerfile"))
             or p.suffix in (".lock",".yaml",".yml") or path in ("website/scripts/build.mjs","website/src/access.mjs",
@@ -69,6 +75,18 @@ def violates(p, text, *, yaml=False):
     name = p.name.lower()
     if name in {"mcp.json",".mcp.json","claude.json"} or ".claude" in p.parts:
         return True
+    if p.suffix == ".go":
+        # Exempt only exact declarations derived from the defensive policy.
+        policy = json.loads((ROOT/"security/policy.json").read_bytes())
+        agents = policy["official"] + (policy["compatibility"] if policy["enableCompatibility"] else [])
+        expected = {
+            "media/backend/internal/library/egress.go": 'var deniedDomains = []string{' +
+                ', '.join(map(json.dumps, policy["domains"])) + '}',
+            "media/backend/internal/library/http.go": 'var blocked = regexp.MustCompile("(?i)(^|[^a-z0-9_-])(' +
+                '|'.join(agents) + ')([^a-z0-9_-]|$)")',
+        }.get(p.as_posix())
+        return any(active(line) for line in text.splitlines()
+                   if line != expected and not line.lstrip().startswith("//"))
     if p.suffix == ".py":
         tree = ast.parse(text)
         for node in ast.walk(tree):
@@ -121,7 +139,9 @@ def main():
             print("DENY: private environment file",path)
             failed=True
             continue
-        if not pinned(p) and p.suffix.lower() not in {".py",".sh",".ps1",".js",".ts",".mjs",".cjs",".json",".toml",".yaml",".yml",".env",".example",".ini",".cfg",".conf"} and not path.startswith((".claude/",".vscode/",".cursor/")):
+        if p.name.endswith("_test.go"):
+            continue
+        if not pinned(p) and p.suffix.lower() not in {".go",".py",".sh",".ps1",".js",".ts",".mjs",".cjs",".json",".toml",".yaml",".yml",".env",".example",".ini",".cfg",".conf"} and not path.startswith((".claude/",".vscode/",".cursor/")):
             continue
         text=(ROOT/p).read_text(encoding="utf-8-sig")
         if pinned(p):

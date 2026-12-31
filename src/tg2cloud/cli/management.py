@@ -5,6 +5,8 @@ import argparse
 import json
 import shlex
 import sqlite3
+import subprocess
+import sys
 import tarfile
 from datetime import datetime, timezone
 from pathlib import Path
@@ -49,7 +51,29 @@ def choose(ui, prompt: str, values: tuple[str, ...], default: str = "") -> str:
     return ui.ask(prompt, default=default, validate=validate)
 
 
-def select_gateway(session, ui, log, *, auto=False, title="本地管理", default="1"):
+def launch_media(source, argv):
+    import json
+    import platform
+    import tempfile
+
+    from tg2cloud.deployment import releases
+
+    marker = source / ".bootstrap-release.json"
+    with tempfile.TemporaryDirectory(prefix="tg2cloud-media-release-") as work:
+        if marker.is_file() and not marker.is_symlink():
+            info = json.loads(marker.read_bytes())
+            if argv[:1] == ["--release"]:
+                if argv[1:2] != [info.get("tag")]:
+                    raise ValueError("Media 仅支持当前正式稳定版")
+                argv = argv[2:]
+            source = releases.media_package(Path(work), info, releases.ReleaseClient(), platform.machine())
+        entry = source / "media/install.py"
+        if not entry.is_file() or entry.resolve() != entry:
+            raise ValueError("此安装包不含 Media，请使用完整可信源码或正式 Media 安装包。")
+        return subprocess.run([sys.executable, "-I", "-B", str(entry), *argv], check=False).returncode
+
+
+def select_gateway(session, ui, log, *, auto=False, title="本地管理", default="1", media=False):
     """Probe identities without adopting independent Compose projects."""
     architecture.check_environment()
     if session.run("command -v docker >/dev/null 2>&1", timeout=10)[0] == 0:
@@ -69,8 +93,12 @@ def select_gateway(session, ui, log, *, auto=False, title="本地管理", defaul
         return installed[0]
     if not installed and title == "本地管理":
         title = "安装向导"
+    if media:
+        labels.append((3, "Media          私人影视库"))
     log(f"\n── TG2Cloud {title} ──\n\n" + numbered_menu(labels) + "\n\n0. 退出")
-    choice = choose(ui, "选择网关", ("1", "2", "0"), default)
+    choice = choose(ui, "选择产品" if media else "选择网关", ("1", "2", "3", "0") if media else ("1", "2", "0"), default)
+    if media and choice == "3":
+        return "media"
     return None if choice == "0" else tuple(PRODUCTS)[int(choice) - 1]
 
 
@@ -594,8 +622,14 @@ def main(argv=None, *, mode_hint=None) -> int:
         ui = terminal.Terminal()
         ui.friendly = True
         session = LocalSession(log)
+        entry = source / "media/install.py"
+        offer_media = (mode_hint == "public" and Path(sys.argv[0]).resolve() == source / "scripts/run_source.py"
+                       and not (source / "installation.json").exists()
+                       and ((entry.is_file() and entry.resolve() == entry) or (source / ".bootstrap-release.json").is_file()))
         key = args.edition or select_gateway(session, ui, log, auto=not mode_hint,
-                                            title="安装与管理" if mode_hint else "本地管理")
+                                            title="安装与管理" if mode_hint else "本地管理", media=offer_media)
+        if offer_media and key == "media":
+            return launch_media(source, [])
         if key is None:
             return 0
         return Management(PRODUCTS[key], session, log, ui, args.install_dir, mode_hint=mode_hint).run()

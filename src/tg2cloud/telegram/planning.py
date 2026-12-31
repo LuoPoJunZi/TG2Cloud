@@ -184,6 +184,7 @@ async def submit(owner, actor, plan_id, revision):
                 "sender_id": actor,
                 "read_identity": p["identity"],
                 "source_id": p["source"],
+                "chat_id": p["chat"],
                 "message_id": p["message"],
                 "media_key": data["media_key"],
             },

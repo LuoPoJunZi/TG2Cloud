@@ -311,7 +311,11 @@ def _assets_complete(release):
     for asset in release.get("assets", []):
         by_name.setdefault(asset["name"], []).append(asset)
     missing = []
-    for name in required_assets(tag):
+    expected = list(required_assets(tag))
+    media_names = [f"TG2Cloud-{tag}-media-{kind}.tar.gz" for kind in ("linux-amd64", "linux-arm64", "compose")]
+    if any(name in by_name for name in media_names + ["MEDIA-SHA256SUMS.txt"]):
+        expected.extend(media_names + ["MEDIA-SHA256SUMS.txt"])
+    for name in expected:
         matches = by_name.get(name, [])
         if not any(item.get("state", "uploaded") == "uploaded" and item.get("size", 0) > 0 for item in matches):
             missing.append(name)

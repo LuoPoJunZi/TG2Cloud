@@ -145,6 +145,12 @@ ipv4_prefixes=["1.1.1.1"]
                 self.assertEqual(path.read_bytes(),original)
 
     def test_model_gate(self):
+        for name in ("media/backend/go.sum","media/backend/go.mod","media/deploy/Dockerfile",
+                     "media/deploy/compose.py","media/deploy/.dockerignore","media/install.py"):
+            self.assertTrue(check.pinned(Path(name)))
+        self.assertTrue(check.violates(Path("main.go"),'import "github.com/anthropics/anthropic-sdk-go"'))
+        self.assertFalse(check.violates(Path("main.go"),'// no anthropic api'))
+        self.assertTrue(check.violates(Path("media/backend/internal/library/egress.go"),'const endpoint = "https://api.anthropic.com"'))
         for text in ('{"model":"renamed"}','{"fallback":["local"]}','{"base_url":"https://example.test"}',
                      '{"env":{"ANTHROPIC_API_KEY":"example"}}','{"mcpServers":{}}'):
             self.assertTrue(check.violates(Path("routes.json"),text))

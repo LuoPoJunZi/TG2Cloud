@@ -50,6 +50,19 @@ class ReadinessTests(unittest.TestCase):
         self.assertNotIn("SYNTHETIC_NEVER_EXPORT", (self.root / "readiness.json").read_text())
         self.assertEqual(set(report["checks"]), set(readiness.CHECKS))
 
+    def test_media_snapshot_and_explicit_gateway_directory(self):
+        with patch.dict(os.environ, {"TG2CLOUD_MEDIA_ROOT": str(self.root)}, clear=True):
+            self.assertEqual(readiness.data_directory(), self.root / "bot" / "data")
+            os.environ["DATA_DIR"] = str(self.root)
+            self.assertEqual(readiness.data_directory(), self.root)
+        for backend in ("media", "clouddrive2", "openlist"):
+            self.settings.storage_backend = backend
+            report = self.report()
+            self.assertTrue(report["ready"])
+            self.assertEqual(report["edition"], backend)
+        self.settings.storage_backend = "unknown"
+        self.assertFalse(self.report()["ready"])
+
     def test_future_heartbeat_is_not_ready(self):
         future = time.time() + 10
         os.utime(self.root / "heartbeat", (future, future))

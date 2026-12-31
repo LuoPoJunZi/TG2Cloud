@@ -1,5 +1,9 @@
 # 更新日志
 
+## TG2Cloud v1.8.0
+
+当前版本待发布，以下内容来自仓库的[完整更新记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/CHANGELOG.md)。正式下载仍指向 [v1.7.7 Release](https://github.com/LuoPoJunZi/TG2Cloud/releases/tag/v1.7.7)，不会提前生成 v1.8.0 下载链接。发布与兼容边界见[本版记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/docs/development/V180-ACCEPTANCE.md)。
+
 ## TG2Cloud v1.7.7
 
 2026-12-23，[v1.7.7 正式版](https://github.com/LuoPoJunZi/TG2Cloud/releases/tag/v1.7.7)已发布，源码、双架构镜像与两套 Compose 包已核验。新增网关保护。持续上传失败或 CloudDrive2 缓存异常增长时自动暂停新转存并提醒管理员，保留排队任务和在途传输。见[本版记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/docs/development/V177-ACCEPTANCE.md)与[完整更新记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/CHANGELOG.md)。
@@ -10,7 +14,7 @@
 
 ## TG2Cloud v1.7.5
 
-2026-12-21，[v1.7.5 正式版](https://github.com/LuoPoJunZi/TG2Cloud/releases/tag/v1.7.5)已发布，源码、双架构镜像与两套 Compose 包已核验。修复公网 NAT 复用外部 Nginx 时的升级预检，区分待确认地址与 HTTPS 故障。新增站点访问限制、出站检查和维护政策。沿用 schema 3，增加 v1.7.4 双网关升级基线。见[本版记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/docs/development/V175-ACCEPTANCE.md)与[完整更新记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/CHANGELOG.md)。
+2026-12-21，[v1.7.5 正式版](https://github.com/LuoPoJunZi/TG2Cloud/releases/tag/v1.7.5)已发布，源码、双架构镜像与两套 Compose 包已核验。修复公网 NAT 复用外部 Nginx 时的升级预检，区分待确认地址与 HTTPS 故障。新增站点访问限制、出站检查和维护政策。沿用 schema 3，增加 v1.7.4 双网关升级基线。见[本版记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/a962aadd9504eb8b0dfdddecb51c8394a53538fc/docs/development/V175-ACCEPTANCE.md)与[完整更新记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/CHANGELOG.md)。
 
 ## TG2Cloud v1.7.4
 

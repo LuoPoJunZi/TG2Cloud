@@ -36,6 +36,18 @@ class LinuxMenuTests(unittest.TestCase):
         it = iter(values)
         self.ui.ask.side_effect = lambda prompt, **args: args["validate"](next(it))
 
+    def test_media_only_in_source_installer(self):
+        with (patch.object(management.architecture, "check_environment"),
+              patch.object(management.instances, "docker_inventory", return_value=set()),
+              patch.object(management.instances, "discover", return_value=NS(present=False))):
+            self.session.run.return_value = (1, "")
+            self.answers("3", "3", "2")
+            self.assertEqual(management.select_gateway(self.session, self.ui, self.manager.log, media=True), "media")
+            with self.assertRaises(ValueError):
+                management.select_gateway(self.session, self.ui, self.manager.log)
+            self.assertEqual(management.select_gateway(self.session, self.ui, self.manager.log), "openlist")
+        self.assertEqual(set(PRODUCTS), {"clouddrive2", "openlist"})
+
     def test_auto_gateway_and_manual_override(self):
         with (patch.object(management.architecture, "check_environment"),
               patch.object(management.instances, "docker_inventory", return_value=set()),

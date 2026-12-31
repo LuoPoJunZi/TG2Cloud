@@ -1,0 +1,140 @@
+name: Media Linux and Compose
+
+on:
+  pull_request:
+    paths: ['media/**', 'src/tg2cloud/**', 'requirements/**', 'security/**', '.github/scripts/media_release.py', '.github/workflows/media.yml', '.github/workflows/release.yml']
+  push:
+    branches: [main]
+    paths: ['media/**', 'src/tg2cloud/**', 'requirements/**', 'security/**', '.github/scripts/media_release.py', '.github/workflows/media.yml', '.github/workflows/release.yml']
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      tag:
+        required: true
+        type: string
+      commit:
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  GOTOOLCHAIN: go1.27.5
+  GOTELEMETRY: 'off'
+  PYTHONPATH: .:src:tests
+  REPO: ghcr.io/luopojunzi/tg2cloud-media
+  TAG: ${{ inputs.tag }}
+  COMMIT: ${{ inputs.commit || github.sha }}
+
+jobs:
+  validate:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {runner: ubuntu-24.04, arch: amd64}
+          - {runner: ubuntu-24.04-arm, arch: arm64}
+    runs-on: ${{ matrix.runner }}
+    env:
+      ARCH: ${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ env.COMMIT }}
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.12'
+      - name: Native build and regression tests
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$COMMIT"
+          test "$(go env GOHOSTARCH)" = "$ARCH"
+          test "$(docker version --format '{{.Server.Arch}}')" = "$ARCH"
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+          python -m pip install --require-hashes -r requirements/bot.lock.txt
+          mkdir -p build/media
+          export MEDIA_TEST_BINARY="$RUNNER_TEMP/media-server"
+          (cd media/backend && go mod download && go mod verify && go vet ./... && go test -mod=readonly ./... && CGO_ENABLED=0 go build -mod=readonly -trimpath -ldflags="-s -w" -o "$MEDIA_TEST_BINARY" ./cmd/media)
+          git diff --exit-code -- media/backend/go.mod media/backend/go.sum
+          python -B -m unittest discover -s media/tests -v
+          version="$(python -c 'from tg2cloud.version import VERSION; print(VERSION)')"
+          tag="${TAG:-v$version}"
+          python -B .github/scripts/media_release.py native --arch "$ARCH" --binary "$MEDIA_TEST_BINARY" --tag "$tag" --commit "$COMMIT" --directory build/media
+          tar -xzf build/media/*.tar.gz -C "$RUNNER_TEMP"
+          root="$RUNNER_TEMP/TG2Cloud-$tag-media-linux-$ARCH"
+          python -I -B "$root/media/install.py" --help
+          (cd "$root" && PYTHONPATH=. python -B -m media.deploy.compose --binary "$root/media-server" --output "$RUNNER_TEMP/lab" --bot)
+          docker compose -f "$RUNNER_TEMP/lab/compose.yaml" config --quiet
+          docker build --provenance=false --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" --label "org.opencontainers.image.revision=$COMMIT" --label "org.opencontainers.image.version=$version" -t media-ci:test "$RUNNER_TEMP/lab/image"
+          docker run --rm --network none media-ci:test python -B -c "import media.bot.__main__, telethon"
+          docker run --rm --network none media-ci:test ./media-server -data /tmp/isolated status
+          python -B -m unittest discover -s tests -p test_media_release.py -v
+          if [[ -n "$TAG" ]]; then docker save media-ci:test -o build/media/image.tar; fi
+      - if: inputs.tag != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: media-native-${{ matrix.arch }}
+          path: build/media/
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    needs: validate
+    if: inputs.tag != '' && github.repository == 'LuoPoJunZi/TG2Cloud' && github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ env.COMMIT }}
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          pattern: media-native-*
+          path: build/native
+      - name: Publish verified native images or reuse the existing immutable index
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ && "$COMMIT" =~ ^[0-9a-f]{40}$ ]]
+          test "$(git rev-parse HEAD)" = "$COMMIT"
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          image="$REPO:${TAG#v}"
+          mkdir build/assets
+          python3 .github/scripts/compose_release.py inspect-index --image "$image" --commit "$COMMIT" --github-output build/current
+          for arch in amd64 arm64; do
+            dir="build/native/media-native-$arch"
+            cp "$dir/TG2Cloud-$TAG-media-linux-$arch.tar.gz" build/assets/
+            if grep -qx 'reuse=true' build/current; then
+              sed -n "s/^$arch=//p" build/current > "build/$arch.digest"
+            else
+              docker load -i "$dir/image.tar"
+              ref="$REPO:sha-$COMMIT-$arch"
+              test "$(docker image inspect --format '{{.Architecture}}' media-ci:test)" = "$arch"
+              docker tag media-ci:test "$ref"
+              docker push "$ref"
+              digest="$(docker image inspect --format '{{index .RepoDigests 0}}' "$ref")"
+              printf '%s' "${digest##*@}" > "build/$arch.digest"
+            fi
+          done
+          python3 .github/scripts/compose_release.py publish-index --image "$image" --commit "$COMMIT" --amd64 "$(cat build/amd64.digest)" --arm64 "$(cat build/arm64.digest)" --github-output build/index
+      - name: Verify public access and build digest-pinned Compose release
+        run: |
+          set -euo pipefail
+          export DOCKER_CONFIG="$RUNNER_TEMP/media-anonymous"
+          mkdir -m 700 "$DOCKER_CONFIG"
+          python3 .github/scripts/compose_release.py inspect-index --image "$REPO:${TAG#v}" --commit "$COMMIT" --github-output build/public
+          grep -qx 'reuse=true' build/public
+          python3 .github/scripts/media_release.py bundle --tag "$TAG" --commit "$COMMIT" --directory build/assets --image "$(sed -n 's/^image=//p' build/index)"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: media-release
+          path: build/assets/
+          if-no-files-found: error
+          retention-days: 7

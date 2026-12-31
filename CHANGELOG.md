@@ -1,5 +1,9 @@
 # 更新记录
 
+## TG2Cloud v1.8.0
+
+2026-12-31，v1.8.0 将 TG2Cloud Media 纳入统一发布链路，同时保留 CloudDrive2 和 OpenList 两种既有部署方式。Media 支持独立的本地媒体库、视频信息与封面处理、网站播放、多网盘归档、断点续传、远端核验、自动释放本地副本，以及 Linux 与 Docker Compose 安装管理。发布包由同一 Tag 生成并包含 Linux AMD64、ARM64 和 Compose 资源。现有 Bot、监听、队列、失败保留、升级回退和两种网关路径保持兼容。见[本版记录](docs/development/V180-ACCEPTANCE.md)。
+
 ## TG2Cloud v1.7.7
 
 2026-12-23，[v1.7.7 正式版](https://github.com/LuoPoJunZi/TG2Cloud/releases/tag/v1.7.7)已发布，源码、双架构镜像与两套 Compose 包已核验。新增网关保护。持续上传失败或 CloudDrive2 缓存异常增长时自动暂停新转存并提醒管理员，保留排队任务和在途传输。见[本版记录](docs/development/V177-ACCEPTANCE.md)。
@@ -10,7 +14,7 @@
 
 ## TG2Cloud v1.7.5
 
-2026-12-21，[v1.7.5 正式版](https://github.com/LuoPoJunZi/TG2Cloud/releases/tag/v1.7.5)已发布，源码、双架构镜像与两套 Compose 包已核验。修复公网 NAT 复用外部 Nginx 时的升级预检，区分待确认地址与 HTTPS 故障。新增站点访问限制、出站检查和维护政策。沿用 schema 3，增加 v1.7.4 双网关升级基线。见[本版记录](docs/development/V175-ACCEPTANCE.md)。
+2026-12-21，[v1.7.5 正式版](https://github.com/LuoPoJunZi/TG2Cloud/releases/tag/v1.7.5)已发布，源码、双架构镜像与两套 Compose 包已核验。修复公网 NAT 复用外部 Nginx 时的升级预检，区分待确认地址与 HTTPS 故障。新增站点访问限制、出站检查和维护政策。沿用 schema 3，增加 v1.7.4 双网关升级基线。见[本版记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/a962aadd9504eb8b0dfdddecb51c8394a53538fc/docs/development/V175-ACCEPTANCE.md)。
 
 ## TG2Cloud v1.7.4
 

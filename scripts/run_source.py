@@ -15,4 +15,11 @@ os.environ["TG2CLOUD_SOURCE_ROOT"] = str(root)
 from tg2cloud.cli.commands import main
 
 if __name__ == "__main__":
+    if sys.argv[1:4] == ["install", "--edition", "media"]:
+        from tg2cloud.cli.management import launch_media
+
+        try:
+            raise SystemExit(launch_media(root, sys.argv[4:]))
+        except (ValueError, RuntimeError, OSError) as exc:
+            raise SystemExit(f"Media 安装未完成：{exc}") from None
     raise SystemExit(main())

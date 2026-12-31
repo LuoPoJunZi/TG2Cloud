@@ -1,0 +1,116 @@
+{{define "telegram"}}
+<style>
+.tg{max-width:1020px;margin:auto}
+.tg .line{margin:0 0 14px}
+.tg .live,.tg [role=status]{color:var(--a)}
+.tg .note{color:#ffce89}
+.tg .tools{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.tg .counts{margin:20px 0;display:flex;flex-wrap:wrap;gap:12px 28px;color:var(--sub)}
+.tg .counts b{color:var(--ink);margin-left:6px}
+.tg h2{font-size:19px;margin:30px 0 10px}
+.tg article,.tg .recent{border-top:1px solid var(--line);padding:16px 0}
+.tg .review{padding:14px 0;overflow-wrap:anywhere;border-bottom:1px solid var(--line)}
+.tg .review small{display:block;margin-top:6px}
+.tg .review form{margin-bottom:0}
+.tg .recent{display:flex;gap:12px;justify-content:space-between;overflow-wrap:anywhere}
+.tg .recent small{max-width:40%}
+.tg summary{cursor:pointer;color:var(--a)}
+.tg .tools input[type=text]{flex:1;min-width:130px}
+.tg input[type=number]{width:120px}
+.tg textarea{width:100%;display:block;margin:8px 0;background:#101923;border:1px solid #354152;border-radius:9px;padding:12px;color:inherit;font:inherit;resize:vertical}
+.tg details form{margin:14px 0}
+.tg button{font-size:14px}
+.tg .options{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.tg .options label{display:flex;gap:8px;align-items:center;overflow-wrap:anywhere}
+.tg input[type=checkbox]{width:18px;height:18px;flex-shrink:0;margin:0;accent-color:var(--a)}
+.tg .source{display:flex;align-items:center;gap:12px;justify-content:space-between}
+.tg .source b{overflow-wrap:anywhere}
+.tg .source span{flex:none;font-size:14px}
+.tg .source+small{display:block;margin:5px 0 10px}
+@media(max-width:620px){.tg .counts{display:grid;grid-template-columns:1fr 1fr}.tg .options label{width:100%}.tg input{font-size:16px}.tg .tools{gap:8px}.tg .options{gap:9px}}
+</style>
+<section class="tg">
+<a class="back" href="/admin">← 返回管理</a>
+<div class="line"><h1>Telegram 监听</h1><a href="/telegram">刷新状态</a></div>
+{{if not .Paired}}<p>此实例未启用 Media Bot。请先按部署说明配对网站和专用 Bot。</p>
+{{else if not .Online}}<p class="note">尚未收到 Bot 的近期状态。请检查网站与 Bot 版本、进程和配对设置，稍后刷新。</p>
+{{else}}
+<div class="tools"><span class="live">Bot 已连接</span>
+{{if not .Logged}}<span>监听账号未登录</span>
+{{else if not .Enabled}}<span>监听账号已停用</span>
+{{else if .Cooldown}}<span class="note">Telegram 冷却剩余 {{.Cooldown}} 秒</span>
+{{else if .Connected}}<span>监听账号已连接</span>
+{{else}}<span class="note">等待监听账号连接</span>{{end}}</div>
+<div class="counts"><span>来源<b>{{len .Sources}}</b></span><span>待确认<b>{{.Pending}}</b></span><span>监听排队<b>{{.Queued}}</b></span><span>处理中<b>{{.Active}}</b></span></div>
+{{if .Busy}}<p role="status">等待 Bot 确认，页面将自动刷新…</p>
+{{else if .Notice}}<p role="status">{{.Notice}}</p>{{end}}
+{{if and .Plans (not .Busy)}}
+<details class="review"><summary>待确认入库 · {{.Pending}} 项</summary>
+<small>按创建顺序显示前 12 项。处理后刷新补位，忽略只影响本次计划。确认后进入下载队列，网盘归档另行执行。</small>
+{{range .Plans}}
+<form class="options" action="/telegram" method="post">
+<input type="hidden" name="epoch" value="{{$.Epoch}}">{{template "source-key" .}}
+<input type="hidden" name="stamp" value="{{.Stamp}}">
+<div style="flex:1;min-width:160px"><b>#{{.ID}} · {{.Title}}</b><small>{{.Source}} · {{size .Size}}</small></div>
+<label><input type="checkbox" required name="confirm" value="yes">确认本项</label>
+<button name="action" value="approve" {{if and .Listener (or (not $.Connected) $.Cooldown)}}disabled{{end}}>确认入库</button>
+<button class="quiet" name="action" value="ignore">忽略</button>
+</form>{{end}}</details>{{end}}
+{{if not .Logged}}
+<p>请先在服务器终端登录专用监听账号。网站不接收 Telegram 验证码。管理员私聊转存仍可使用。</p>
+{{else if not .Busy}}
+{{if .Enabled}}
+<details><summary>账号管理</summary>
+<form class="options" action="/telegram" method="post"><input type="hidden" name="epoch" value="{{.Epoch}}">
+<label><input type="checkbox" name="confirm" value="yes" required>停止所有来源的新接收，保留已排队任务</label>
+<button class="quiet" name="action" value="stop">停用监听账号</button></form></details>
+{{else}}
+<form method="post" action="/telegram"><input type="hidden" name="epoch" value="{{.Epoch}}"><button name="action" value="start">启用监听账号</button></form>
+{{end}}
+{{if and .Connected (not .Cooldown)}}
+<h2>添加频道或群组</h2>
+<form class="tools" method="post" action="/telegram"><input type="hidden" name="epoch" value="{{.Epoch}}">
+<input type="text" aria-label="已加入的来源" name="reference" autocomplete="off" required maxlength="512" placeholder="@用户名、聊天 ID 或链接"><button name="action" value="add">添加来源</button></form>
+<p>仅添加已加入的来源。新来源默认暂停、需确认，默认筛选至少 50 MiB 的视频。</p>
+{{end}}
+<h2>监听来源</h2>
+<small>展开来源调整设置。复杂规则、命名、历史缺口和完整待确认列表可在 Bot 的 /status 管理。</small>
+{{range .Sources}}
+<article>
+<div class="source"><b>{{.Title}}</b><span class="{{if .Enabled}}live{{end}}">{{if .Enabled}}已启用{{else}}已暂停{{end}}</span></div>
+<small>{{if .Auto}}自动入库{{else}}确认后入库{{end}} · 最小 {{size .Minimum}}{{if .Maximum}} · 最大 {{size .Maximum}}{{end}} · {{.Groups}} 组条件 · {{len .Excluded}} 个排除词{{if .Gap}} · <span class="note">有历史缺口</span>{{end}}</small>
+<details><summary>来源设置</summary>
+<form class="options" method="post" action="/telegram">
+<input type="hidden" name="epoch" value="{{$.Epoch}}">{{template "source-key" .}}
+{{if .Enabled}}<button class="quiet" name="action" value="pause">暂停来源</button><small>已入队任务不受影响</small>
+{{else if and $.Connected (not $.Cooldown)}}
+<label><input type="checkbox" name="confirm" value="yes" required>确认启用此来源，接续最多回看 6 小时</label>
+<button name="action" value="enable">从现在开始</button><button class="quiet" name="action" value="resume">接续上次进度</button>
+{{else}}<small>连接监听账号并结束冷却后可启用来源</small>{{end}}</form>
+<form class="options" method="post" action="/telegram">
+<input type="hidden" name="epoch" value="{{$.Epoch}}">{{template "source-key" .}}
+{{if .Auto}}<button class="quiet" name="action" value="confirm">改为确认后入库</button>
+{{else}}<label><input type="checkbox" name="confirm" value="yes" required>符合规则的新视频可直接排队，不再逐条确认</label>
+<button name="action" value="auto">开启自动入库</button>{{end}}</form>
+<form class="options" method="post" action="/telegram">
+<input type="hidden" name="epoch" value="{{$.Epoch}}">{{template "source-key" .}}
+<label>最小文件大小 <input type="number" name="minimum" min="0" max="104857600" step="1" placeholder="整数" required> MiB</label>
+<button class="quiet" name="action" value="minimum">保存门槛</button><small>0 表示不限下限，其余规则不变</small></form>
+{{if eq $.Controls 1}}<form class="options" method="post" action="/telegram">
+<input type="hidden" name="epoch" value="{{$.Epoch}}">{{template "source-key" .}}
+<label>最大文件大小 <input type="number" name="maximum" min="0" max="104857600" step="1" required> MiB</label>
+<button class="quiet" name="action" value="maximum">保存上限</button><small>0 表示不限上限</small></form>{{end}}
+<form method="post" action="/telegram"><input type="hidden" name="epoch" value="{{$.Epoch}}">{{template "source-key" .}}
+<label>排除词 · 每行一个，最多 20 个<textarea name="exclude" rows="3">{{range .Excluded}}{{.}}{{"\n"}}{{end}}</textarea></label>
+<button class="quiet" name="action" value="exclude">保存排除词</button></form>
+</details>
+</article>
+{{else}}<p>还没有为此账号添加来源。</p>{{end}}
+{{end}}
+{{end}}
+<h2>最近入库</h2><p>Telegram 交接 {{.Receipts}} 次 · 去重后 {{.Unique}} 部　<a href="/tasks">查看网盘归档 →</a></p>
+{{range .Recent}}<div class="recent"><a href="/watch/{{.ID}}">{{.Title}}</a><small>{{.Source}} · {{if eq .State "paused"}}归档已暂停{{else if eq .State "error"}}归档异常{{else}}{{state .State}}{{end}}</small></div>
+{{else}}<p>私聊发送视频或启用监听后，成功入库的视频会出现在这里。</p>{{end}}
+</section>
+{{end}}
+{{define "source-key"}}<input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="revision" value="{{.Revision}}">{{end}}

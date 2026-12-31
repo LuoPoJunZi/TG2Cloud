@@ -1,0 +1,212 @@
+{{define "tasks"}}
+<style>
+#jobs .line{margin:0 0 18px;gap:12px}
+#jobs h1{margin-right:auto}
+#jobs form{display:flex;gap:8px}
+#jobs input[type=search]{flex:1}
+#jobs nav{overflow:auto;gap:24px;border-bottom:1px solid var(--line)}
+#jobs nav button{background:none;color:var(--sub);border-radius:0;padding:0 1px}
+#jobs nav [aria-pressed=true]{box-shadow:inset 0 -2px var(--a);color:var(--a)}
+#jobs .tools{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin:15px 0}
+#jobs label{display:flex;gap:10px;align-items:center;font-size:14px}
+#jobs input[type=checkbox]{width:18px;height:18px;accent-color:var(--a);margin:0;flex-shrink:0}
+#jobs .tools select{margin-left:auto;min-width:0}
+#jobs article{display:grid;grid-template-columns:24px minmax(0,1.5fr) minmax(200px,1fr) auto;gap:16px;align-items:center;padding:18px 0;border-bottom:1px solid var(--line)}
+#jobs article a{display:block;color:var(--ink);overflow-wrap:anywhere;font-weight:600}
+#jobs small{display:block;overflow-wrap:anywhere}
+#jobs progress{display:block;width:100%;height:8px;accent-color:var(--a);margin:7px 0}
+#jobs button:disabled{opacity:.5;cursor:default}
+#jobs .actions{min-width:146px;display:flex;gap:6px;justify-content:end}
+#jobs .actions button{font-size:14px;height:36px;padding:0 12px}
+#jobs .status{font-size:14px;color:var(--a)}
+#jobs .problem{color:#ffc189}
+#jobs .pages{display:flex;align-items:center;justify-content:center;gap:16px;margin-top:24px}
+#jobs .pages[hidden]{display:none}
+#jobs [role=status]{color:var(--a)}
+#jobs #connection{margin:0 0 8px}
+@media(max-width:740px){
+ #jobs article{grid-template-columns:20px minmax(0,1fr);gap:8px 12px}
+ #jobs article .detail,#jobs .actions{grid-column:2}
+ #jobs .actions{justify-content:start}
+ #jobs .tools{gap:8px}
+ #jobs .tools select,#jobs .tools button{font-size:14px;padding:0 9px}
+ #jobs form{width:100%}
+ #jobs nav{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:0 6px}
+ #jobs nav button{font-size:14px}
+ #jobs .actions button{height:40px;min-width:68px}
+ #jobs .actions:empty{display:none}
+}
+</style>
+<section id="jobs">
+<a href="/admin" class="back">← 返回管理</a>
+<div class="line"><h1>归档任务</h1><form id="find"><input type="search" placeholder="片名或目标别名" aria-label="搜索任务" maxlength="128"><button>搜索</button></form></div>
+<small id="connection">正在读取任务…</small>
+<nav aria-label="任务状态">
+<button data-tab="">全部任务</button><button data-tab="active">进行中</button><button data-tab="failed">异常</button><button data-tab="waiting">等待中</button><button data-tab="paused">已暂停</button><button data-tab="done">已完成</button><button data-tab="local">未归档</button>
+</nav>
+<div class="tools">
+<label><input type="checkbox" id="all">本页全选</label>
+<select id="operation" aria-label="批量操作"><option value="retry">重试异常</option><option value="queue">立即排队</option><option value="pause">暂停调度</option><option value="resume">恢复调度</option></select>
+<button id="apply" disabled>执行 (0)</button>
+</div>
+<div role="status"></div>
+<div id="jobRows"></div>
+<div class="pages" hidden><button class="quiet" id="prev">上一页</button><span></span><button class="quiet" id="next">下一页</button></div>
+<p>上传进度按读取的文件字节统计。传完后仍需网盘确认和完整核验。暂停仅阻止后续调度。</p>
+<noscript>查看和管理归档任务需要启用 JavaScript。</noscript>
+</section>
+<script nonce="{{.TaskNonce}}">
+(()=>{
+const $=s=>document.querySelector('#jobs '+s);
+const tabs=[...document.querySelectorAll('#jobs [data-tab]')];
+const list=$('#jobRows'),message=$('[role=status]'),all=$('#all');
+const states={local:'未归档',waiting:'等待策略触发',queued:'排队中',verify:'等待复核',cleanup:'等待本地释放',remote:'已完成 · 仅网盘',kept:'已完成 · 保留本地'};
+const stages={prepare:'检查远端',local:'校验本地文件',upload:'上传中',confirm:'等待远端确认',verify:'核验中',cleanup:'释放本地副本'};
+const faults={authorization:'请检查授权',limited:'网盘限流',verification:'远端核验未通过',missing:'远端文件暂未找到',local:'本地文件异常',transfer:'传输异常'};
+const actions={queue:'排队',retry:'重试',pause:'暂停',resume:'恢复'};
+const modes={off:'归档已关闭，请先在网盘管理中启用',daily:'定时归档',instant:'即时归档',smart:'智能归档'};
+let page=1,query='',filter='',timer,serial=0,data=[],writing=false,off=true;
+const selected=new Set();
+function node(parent,name,text,cls){
+ const el=document.createElement(name);
+ if(text!==undefined)el.textContent=text;
+ if(cls)el.className=cls;
+ parent.append(el);return el;
+}
+function size(n){return n>=1073741824?(n/1073741824).toFixed(2)+' GiB':(n/1048576).toFixed(2)+' MiB'}
+function allowed(t){
+ if(t.Stage||['kept','remote'].includes(t.State))return [];
+ if(t.Paused)return ['resume'];
+ if(t.State==='local')return off?[]:['queue'];
+ const result=['pause'];
+ if(!off){
+  if(t.Error&&t.Due&&(!['limited','authorization'].includes(t.Error)||t.Due*1000<=Date.now()))result.unshift('retry');
+  else if(!t.Error&&t.State==='waiting')result.unshift('queue');
+ }
+ return result;
+}
+function selection(){
+ const count=selected.size;
+ all.checked=count>0&&count===data.filter(t=>allowed(t).length).length;
+ all.indeterminate=count>0&&!all.checked;
+ all.disabled=writing||!data.some(t=>allowed(t).length);
+ $('#apply').disabled=writing||!count;
+ $('#apply').textContent='执行 ('+count+')';
+}
+function updateBar(bar,t){
+ bar.value=t.Bytes;
+ let info=Math.floor(100*t.Bytes/t.Size)+'% · '+size(t.Bytes)+' / '+size(t.Size);
+ if(t.Stage==='upload'){
+  if(t.Resumed)info+=' · 续传 '+size(t.Resumed);
+  if(t.Size>0&&t.Bytes>=t.Size)info+=' · 已读完，等待网盘响应';
+  else if(t.BytesPerSecond>0){
+   const speed=t.BytesPerSecond>=1048576?size(t.BytesPerSecond):(t.BytesPerSecond/1024).toFixed(1)+' KiB';
+   info+=' · '+speed.replace(' ','\u00a0')+'/s';
+  }
+  else if(t.IdleSeconds>=15)info+=' · '+t.IdleSeconds+' 秒无新增进度';
+ }
+ bar.nextElementSibling.textContent=info;
+}
+let layoutKey='';
+function paint(){
+ const focus=document.activeElement?.dataset.key;
+ list.replaceChildren();
+ for(const key of selected)if(!data.some(t=>t.Token===key&&allowed(t).length))selected.delete(key);
+ if(!data.length)node(list,'p',!filter&&!query?'还没有归档任务，可在「未归档」中选择视频排队。':'当前没有符合条件的任务','empty');
+ for(const t of data){
+  const item=node(list,'article'),ops=allowed(t);
+  const box=node(item,'input');box.type='checkbox';box.setAttribute('aria-label','选择 '+t.Title);
+  box.dataset.key=t.ID;box.checked=selected.has(t.Token);box.disabled=!ops.length||writing;
+  box.onchange=()=>{if(box.checked)selected.add(t.Token);else selected.delete(t.Token);selection()};
+  const meta=node(item,'div'),a=node(meta,'a',t.Title);a.href='/watch/'+t.ID;
+  node(meta,'small',[size(t.Size),t.Target||'未设置目标',t.Release?'核验后释放':'保留本地'].join(' · '));
+  const detail=node(item,'div',undefined,'detail');
+  const problem=!t.Stage&&t.Error;
+  const label=t.Stage?stages[t.Stage]:t.Paused?'已暂停':problem?'等待重试':states[t.State];
+  node(detail,'div',label,problem?'status problem':'status');
+  if(['upload','verify'].includes(t.Stage)){
+   const bar=node(detail,'progress');bar.max=t.Size;bar.setAttribute('aria-label',label);
+   node(detail,'small');updateBar(bar,t);
+  }
+  if(problem){
+   node(detail,'small',(faults[t.Error]||'归档异常')+' · 已失败 '+t.Attempts+' 次');
+   if(!t.Paused&&!off)node(detail,'small',t.Due>Date.now()/1000?'最早重试 '+new Date(t.Due*1000).toLocaleString():'已等待调度');
+  }
+  const tools=node(item,'div',undefined,'actions');
+  for(const op of ops){
+   const b=node(tools,'button',actions[op],'quiet');b.disabled=writing;b.dataset.key=t.ID+op;
+   b.onclick=()=>submit(op,[t]);
+  }
+ }
+ selection();
+
+ $('.pages span').textContent='第 '+page+' 页';
+ $('#prev').disabled=page===1;
+ if(focus)list.querySelector('[data-key="'+focus+'"]')?.focus({preventScroll:true});
+}
+function schedule(ms){clearTimeout(timer);if(!document.hidden)timer=setTimeout(refresh,ms)}
+async function refresh(){
+ if(writing||document.hidden)return;
+ const ticket=++serial;
+ clearTimeout(timer);
+ try{
+  const res=await fetch('/api/tasks?'+new URLSearchParams({filter,page,q:query}),{cache:'no-store'});
+  if(ticket!==serial)return;
+  if(res.status===401||res.status===403){location.replace('/tasks');return}
+  if(!res.ok)throw Error();
+  const payload=await res.json();
+  if(ticket!==serial)return;
+  if(!payload.Items.length&&page>1){page--;return refresh()}
+  data=payload.Items;off=payload.Mode==='off';
+  $('#connection').textContent=modes[payload.Mode]+(off?'':' · '+payload.Target)+' · 每 2 秒刷新';
+  $('#next').disabled=!payload.More;
+  const key=JSON.stringify([off,data.map(t=>[t.Token,t.Title,t.Stage,t.Size,allowed(t),t.Due*1000>Date.now()])]);
+  if(key!==layoutKey){paint();layoutKey=key}
+  else{
+   data.forEach((t,i)=>{
+    if(t.Stage==='upload'||t.Stage==='verify')updateBar(list.children[i].querySelector('progress'),t);
+   });
+  }
+  $('.pages').hidden=page===1&&!payload.More;
+  schedule(2000);
+ }catch{
+  if(ticket===serial){$('#connection').textContent='刷新失败，稍后自动重试';schedule(6000)}
+ }
+}
+async function submit(action,rows){
+ if(writing)return;
+ const valid=rows.filter(t=>allowed(t).includes(action));
+ if(!valid.length){message.textContent='所选任务不适用此操作';return}
+ if((rows.length>1||action==='queue')&&!confirm('确认'+actions[action]+' '+valid.length+' 项？'+(action==='queue'&&valid.some(t=>t.Release)?'核验后将释放对应的本地副本。':'')))return;
+ writing=true;serial++;clearTimeout(timer);selection();
+ try{
+  const res=await fetch('/api/tasks',{method:'POST',body:new URLSearchParams({action,items:valid.map(t=>t.Token).join(',')})});
+  if(!res.ok)throw Error();
+  const result=await res.json();
+  message.textContent='已处理 '+result.changed+' 项，跳过 '+(rows.length-result.changed)+' 项';
+  selected.clear();layoutKey='';
+ }catch{message.textContent='未确认操作结果，请刷新核对'}
+ finally{writing=false;selection();refresh()}
+}
+function reset(){
+ selected.clear();message.textContent='';layoutKey='';data=[];paint();
+ $('.pages').hidden=true;
+ list.textContent='正在读取任务…';
+ for(const tab of tabs)tab.setAttribute('aria-pressed',String(tab.dataset.tab===filter));
+ refresh();
+}
+for(const tab of tabs)tab.onclick=()=>{
+ filter=tab.dataset.tab;page=1;
+ $('#operation').value=({paused:'resume',waiting:'pause',local:'queue'})[filter]||'retry';
+ reset();
+};
+$('#find').onsubmit=e=>{e.preventDefault();query=$('#find input').value.trim();page=1;reset()};
+$('#prev').onclick=()=>{page--;reset()};
+$('#next').onclick=()=>{page++;reset()};
+all.onchange=()=>{selected.clear();if(all.checked)for(const t of data)if(allowed(t).length)selected.add(t.Token);paint()};
+$('#apply').onclick=()=>submit($('#operation').value,data.filter(t=>selected.has(t.Token)));
+document.addEventListener('visibilitychange',()=>{clearTimeout(timer);if(!document.hidden)refresh()});
+reset();
+})();
+</script>
+{{end}}

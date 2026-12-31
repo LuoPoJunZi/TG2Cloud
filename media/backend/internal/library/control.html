@@ -1,0 +1,84 @@
+{{define "controlStyle"}}
+<style>
+.ops{font-variant-numeric:tabular-nums;margin:22px 0}
+.ops h2,.ops h1{margin:0}
+.ops .barline,.ops .actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.ops .barline{justify-content:space-between}
+.ops section,.ops .job{border-top:1px solid var(--line);padding:18px 0}
+.ops .job{padding:12px 0}
+.ops .job a{overflow-wrap:anywhere}
+.ops .job button{flex:none}
+.ops button{font-size:14px}
+.ops .stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px;margin:18px 0}
+.ops .stats strong{font-size:19px;margin:4px 0}
+.ops .accent,.ops summary{color:var(--a)}
+.ops .notice{color:#ffce89}
+.ops summary{cursor:pointer;min-height:36px}
+.ops progress{width:100%;height:7px;accent-color:var(--a);display:block;margin-top:12px}
+.ops label{display:grid;gap:7px;font-size:14px}
+.ops input{width:100%}
+.ops .settings{align-items:end}
+.ops .settings label{flex:1;min-width:140px}
+.ops .settings input[type=checkbox]{width:18px;height:18px;accent-color:var(--a);margin:0}
+.ops .settings .ack{display:flex;align-items:center}
+.ops .settings:target{outline:1px solid var(--a)}
+.ops .job div{min-width:0;flex:1}
+.ops .job small{display:block}
+.ops .quiet:hover{border-color:var(--a)}
+@media(max-width:760px){.ops .stats{grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}.ops .stats strong{font-size:16px}.ops .stats div:last-child:nth-child(odd){grid-column:1/-1}.ops .settings button{width:100%}.ops .barline{gap:12px}}
+</style>
+{{end}}
+{{define "overview"}}
+{{template "controlStyle"}}
+{{with .Overview}}
+<section class="ops">
+<div class="barline"><h2>运行概览</h2><div class="actions"><a href="/processing">媒体处理</a> · <a href="/processing#settings">系统设置</a></div></div>
+<div class="stats">
+<div><small>视频总数 · {{$.Total}} 部</small><strong>本地 {{.Local}} · 挂载 {{.Mounted}}</strong><small>已归档 {{index $.Status.States "remote"}} 部仅网盘 · {{index $.Status.States "kept"}} 部双份</small></div>
+<div><small>监听转存</small>{{if .Bot.Online}}<strong>排队 {{.Bot.Queued}} · 处理中 {{.Bot.Active}}</strong><small>{{if .Bot.Downloading}}其中下载 {{.Bot.Downloading}} · {{end}}{{if .Bot.Cooldown}}冷却 {{.Bot.Cooldown}} 秒{{else}}最近 20 秒内同步{{end}}</small>{{else}}<strong>{{if .Bot.Paired}}等待同步{{else}}未连接 Bot{{end}}</strong>{{end}}</div>
+<div><small>归档 · 运行 {{.Active}}</small><strong>上传 {{.Uploading}} · 异常 {{.Failed}}</strong><small>等待调度 {{.Waiting}}</small></div>
+<div><small>存储目录</small><strong>{{.Drives}} 个目标{{if .Problems}} · <a class="notice" href="/drives">{{.Problems}} 个需检查</a>{{end}}</strong><small>归档策略 · {{mode $.Status.Policy.Mode}} {{$.Status.Policy.Target}}</small></div>
+<div><small>本地原件</small><strong>{{size $.Status.LocalBytes}}</strong><small>磁盘可用 {{if ge .Disk 0}}{{size .Disk}}{{else}}未知{{end}}</small></div>
+<div><small>预览缓存{{if .Reason}} · {{.Reason}}{{end}}</small><strong>{{size .Stored}}</strong><small>上限 {{size .Limit}}</small></div>
+</div></section>
+{{end}}
+{{end}}
+{{define "control"}}
+{{template "controlStyle"}}
+<div class="ops" style="max-width:960px;margin:auto">
+<a class="back" href="/admin">← 返回管理</a>
+<div class="barline"><h1>媒体处理</h1><div class="actions"><a href="/mounts">网盘挂载</a><a href="/processing">刷新</a></div></div>
+{{if .Notice}}<p class="accent" role="status">{{.Notice}}</p>{{end}}
+<p>{{if .Reason}}<span class="notice">{{.Reason}}</span>{{else if .Current}}正在处理 · {{.Current}}{{else if .Pending}}等待调度{{else}}暂无运行任务{{end}} · 已启用预览的挂载视频 {{.Total}} 部</p>
+<div class="stats">
+<div><small>完整预览</small><strong>{{.Ready}} / {{.Total}}</strong><small>待处理 {{.Pending}} · 待重试 {{.Retry}} · 缺项 {{.Partial}} · 已回收 {{.Evicted}}</small></div>
+<div><small>今日读取 · UTC</small><strong>{{size .Used}} / {{.Daily}} MiB</strong><progress value="{{.Used}}" max="{{.DailyBytes}}" aria-label="读取用量"></progress></div>
+<div><small>缓存 · 动态上限</small><strong>{{size .Stored}} / {{size .Limit}}</strong><progress value="{{.Stored}}" max="{{.Limit}}" aria-label="缓存用量"></progress></div>
+</div>
+<form class="actions" method="post" action="/processing">
+<input type="hidden" name="revision" value="{{.Revision}}">
+{{if .Paused}}<button name="action" value="resume">恢复处理</button>{{else}}<button name="action" value="pause">暂停处理</button>{{end}}
+<button class="quiet" name="action" value="retry" {{if not .Retry}}disabled{{end}}>重试失败项</button>
+<button class="quiet" name="action" value="fill" {{if not (or .Partial .Evicted)}}disabled{{end}}>补齐缺失项</button>
+</form>
+<p>仅影响挂载视频的后台预览。优先处理最近观看和新增的视频，转存繁忙时降低频率。</p>
+<section id="settings"><h2>系统设置</h2>
+<p>可用内存 {{if ge .Memory 0}}{{size .Memory}}{{else}}未知{{end}} · 磁盘可用 {{if ge .Disk 0}}{{size .Disk}}{{else}}未知{{end}}</p>
+<form class="actions settings" method="post" action="/processing"><input type="hidden" name="revision" value="{{.Revision}}">
+<label>每日读取上限（MiB）<input required type="number" name="daily" min="16" max="4096" value="{{.Daily}}"></label>
+<label>缓存上限（MiB）<input required type="number" name="capacity" min="16" max="1024" value="{{.Capacity}}"></label>
+<button name="action" value="save">保存设置</button></form>
+<p>每天可设 16–4096 MiB，缓存可设 16–1024 MiB。实际缓存上限随资源调整。缓存满时回收超过七天未观看的旧预览，原片保持不变。</p>
+<details><summary>清理所有挂载预览</summary>
+<form class="actions settings" method="post" action="/processing"><input type="hidden" name="revision" value="{{.Revision}}">
+<label class="ack"><input type="checkbox" required name="confirm" value="yes">确认清除挂载封面、短片和定位图</label><button class="quiet" name="action" value="clear">确认清理</button></form>
+<p>下次观看或手动补齐时重新生成。数据库会复用空闲空间。</p></details></section>
+<section><h2>需要处理的视频</h2>
+{{if .Issues}}<p>最多展示 30 部，批量操作覆盖全部符合条件的视频。</p>{{end}}
+{{range .Issues}}<form class="barline job" action="/processing" method="post">
+<div><a href="/watch/{{.ID}}">{{.Title}}</a><small>{{.Reason}}</small></div>
+<input type="hidden" name="revision" value="{{$.Revision}}"><input type="hidden" name="video" value="{{.ID}}">
+<button class="quiet" name="action" value="one">重新处理</button></form>
+{{else}}<p>暂无失败或缺失项。</p>{{end}}</section>
+</div>
+{{end}}

@@ -1,0 +1,72 @@
+{{define "drives"}}
+<style>
+.vault{max-width:940px;margin:auto;overflow-wrap:anywhere}
+.vault section{background:#15252c;border:1px solid #30434b;border-radius:16px;padding:clamp(14px,3vw,26px);margin:18px 0}
+.vault h2{font-size:19px;margin:0 0 14px}.vault summary{cursor:pointer;font-weight:600}
+.vault form,.vault article{display:flex;align-items:center;flex-wrap:wrap;gap:12px;margin:12px 0}
+.vault input,.vault select{max-width:100%;min-width:0;background:#0c171e;color:#edf6f6;border:1px solid #40545b;border-radius:8px;padding:11px}
+.vault label{min-width:0;max-width:100%}.vault button{white-space:normal}
+.vault small,.vault p{color:#adc7c9}.vault [role=status]{color:#76ebce}
+.vault article{border-top:1px solid #36474e;padding-top:12px;justify-content:space-between}
+.vault img{max-width:100%;height:auto}
+.vault input[type=checkbox]{width:18px;height:18px;padding:0;accent-color:#76ebce;vertical-align:middle}
+.vault details{min-width:0;max-width:100%}.vault input:not([type=checkbox]){width:min(100%,260px)}
+</style>
+<div class="vault"><a class="back" href="/admin">← 返回管理</a><div class="line"><h1>网盘管理</h1><a href="/mounts">挂载已有视频 →</a></div>
+{{if .Message}}<p role="status">{{.Message}}</p>{{end}}
+{{if .Session}}
+<section><h2>115 扫码授权</h2><img src="/drives/qr/{{.Session}}" alt="115 授权二维码" width="256">
+<p>请用 115 客户端扫码并确认。{{if .Auto}}页面会自动检查。{{end}}</p>
+<form method="post" action="/drives" id="scan"><input type="hidden" name="session" value="{{.Session}}"><button name="action" value="poll" id="poll">检查授权</button><button name="action" value="cancel">取消</button></form>
+{{if .Nonce}}<script nonce="{{.Nonce}}">
+const form=document.getElementById('scan');
+const timer=setTimeout(()=>form.requestSubmit(document.getElementById('poll')),2500);
+form.addEventListener('submit',()=>clearTimeout(timer));
+</script>{{end}}</section>
+{{else}}
+{{if .Account}}
+<section id="picker"><h2>选择上传目录 · {{accountLabel .Account}}</h2>
+{{if .From}}
+<form method="post" action="/drives"><input type="hidden" name="account" value="{{.Account}}"><input type="hidden" name="parent" value="{{.From}}"><input type="hidden" name="offset" value="{{.FromOffset}}"><button name="action" value="browse">返回上级</button><strong>{{.CurrentName}}</strong></form>
+<details><summary>选择当前目录</summary>
+<form method="post" action="/drives"><input type="hidden" name="account" value="{{.Account}}"><input type="hidden" name="parent" value="{{.From}}"><input type="hidden" name="offset" value="{{.FromOffset}}"><input type="hidden" name="folder" value="{{.Parent}}">{{template "alias"}}<button name="action" value="select">保存</button></form></details>
+{{end}}
+{{if .Web}}<details><summary>新建文件夹</summary>
+<form method="post" action="/drives"><input type="hidden" name="account" value="{{.Account}}"><input type="hidden" name="parent" value="{{.Parent}}"><input required name="title" aria-label="文件夹名称" placeholder="文件夹名称"><button name="action" value="mkdir">在网盘创建</button></form></details>{{end}}
+<form method="post" action="/drives"><input type="hidden" name="account" value="{{.Account}}"><input type="hidden" name="offset" value="0"><input type="hidden" name="action" value="browse"><button name="parent" value="0">回到根目录</button> 当前目录 ID {{.Parent}}</form>
+{{range .Folders}}<article><strong>{{.Name}}</strong>
+<form method="post" action="/drives"><input type="hidden" name="account" value="{{$.Account}}"><input type="hidden" name="parent" value="{{.ID}}"><input type="hidden" name="offset" value="0"><input type="hidden" name="from" value="{{$.Parent}}"><input type="hidden" name="fromOffset" value="{{$.Offset}}"><input type="hidden" name="currentName" value="{{.Name}}"><button name="action" value="browse">进入</button></form>
+<details><summary>选用此目录</summary>
+<form method="post" action="/drives"><input type="hidden" name="account" value="{{$.Account}}"><input type="hidden" name="parent" value="{{$.Parent}}"><input type="hidden" name="offset" value="{{$.Offset}}"><input type="hidden" name="folder" value="{{.ID}}">{{template "alias"}}<button name="action" value="select">保存</button></form></details></article>
+{{else}}<p>本页没有子目录。</p>{{end}}
+{{if .Next}}<form method="post" action="/drives"><input type="hidden" name="account" value="{{.Account}}"><input type="hidden" name="parent" value="{{.Parent}}"><input type="hidden" name="offset" value="{{.Next}}"><input type="hidden" name="from" value="{{.From}}"><input type="hidden" name="fromOffset" value="{{.FromOffset}}"><input type="hidden" name="currentName" value="{{.CurrentName}}"><button name="action" value="browse">下一页</button></form>{{end}}
+<a href="/drives">取消选择</a></section>
+{{end}}
+<section><h2>115 网盘</h2>
+<form method="post" action="/drives"><button name="action" value="web">扫码绑定 115</button><small>无需 AppID · 使用 115 网页登录</small></form>
+<p>仅在自己信任的服务器扫码。登录会话加密保存在本机，可能影响其他网页登录。核验和中转播放消耗服务器流量。</p>
+{{range $id,$state:=.Accounts}}<article><strong>{{accountLabel $id}}</strong><small>{{$state}}</small>
+<form method="post" action="/drives"><input type="hidden" name="account" value="{{$id}}"><input type="hidden" name="parent" value="0"><input type="hidden" name="offset" value="0"><button name="action" value="browse">选择目录</button>
+{{if webAccount $id}}<button name="action" value="web">重新扫码</button>{{end}}
+<details><summary>移除授权</summary><label><input type="checkbox" name="confirm"> 确认</label><button name="action" value="forget">移除本机授权</button></details></form></article>{{end}}
+<details><summary>高级 · 115 开放平台</summary>
+<p>支持自动续期和归档。请使用自己的 115 开放平台 AppID。</p>
+<form method="post" action="/drives"><input name="app" required inputmode="numeric" placeholder="115 AppID" aria-label="115 AppID"><button name="action" value="start">生成二维码</button></form></details></section>
+<section><details><summary>添加 WebDAV</summary><p>填写公网 HTTPS 完整子目录。更新密码时保持目标名称、目录和权限不变。</p>
+<form method="post" action="/drives" autocomplete="off">{{template "alias"}}<input type="url" name="folder" required placeholder="https://example.org/videos" aria-label="WebDAV 目录"><input name="user" required placeholder="用户名" aria-label="用户名"><input name="password" type="password" autocomplete="new-password" required placeholder="密码" aria-label="密码"><button name="action" value="dav">检查并保存</button></form></details></section>
+<section><h2>已绑定目录</h2>
+{{range .Targets}}<article><div><strong>{{.Name}} · {{if eq .Kind "115web"}}115 网页{{else}}{{.Kind}}{{end}}{{if .ReadOnly}} · 只读{{end}}</strong><p>{{.Label}} {{if ne .Kind "webdav"}} · ID {{.Folder}}{{end}}</p><small>{{if .Auth}}{{accountLabel .Auth}}{{else}}环境变量授权{{end}}</small>
+<p>连接检查 · {{.Result}} {{.Checked}}</p>
+{{if .Used.Valid}}<small>已用 {{size .Used.Int64}}　</small>{{end}}{{if .Available.Valid}}<small>可用 {{size .Available.Int64}}</small>{{end}}
+{{if .LastScan}}<p>上次扫描成功 {{.LastScan}}</p>{{end}}{{if .ScanError}}<p>{{.ScanError}}</p>{{end}}</div>
+<form method="post" action="/drives"><input type="hidden" name="name" value="{{.Name}}"><button name="action" value="check">检查连接</button>
+<details><summary>移除</summary><label><input type="checkbox" name="confirm"> 确认</label><button name="action" value="remove">移除目标</button></details></form></article>{{else}}<p>尚未绑定目录，视频保存在本地。</p>{{end}}</section>
+<section><h2>归档设置</h2><p>已有任务保留原目标和清理选项。智能模式需要设置预算并允许释放本地原件。</p>
+<form method="post" action="/drives">
+<label>上传目标 <select name="target"><option value="">请选择</option>{{range .Targets}}{{if not .ReadOnly}}<option {{if eq $.Policy.Target .Name}}selected{{end}}>{{.Name}}</option>{{end}}{{end}}</select></label>
+<label>模式 <select name="mode"><option value="off">关闭</option><option value="instant" {{if eq .Policy.Mode "instant"}}selected{{end}}>即时</option><option value="daily" {{if eq .Policy.Mode "daily"}}selected{{end}}>定时</option><option value="smart" {{if eq .Policy.Mode "smart"}}selected{{end}}>智能</option></select></label>
+<label>定时时间（服务时区） <input type="time" name="at" value="{{.Policy.At}}" required></label>
+<label>本地预算（GiB） <input name="budget" type="number" min="0" step="any" value="{{.BudgetGiB}}" required></label>
+<label><input type="checkbox" name="release" {{if .Policy.Release}}checked{{end}}> 远端核验通过后释放本地原件</label><button name="action" value="policy">保存设置</button></form></section>
+{{end}}</div>{{end}}
+{{define "alias"}}<input name="name" required maxlength="31" placeholder="目标名称，如 VIDEO_1" aria-label="目标名称"><label><input type="checkbox" name="readonly"> 只读</label>{{end}}

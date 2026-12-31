@@ -1,0 +1,47 @@
+{{define "mounts"}}
+<style>
+.mounts{max-width:960px;margin:auto}
+.mounts .line{margin:0 0 14px}
+.mounts article{border-top:1px solid var(--line);padding:20px 0;display:grid;grid-template-columns:1fr auto;align-items:center;gap:10px}
+.mounts form{display:flex;align-items:center;gap:10px;flex-wrap:wrap;justify-content:end}
+.mounts label{display:flex;align-items:center;gap:8px;font-size:14px}
+.mounts input{width:18px;height:18px;flex:none;accent-color:var(--a);padding:0;margin:0}
+.mounts b{font-size:18px;margin-right:12px}
+.mounts small{display:block;margin:6px 0}
+.mounts .note{color:#ffce89}
+.mounts .live{color:var(--a)}
+.mounts form button{font-size:14px}
+@media(max-width:720px){.mounts article{grid-template-columns:minmax(0,1fr)}.mounts form{justify-content:start}.mounts label{width:100%}}
+</style>
+<section class="mounts">
+<a class="back" href="/admin">← 返回管理</a>
+<div class="line"><h1>网盘挂载</h1><a href="/drives">添加网盘或目录 →</a></div>
+<p>挂载后立即扫描，每 6 小时更新。自动预览按需读取视频片段，不上传或删除原件。</p>
+<small>{{.Usage}} · <a href="/processing">媒体处理与设置 →</a></small>
+<details><summary>自动预览怎么计算用量？</summary><p>后台逐部提取视频信息、封面、静音短片和时间轴缩略图。每部最多申请 24 MiB，失败的请求也计入，按 UTC 零点重置每日额度。播放另计。部分视频可能只有封面或基本信息。</p><p>缓存满时优先回收超过七天未观看的旧预览。关闭预览或停止挂载可释放该目录的预览缓存，数据库会复用腾出的空间。</p></details>
+<p class="note">目录及子目录内的视频会对所有已启用的网站成员开放。请只挂载可共享的目录。</p>
+{{if .Busy}}<p role="status">扫描中，页面每 5 秒刷新。已完成的索引仍可使用。</p>{{end}}
+{{range .Items}}
+<article><div>
+<b>{{.Name}}</b>{{if eq .Kind "115web"}}115 扫码{{else if eq .Kind "115"}}115 开放平台{{else}}WebDAV{{end}}
+<small>{{if eq .State "off"}}未挂载{{else}}
+<span class="live">{{if eq .State "ready"}}已挂载{{else if eq .State "queued"}}排队中{{else if eq .State "scanning"}}正在扫描{{else}}扫描未完成{{end}}</span> · {{.Count}} 部视频
+{{if .Last}} · 上次成功 {{.Last}}{{end}}{{if .Next}} · 下次扫描 {{.Next}}{{end}}{{end}}</small>
+{{if .Error}}<small class="note">{{.Error}}，保留上次索引。</small>{{end}}
+{{if .Art}}<small>自动预览 · 已处理 {{.Generated}} / {{.Count}}{{if .Deferred}} · 待重试 {{.Deferred}}{{end}}</small>{{end}}
+</div>
+<form action="/mounts" method="post">
+<input type="hidden" name="name" value="{{.Name}}"><input type="hidden" name="binding" value="{{.Binding}}"><input type="hidden" name="revision" value="{{.Revision}}">
+{{if eq .State "off"}}
+<label><input type="checkbox" name="art" value="yes" checked>自动生成封面和预览</label>
+<label><input type="checkbox" name="confirm" required value="yes">确认向全部成员开放该目录</label><button name="action" value="mount">挂载并扫描</button>
+{{else}}
+{{if .Count}}<a href="/?view=mounted&amp;mount={{.Name}}">浏览视频</a>{{end}}
+{{if or (eq .State "ready") (eq .State "failed")}}<button name="action" value="refresh">重新扫描</button>
+{{if .Art}}<button class="quiet" name="action" value="clear-art">关闭并清除预览</button>{{else}}<button name="action" value="enable-art">开启自动预览</button>{{end}}{{end}}
+<button class="quiet" name="action" value="off">停止挂载</button>
+{{end}}</form></article>
+{{else}}<p>还没有绑定目录。请先在网盘管理中添加 WebDAV 或选择 115 目录。</p>{{end}}
+<small>停止挂载会隐藏索引和停止后续扫描。已有上传任务、网盘文件和授权不变。</small>
+</section>
+{{end}}

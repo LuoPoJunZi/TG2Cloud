@@ -1,0 +1,625 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0d1118">
+<meta name="referrer" content="no-referrer">
+<title>{{if .Admin}}管理 · {{end}}{{with .Current}}{{.Title}} · {{end}}TG2Cloud Media</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:dark;--ink:#f3f6fa;--sub:#a3afc1;--line:#28303b;--a:#7ce4ce}
+body{margin:0;background:#0d1118;color:var(--ink);font:15px/1.55 system-ui,"Microsoft YaHei",sans-serif}
+.wrap{width:min(1320px,91%);margin:auto}
+main{padding:30px 0 65px}
+header{background:#10151e;border-bottom:1px solid var(--line)}
+.bar,nav,form[role],.line,.sort,.rows li,.rows li>a:first-child,.cta{display:flex;align-items:center;gap:18px}
+.bar{min-height:76px;gap:42px}
+.bar nav{gap:26px}
+a{color:var(--a);text-decoration:none}
+a:hover{text-decoration:underline}
+.brand{font-weight:780;letter-spacing:-.7px;font-size:22px;color:white;white-space:nowrap}
+.brand span,[aria-current]{color:var(--a)}
+nav a:not([aria-current]),small,p{color:var(--sub)}
+.bar nav a{padding:10px 0}
+form[role],.sort{gap:5px;margin-left:auto}
+input,button,select,.cta{height:42px;border-radius:9px;padding:0 14px;border:1px solid #354152;background:#171f2b;font:inherit;color:inherit}
+input{width:clamp(180px,23vw,340px);min-width:0}
+button,.cta{background:var(--a);color:#071b1c;border:0;font-weight:650;cursor:pointer;white-space:nowrap}
+button:hover,.cta:hover{background:#abf8e6;text-decoration:none}
+:focus-visible{outline:3px solid white;outline-offset:2px}
+small{font-size:13px}
+.hero{position:relative;isolation:isolate;display:flex;align-items:end;min-height:clamp(295px,29vw,420px);padding:4%;overflow:hidden;border-radius:20px;background:#162735}
+.hero figure{position:absolute;inset:0 0 0 24%;aspect-ratio:auto;z-index:-2;border-radius:0}
+.hero:after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,#11202e 25%,#11202eaa 54%,transparent 100%),linear-gradient(0deg,#080e18bd,transparent 85%);z-index:-1}
+.hero time{display:none}
+.hero div{width:65%}
+.hero small{color:var(--a);font-weight:600;letter-spacing:1px}
+.hero h1{font-size:clamp(28px,3vw,46px);margin-top:12px;letter-spacing:-.6px}
+.hero p{margin:8px 0 24px;color:#dae3ef}
+.cta{display:inline-flex;gap:9px;padding:0 22px;fill:currentColor}
+h1,h2,p,b,small,strong{overflow-wrap:anywhere}
+h1,h2{margin:0;line-height:1.4;font-size:24px}
+.line{margin:30px 0 18px;justify-content:space-between;flex-wrap:wrap}
+.line:first-child{margin-top:0}
+.sort button{color:var(--a);background:#1d3437}
+.sort>*{font-size:14px;height:38px}
+.tabs{gap:9px;overflow-x:auto;padding:5px 3px 11px;scrollbar-width:thin}
+.tabs a{flex:none;padding:9px 15px;border-radius:10px;background:#181f2a;max-width:80%;text-overflow:ellipsis;overflow:hidden;white-space:nowrap}
+.tabs small{margin-left:5px}
+.tabs [aria-current]{background:#21423f}
+ul{padding:0;list-style:none;display:grid;gap:26px 18px;grid-template-columns:repeat(4,minmax(0,1fr))}
+li{min-width:0}
+li a:first-child{color:inherit}
+li b,.hero h1,.hero p{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+li b{margin:10px 0 5px;font-size:16px}
+li small{display:block;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+figure{aspect-ratio:16/9;margin:0;position:relative;background:#202c3a;color:var(--sub);display:grid;place-items:center;overflow:hidden;border-radius:12px}
+figure img{position:absolute;width:100%;height:100%;object-fit:cover}
+@media(prefers-reduced-motion:no-preference){li img{transition:transform .22s}li a:hover img{transform:scale(1.045)}}
+time{position:absolute;bottom:8px;right:8px;background:#060910df;color:white;border-radius:5px;padding:1px 6px;font:12px/1.6 monospace}
+.pager{justify-content:center}
+.empty{text-align:center;padding:10vh 0}
+.delays{margin:20px 0}.delays summary{color:#ffce89;cursor:pointer}
+.more{margin-top:32px}
+.back{display:inline-block;margin-bottom:20px}
+video{width:100%;display:block;border-radius:14px;background:black;max-height:70vh;aspect-ratio:16/9}
+strong{display:block;margin-top:6px;font-size:18px}
+.rows{display:block}
+.rows li{border-bottom:1px solid var(--line);padding:14px 0;justify-content:space-between}
+.rows li>a:first-child,.rows li div{min-width:0}
+.rows li>a:last-child{flex:none;padding:10px}
+.rows figure{flex:0 0 145px}
+.rows b{margin-top:0}
+.editor{display:grid;grid-template-columns:1fr 1fr;gap:5%}
+.editor label{display:block;margin:18px 0}
+.editor input{margin-top:6px;width:100%}
+@media(max-width:980px){ul{grid-template-columns:repeat(3,minmax(0,1fr))}.bar{gap:22px}}
+@media(max-width:740px){
+.bar{padding:12px 0 16px;flex-wrap:wrap;gap:10px;justify-content:space-between}
+.brand{font-size:19px}
+.bar nav{gap:16px}
+form[role]{width:100%}form[role] input{flex:1}
+main{padding-top:16px}
+.hero{min-height:280px;padding:20px}
+.hero figure{inset:0}
+.hero:after{background:linear-gradient(0deg,#081524 4%,#081524bd 64%,#08152422)}
+.hero div{width:100%}
+.hero h1{font-size:24px}
+.hero p{font-size:13px;margin:6px 0 16px}
+.line{gap:10px;margin:24px 0 10px}
+h1,h2{font-size:20px}
+ul{grid-template-columns:repeat(2,minmax(0,1fr));gap:18px 12px}
+li b{font-size:14px}li small{font-size:12px}
+.added{display:none}
+.rows li small{white-space:normal}
+strong{font-size:15px}
+.rows li,.rows li>a:first-child{gap:10px}.rows figure{flex-basis:90px}.rows time{display:none}
+.editor{display:block}.editor form{margin-top:20px}
+}
+.login{max-width:390px;margin:9vh auto}
+.login input,.login button,.people input,.people select{width:100%;margin-top:7px}
+.login label{display:block;margin:18px 0}
+.people{display:grid;align-items:end;grid-template-columns:1fr .75fr 1.3fr auto;gap:16px;padding:22px 0;border-top:1px solid var(--line)}
+.people label,.people input,.people select{min-width:0}
+.people b{align-self:center;overflow-wrap:anywhere}
+.exit{background:transparent;color:var(--sub);padding:0}
+[role=alert]{color:#ffc189}
+@media(max-width:820px){.people{grid-template-columns:1fr 1fr;gap:14px}.people .secret{grid-column:1/-1}.bar{flex-wrap:wrap;gap:10px}.bar nav{gap:12px}.bar input{font-size:16px}}
+@media(max-width:390px){.people{grid-template-columns:minmax(0,1fr)}}
+ul:not(.rows) li{position:relative}
+.peek{background:#080e18d9;color:white;border:1px solid #ffffff38;border-radius:18px;font-size:13px;line-height:1;height:32px;padding:0 11px}
+li .peek{position:absolute;left:8px;top:8px}
+.peek:hover,.peek[aria-pressed=true]{background:var(--a);color:#071b1c}
+.hero .peek{margin-left:8px;height:42px;border-radius:9px}
+figure video{position:absolute;inset:0;width:100%;height:100%;max-height:none;object-fit:contain}
+.hero:has(.teasing) figure{inset:0;background:#000}
+.hero:has(.teasing) video{object-fit:contain}
+.hero:has(.teasing):after,.hero:has(.teasing) div>:not(.peek){visibility:hidden}
+.hero:has(.teasing) .peek{position:absolute;bottom:12px;left:12px}
+.seek{position:relative;align-items:center;gap:14px;color:var(--sub);font-size:13px}
+.seek:not([hidden]){display:flex}
+.seek label{white-space:nowrap}
+.rail{position:relative;flex:1;min-width:0}
+.rail input{display:block;accent-color:var(--a);padding:0;margin:0;width:100%;height:38px;cursor:pointer}
+.rail output{position:absolute;bottom:100%;background:#0d1118;border:2px solid var(--a);border-radius:8px;overflow:hidden;pointer-events:none;text-align:center;font-variant-numeric:tabular-nums}
+.rail i{display:block;width:160px;height:90px;background-size:400% 300%}
+.facts{display:flex;flex-wrap:wrap;gap:6px 16px;font-size:14px;color:var(--sub);margin-bottom:10px}
+.bar nav{gap:20px;white-space:nowrap}
+.bar nav a[aria-current]{box-shadow:inset 0 -2px var(--a)}
+.bar form[role]{min-width:0}
+.bar input{min-width:0}
+.bar nav a,.mark,.quiet{transition:color .15s,background .15s}
+.quiet,.mark{background:#1d2a37;color:var(--ink);font-weight:500}
+.quiet:hover,.mark:hover,.mark[aria-pressed=true]{background:#204440;color:var(--a)}
+.mark[aria-pressed=true] svg{fill:currentColor}
+.mark svg{width:18px;height:18px;display:block}
+.mark[hidden],.activity[hidden],li .mark span{display:none}
+.mark{display:inline-flex;align-items:center;gap:7px}
+li .mark{position:absolute;top:7px;right:7px;width:35px;height:35px;padding:0;justify-content:center;background:#09121dda}
+.meter{position:absolute;bottom:0;left:0;height:4px;background:var(--a);transition:width .2s}
+.hero .meter{display:none}
+.activity{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+#route,#recovery{margin:12px 0;justify-content:space-between}
+#route button,#recovery button{font-size:14px}
+.activity h1{margin-right:auto}
+.forget{height:30px;font-size:13px;color:var(--sub);padding:0;background:transparent}
+.forget:hover{background:transparent;color:var(--a)}
+.organize{display:flex;flex-wrap:wrap;align-items:center;gap:12px;margin:12px 0}
+.organize input,.organize select{flex:1;min-width:0}
+.category-row{border-bottom:1px solid var(--line);padding:17px 0}
+summary{cursor:pointer;overflow-wrap:anywhere}
+.category-row small{margin-left:10px}
+.notice{position:fixed;bottom:22px;left:50%;transform:translateX(-50%);background:#192c38;border:1px solid #425460;border-radius:10px;padding:12px 20px;z-index:3}
+.notice:empty{display:none}
+@media(max-width:1000px){.bar{flex-wrap:wrap;gap:10px;padding:12px 0}.bar nav{margin-left:auto}.bar form[role]{width:100%}.bar input{flex:1}}
+@media(max-width:640px){.bar nav{order:3;width:100%;gap:18px;overflow:auto}.bar nav a{padding:4px 0 7px}.bar .exit{height:32px}.bar form[role]{order:4}.bar .brand{margin:auto 0}.activity h1{flex-basis:100%}.organize input{font-size:16px}.sort{gap:5px}.sort>*{padding:0 8px}}
+</style>
+{{template "chromeStyle"}}
+</head>
+<body class="{{if .Login}}signin{{else if or .Admin .Accounts .Drives}}management{{else if .Current}}watch{{else}}collection{{end}}">
+<a class="skip" href="#content">跳至主要内容</a>
+<header><div class="wrap bar">
+<a class="brand" href="/" aria-label="TG2Cloud Media">TG2Cloud <span>Media</span></a>
+{{if not .Login}}
+{{template "primaryNav" .}}
+{{if not (or .Tasks .Telegram .Mounts .Control .Accounts .Drives .Current .Organize)}}<form role="search" action="{{.Base}}" method="get">
+{{if .Mount}}<input type="hidden" name="mount" value="{{.Mount}}">{{end}}
+<input type="search" name="q" maxlength="128" placeholder="搜索视频" title="片名、分类或来源" aria-label="搜索视频" enterkeyhint="search" value="{{.Query}}">
+{{if .View}}<input type="hidden" name="view" value="{{.View}}">{{end}}
+{{if .Category}}<input type="hidden" name="category" value="{{.Category}}">{{end}}
+{{if .Sort}}<input type="hidden" name="sort" value="{{.Sort}}">{{end}}
+<button aria-label="搜索" title="搜索">{{template "searchIcon"}}</button>
+</form>{{end}}
+{{if .Public}}<form action="/logout" method="post"><button class="exit">退出</button></form>{{end}}
+{{end}}</div></header>
+<main class="wrap" id="content" tabindex="-1">
+{{if .Login}}
+<form class="login" method="post" action="/login">
+<input type="hidden" name="next" value="{{.Return}}">
+<h1>登录私人媒体库</h1>
+{{if .Message}}<p role="alert">{{.Message}}</p>{{end}}
+<label>账号<input name="name" autocomplete="username" required maxlength="32"></label>
+<label>密码<input name="password" type="password" autocomplete="current-password" required maxlength="256"></label>
+<button>登录</button></form>
+{{else if .Control}}
+{{template "control" .Control}}
+{{else if .Mounts}}
+{{template "mounts" .Mounts}}
+{{else if .Telegram}}
+{{template "telegram" .Telegram}}
+{{else if .Tasks}}
+{{template "tasks" .}}
+{{else if .Drives}}
+{{template "drives" .Drives}}
+{{else if .Accounts}}
+<a class="back" href="/admin">← 返回管理</a><h1>账号管理</h1>
+<p>只读成员可观看全部视频。编辑还可修改片名和分类。账号变更后需要重新登录。</p>
+{{if .Saved}}<p role="status">账号已更新</p>{{end}}
+<form class="people" action="/accounts" method="post" autocomplete="off">
+<input type="hidden" name="revision" value="0">
+<label>新账号<input name="name" required pattern="[a-z][a-z0-9_\-]{2,31}" placeholder="小写字母开头，3–32 位"></label>
+<label>权限<select name="role"><option value="viewer">只读</option><option value="editor">编辑</option></select></label>
+<label class="secret">初始密码<input name="password" type="password" autocomplete="new-password" placeholder="至少 16 字节" required></label>
+<button>添加账号</button></form>
+{{range .Members}}
+<form class="people" action="/accounts" method="post" autocomplete="off">
+<input type="hidden" name="revision" value="{{.Revision}}"><input type="hidden" name="name" value="{{.Name}}">
+<b>{{.Name}}</b>
+<label>权限<select name="role"><option value="viewer" {{if eq .Role "viewer"}}selected{{end}}>只读</option><option value="editor" {{if eq .Role "editor"}}selected{{end}}>编辑</option><option value="disabled" {{if eq .Role "disabled"}}selected{{end}}>停用</option></select></label>
+<label class="secret">重置密码<input name="password" type="password" autocomplete="new-password" placeholder="留空保留当前密码"></label>
+<button>保存</button></form>
+{{end}}
+{{else if .Organize}}
+<a class="back" href="/admin">← 返回管理</a>
+<h1>分类管理</h1>
+<p>调整当前视频的展示分类，不移动文件。新入库的视频仍按原规则分类。</p>
+{{if .Saved}}<p role="status">分类已更新</p>{{end}}
+<form class="organize" method="post" action="/categories"><input name="name" placeholder="新分类名称" aria-label="新分类名称" required><button name="action" value="create">新建分类</button></form>
+<datalist id="targets">{{range .Categories}}<option value="{{.Name}}"></option>{{end}}</datalist>
+{{range .Categories}}
+<details class="category-row"><summary>{{.Name}}<small>{{.Count}} 部</small></summary>
+<a href="/admin?category={{.Name}}">查看视频 →</a>
+<form class="organize" method="post" action="/categories">
+<input type="hidden" name="old" value="{{.Name}}"><input type="hidden" name="count" value="{{.Count}}">
+<input name="name" required aria-label="修改分类名" value="{{.Name}}"><button name="action" value="rename">重命名</button></form>
+{{if .Count}}
+<details><summary>合并到已有分类</summary>
+<form class="organize" method="post" action="/categories">
+<input type="hidden" name="old" value="{{.Name}}"><input type="hidden" name="count" value="{{.Count}}">
+<input name="name" list="targets" aria-label="目标分类" placeholder="选择或输入已有分类" required>
+<button name="action" value="merge">确认合并 {{.Count}} 部</button></form></details>
+{{else}}
+<form method="post" action="/categories"><input type="hidden" name="old" value="{{.Name}}"><input type="hidden" name="count" value="0"><button class="quiet" name="action" value="remove">删除空分类</button></form>
+{{end}}</details>{{end}}
+{{else if .Edit}}
+<a class="back" href="/admin">← 返回管理</a>
+{{with .Current}}
+<section class="editor">
+<div>{{template "poster" .}}<p>{{state .State}} · {{if .Width}}{{.Width}} × {{.Height}} · {{end}}{{size .Size}}</p></div>
+<form method="post" action="/admin/{{.ID}}">
+<h1>编辑视频</h1>
+<input type="hidden" name="revision" value="{{.Revision}}">
+<label>显示片名<input name="title" value="{{.Title}}" placeholder="使用入库片名"></label>
+<label>视频分类<input name="category" list="categories" value="{{.Category}}" placeholder="输入或选择分类"></label>
+<datalist id="categories">{{range $.Categories}}<option value="{{.Name}}"></option>{{end}}</datalist>
+<p>留空恢复默认值。修改不会移动或重命名网盘文件。</p>
+<button>保存修改</button>　<a href="/admin">取消</a>
+</form></section>{{end}}
+{{else if .Current}}
+<div class="watchbar">
+{{if .FromAdmin}}<a class="back" href="{{.Link "/admin" .Category .Page}}#video-{{.Current.ID}}">← 返回管理</a>{{else}}<a class="back" href="{{.Link "/" .Category .Page}}#video-{{.Current.ID}}">← 返回媒体库</a>{{end}}
+<div>{{if .PreviousVideo}}<a href="{{.PreviousVideo}}">上一部</a>{{end}}{{if .NextVideo}}<a href="{{.NextVideo}}">下一部</a>{{end}}</div></div>
+{{with .Current}}
+<video data-id="{{.ID}}" data-position="{{.Position}}" data-watched="{{.Watched}}" controls playsinline preload="{{if eq .State "local"}}metadata{{else}}none{{end}}" {{if .HasCover}}poster="/cover/{{.ID}}"{{end}} src="/play/{{.ID}}">浏览器不支持视频播放。</video>
+{{if .HasSheet}}<div class="seek" hidden data-sheet="/storyboard/{{.ID}}">
+<label for="position">画面定位</label><div class="rail"><input type="range" id="position" min="0" max="1000" value="0">
+<output hidden><i></i><span></span></output></div></div>{{end}}
+{{if .Position}}<div class="activity" id="resume" hidden><small>上次看到 {{duration .Position}}</small><button class="forget" id="restart">从头播放</button></div>{{end}}
+<div class="activity" id="recovery" hidden><small aria-live="polite"></small><button class="quiet" id="retryPlay" hidden>重新播放</button></div>
+{{if $.DirectCapable}}<div class="activity" id="route" hidden><small>优先直连</small><button type="button" class="quiet">改用中转（消耗 VPS 流量）</button></div>{{end}}
+<div class="line activity now"><h1>{{.Title}}</h1>{{template "mark" .}}<label hidden id="speedLabel"><select id="speed" aria-label="播放速度"><option value="0.5">0.5×</option><option value="0.75">0.75×</option><option value="1" selected>1× 倍速</option><option value="1.25">1.25×</option><option value="1.5">1.5×</option><option value="2">2×</option></select></label>{{if $.User.CanEdit}}<a href="/admin/{{.ID}}">编辑资料</a>{{end}}</div>
+<p><a href="/?category={{.Category}}">{{.Category}}</a> · {{state .State}} · {{if .Width}}{{.Width}} × {{.Height}} · {{.Codec}} · {{duration .Duration}} · {{end}}{{size .Size}}</p>
+<div class="facts">{{if .FPS}}<span>{{.FPS}} fps</span>{{end}}{{if .BitRate}}<span>{{kbps .BitRate}} kb/s</span>{{end}}{{if .Audio}}<span>音频 {{.Audio}}{{if .Channels}} · {{.Channels}} 声道{{end}}{{if .Hz}} · {{.Hz}} Hz{{end}}</span>{{end}}</div>
+<small>原画播放。解码能力取决于浏览器。</small>
+<details class="keys"><summary>播放快捷键</summary>空格 播放或暂停　← / → 跳转 5 秒　H 全屏　L 收藏　Esc 关闭预览</details>
+{{end}}
+{{if .Items}}<h2 class="more">本页其他视频</h2>{{template "grid" .}}{{end}}
+{{else}}
+{{if .Admin}}
+<div class="line manage-title"><h1>媒体管理</h1><a href="/">返回首页 →</a></div>
+<nav class="manage-links" aria-label="管理工具"><a href="/categories">分类管理</a>{{if eq .User.Role "admin"}}<a href="/telegram">Telegram 监听</a><a href="/tasks">归档任务</a><a href="/drives">网盘管理</a><a href="/mounts">网盘挂载</a><a href="/accounts">账号管理</a>{{end}}</nav>
+{{if .Saved}}<p role="status">已保存视频资料</p>{{end}}
+{{if eq .User.Role "admin"}}
+{{template "overview" .}}
+{{if .Delayed}}<details class="delays" open><summary>归档异常 · 最多显示 10 部</summary>
+{{range .Delayed}}<p><a href="/watch/{{.ID}}">{{.Title}}</a> · {{.Reason}} · 已失败 {{.Attempts}} 次</p>{{end}}</details>{{end}}
+{{end}}
+{{else if .Spotlight}}
+{{with .Spotlight}}
+<section class="hero" aria-label="{{if .Position}}继续观看{{else}}最近入库{{end}}">
+{{template "poster" .}}
+<div><small>{{if .Position}}继续观看　 /　已看 {{duration .Position}}{{else}}最近入库　 /　{{date .Created}}{{end}}</small>
+<h1>{{.Title}}</h1><p>{{.Category}}　·　{{if .Height}}{{.Height}}p　·　{{duration .Duration}}{{else}}挂载视频　·　{{size .Size}}{{end}}</p>
+{{if .Percent}}<progress class="hero-progress" value="{{.Percent}}" max="100" aria-label="观看进度"></progress>{{end}}
+<a class="cta" href="/watch/{{.ID}}"><svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 1L15 8L3 15Z"/></svg>{{if .Position}}继续播放{{else}}立即播放{{end}}</a>{{template "peek" .}}</div>
+</section>{{end}}
+{{end}}
+<div class="line list-title">
+<h2>{{if .Query}}“{{.Query}}” 的搜索结果{{else if .Category}}{{.Category}}{{else if .Admin}}视频列表{{else if eq .View "favorites"}}我的收藏{{else if eq .View "history"}}观看历史{{else if eq .View "continue"}}继续观看{{else if eq .View "mounted"}}网盘视频 {{.Mount}}{{else}}我的视频{{end}}</h2>
+<form class="sort" action="{{.Base}}">
+{{if .Mount}}<input type="hidden" name="mount" value="{{.Mount}}">{{end}}
+{{if .View}}<input type="hidden" name="view" value="{{.View}}">{{end}}
+<input type="hidden" name="q" value="{{.Query}}"><input type="hidden" name="category" value="{{.Category}}">
+<select aria-label="排序方式" name="sort">
+<option value="">{{if eq .View "favorites"}}最近收藏{{else if or (eq .View "history") (eq .View "continue")}}最近观看{{else}}最新入库{{end}}</option>
+<option value="old" {{if eq .Sort "old"}}selected{{end}}>最早入库</option>
+<option value="duration" {{if eq .Sort "duration"}}selected{{end}}>时长优先</option>
+<option value="size" {{if eq .Sort "size"}}selected{{end}}>大文件优先</option>
+</select><button>排序</button></form>
+</div>
+{{if eq .View "history"}}<div class="line"><a href="/?view=continue">只看未看完的</a>
+{{if .Total}}<details><summary>清空历史</summary><form method="post" action="/history/clear"><p>清除本账号的全部观看记录和续播位置，保留收藏与视频。</p><input type="hidden" name="owner" value="{{.User.Name}}"><button name="confirm" value="clear">确认清空</button></form></details>{{end}}</div>
+{{else if eq .View "continue"}}<a href="/?view=history">全部历史</a>{{end}}
+{{if and .Sources (eq .View "mounted")}}
+<nav class="tabs" aria-label="选择网盘">
+<a href="/?view=mounted" {{if not .Mount}}aria-current="page"{{end}}>全部网盘</a>
+{{range .Sources}}<a href="/?view=mounted&amp;mount={{.}}" {{if eq $.Mount .}}aria-current="page"{{end}}>{{.}}</a>{{end}}
+</nav>{{end}}
+<nav class="tabs" aria-label="视频分类">
+{{if and .Sources (not .View)}}<a href="/?view=mounted">网盘视频</a>{{end}}
+<a href="{{.Link .Base "" 1}}" {{if not .Category}}aria-current="page"{{end}}>全部 <small>{{.Total}}</small></a>
+{{range .Categories}}<a href="{{$.Link $.Base .Name 1}}" {{if eq $.Category .Name}}aria-current="page"{{end}}>{{.Name}} <small>{{.Count}}</small></a>{{end}}
+</nav>
+{{if .Items}}
+{{if or .Query .Category}}<a class="reset-filter" href="{{.Base}}{{if .View}}?view={{.View}}{{if .Mount}}&amp;mount={{.Mount}}{{end}}{{end}}">清除筛选</a>{{end}}
+{{template "grid" .}}
+{{else}}
+<section class="empty">{{if or .Query .Prev .Category}}<h2>没有匹配的视频</h2><a href="{{.Base}}{{if .View}}?view={{.View}}{{if .Mount}}&amp;mount={{.Mount}}{{end}}{{end}}">清除筛选</a>{{else if .View}}<p>{{if eq .View "favorites"}}点视频右上角的书签即可收藏{{else if eq .View "history"}}还没有观看记录{{else if eq .View "mounted"}}还没有已索引的网盘视频{{else}}没有未看完的视频{{end}}</p><a href="/">浏览媒体库</a>{{else}}<h2>媒体库还是空的</h2><p>向专用 Bot 发送视频，或在管理页挂载网盘目录。</p>{{end}}</section>
+{{end}}
+<nav class="pager" aria-label="分页">{{if .Prev}}<a href="{{.Link .Base .Category .Prev}}">← 上一页</a>{{end}}
+{{if or .Prev .Next}}第 {{.Page}} 页{{end}}
+{{if .Next}}<a href="{{.Link .Base .Category .Next}}">下一页 →</a>{{end}}</nav>
+{{end}}
+</main>
+{{if .PreviewNonce}}<div class="notice" role="status"></div><script nonce="{{.PreviewNonce}}">
+let active;
+function stopPreview(){
+  if(!active)return;
+  const {button,clip}=active;
+  active=null;
+  clip.pause();
+  clip.parentElement.classList.remove('teasing');
+  clip.removeAttribute('src');
+  clip.load();
+  clip.remove();
+  button.textContent='预览';
+  button.setAttribute('aria-pressed','false');
+}
+const player=document.querySelector('main > video');
+// Adapted from 91-web MainNav/useCardPreview and 91 SDK controlShortcuts.
+// MIT (c) 2026 nianzhibai. See ../drivelogin/LICENSE.
+const searchBox=document.querySelector('.bar input[type=search]');
+for(const link of document.querySelectorAll('.tabs a[aria-current]')){
+  const row=link.parentNode;
+  if(row.scrollWidth>row.clientWidth){
+    row.scrollLeft+=link.getBoundingClientRect().left-row.getBoundingClientRect().left-(row.clientWidth-link.offsetWidth)/2;
+  }
+}
+if('IntersectionObserver' in window){
+  const observer=new IntersectionObserver(entries=>{
+    for(const entry of entries){
+      if(!entry.isIntersecting&&active&&entry.target.contains(active.clip))stopPreview();
+    }
+  });
+  for(const button of document.querySelectorAll('.peek'))observer.observe(button.closest('li,section'));
+}
+document.addEventListener('keydown',event=>{
+  if(event.defaultPrevented||event.altKey||event.ctrlKey||event.metaKey||event.isComposing)return;
+  if(event.target.closest('input,select,textarea,button,a,summary,video,[contenteditable]'))return;
+  if(event.key==='/'&&searchBox){event.preventDefault();searchBox.focus();searchBox.select();return}
+  if(!player||active)return;
+  switch(event.key.toLowerCase()){
+    case ' ':
+      event.preventDefault();
+      if(!event.repeat){
+        if(player.paused)player.play().catch(()=>{});
+        else player.pause();
+      }
+      break;
+    case 'arrowleft':case 'arrowright':
+      if(!Number.isFinite(player.duration))return;
+      event.preventDefault();
+      player.currentTime=Math.min(player.duration,Math.max(0,player.currentTime+(event.key==='ArrowRight'?5:-5)));
+      break;
+    case 'l':
+      if(!event.repeat)document.querySelector('.now .mark')?.click();
+      break;
+    case 'h':
+      if(event.repeat)return;
+      if(document.fullscreenElement)document.exitFullscreen().catch(()=>{});
+      else player.requestFullscreen?.().catch(()=>warn('请使用播放器的全屏按钮'));
+      break;
+  }
+});
+const owner={{.User.Name}}, view={{.View}};
+const notice=document.querySelector('.notice');
+let noticeTimer;
+function warn(text){
+  notice.textContent=text;
+  clearTimeout(noticeTimer);
+  noticeTimer=setTimeout(()=>notice.textContent='',4200);
+}
+async function writePersonal(id,action,extra={}){
+  const res=await fetch('/personal/'+id,{method:'POST',body:new URLSearchParams({owner,action,...extra}),keepalive:true});
+  if(!res.ok)throw new Error(String(res.status));
+  return res;
+}
+for(const button of document.querySelectorAll('[data-mark],[data-forget]')){
+  button.hidden=false;
+  button.onclick=async()=>{
+    button.disabled=true;
+    try{
+      if(button.dataset.forget){
+        await writePersonal(button.dataset.forget,'forget');
+        location.reload();
+        return;
+      }
+      const on=button.getAttribute('aria-pressed')!=='true';
+      await writePersonal(button.dataset.mark,on?'star':'unstar');
+      button.setAttribute('aria-pressed',String(on));
+      button.querySelector('span').textContent=on?'已收藏':'收藏';
+      if(!on&&view==='favorites'&&!player)location.reload();
+    }catch{warn('未保存，请检查连接或刷新后重试')}
+    finally{button.disabled=false}
+  };
+}
+if(player){
+  const speed=document.querySelector('#speed');
+  document.querySelector('#speedLabel').hidden=false;
+  speed.onchange=()=>{player.defaultPlaybackRate=player.playbackRate=Number(speed.value)};
+  player.addEventListener('ratechange',()=>{
+    const value=String(player.playbackRate);
+    if(Array.from(speed.options).some(option=>option.value===value))speed.value=value;
+  });
+  const resume=document.querySelector('#resume');
+  const feedback=document.querySelector('#recovery'), retry=document.querySelector('#retryPlay');
+  const route=document.querySelector('#route'), source=player.getAttribute('src');
+  let at=Number(player.dataset.position)/1000, relay=false, recovering=false;
+  let attempts=0, timer, stall, wanted=false, generation=0, healthySince=0;
+  function message(text,manual=false){
+    feedback.hidden=!text;
+    feedback.querySelector('small').textContent=text;
+    retry.hidden=!manual;
+  }
+  function restore(){
+    if(at>0&&at<player.duration){
+      player.currentTime=at;
+      if(resume)resume.hidden=false;
+    }
+  }
+  if(player.readyState>=1)restore();
+  player.addEventListener('loadedmetadata',restore);
+  if(resume&&at>0)resume.hidden=false;
+  function remember(){
+    if(!recovering&&player.readyState>=1&&!player.error&&!player.seeking&&Number.isFinite(player.currentTime))at=player.currentTime;
+  }
+  function reload(){
+    clearTimeout(timer);clearTimeout(stall);timer=stall=null;
+    const current=++generation;
+    recovering=true;
+    message('正在恢复播放…');
+    player.src=source+(relay?'?relay=1':'');
+    player.playbackRate=player.defaultPlaybackRate;
+    player.play().catch(e=>{
+      if(current!==generation||player.error||e.name==='AbortError')return;
+      recovering=false;
+      message('请点击播放器继续播放',true);
+    });
+  }
+  function failed(){
+    clearTimeout(stall);stall=null;
+    if(timer||document.hidden||player.ended)return;
+    if(player.error?.code===3){
+      message('浏览器无法解码此视频',true);return;
+    }
+    if(attempts>=1){
+      message('播放中断，请检查网络或网盘授权后重试',true);return;
+    }
+    attempts++;
+    message('播放中断，即将重试…');
+    timer=setTimeout(()=>{timer=null;if(!document.hidden)reload()},1500);
+  }
+  function watchStall(){
+    if(stall||document.hidden||!wanted||player.paused||player.error)return;
+    stall=setTimeout(()=>{
+      stall=null;
+      if(!player.paused&&player.readyState<3)failed();
+    },18000);
+  }
+  player.addEventListener('play',()=>{wanted=true;watchStall()});
+  player.addEventListener('waiting',watchStall);
+  player.addEventListener('stalled',watchStall);
+  player.addEventListener('error',failed);
+  player.addEventListener('pause',()=>{
+    if(player.error||recovering)return;
+    wanted=false;clearTimeout(stall);stall=null;
+    if(timer){clearTimeout(timer);timer=null;message('',false)}
+  });
+  player.addEventListener('playing',()=>{
+    clearTimeout(timer);clearTimeout(stall);timer=stall=null;
+    recovering=false;healthySince=Date.now();message('');
+  });
+  player.addEventListener('timeupdate',()=>{
+    remember();
+    if(!player.paused&&healthySince&&Date.now()-healthySince>30000)attempts=0;
+  });
+  player.addEventListener('seeked',()=>{remember();if(wanted)watchStall()});
+  retry.onclick=()=>{attempts=0;reload()};
+  if(route){
+    route.hidden=false;
+    route.querySelector('button').onclick=()=>{
+      remember();relay=!relay;attempts=0;
+      route.querySelector('small').textContent=relay?'VPS 中转':'优先直连';
+      route.querySelector('button').textContent=relay?'恢复优先直连':'改用中转（消耗 VPS 流量）';
+      reload();
+    };
+  }
+  document.addEventListener('visibilitychange',()=>{
+    if(document.hidden){
+      clearTimeout(timer);clearTimeout(stall);timer=stall=null;
+    }else if(player.error)message('播放中断，请重试',true);
+    else watchStall();
+  });
+  let previous=player.dataset.watched, started=false, saving=false, pending=null, last='', lastAt=0, stale=false;
+  async function flush(){
+    if(saving||stale)return;
+    saving=true;
+    try{
+      while(pending){
+        const next=pending;
+        pending=null;
+        const key=next.action+next.ms;
+        if(key===last)continue;
+        const result=await writePersonal(player.dataset.id,next.action,{previous,ms:next.ms});
+        previous=String((await result.json()).watched);
+        last=key;
+      }
+    }catch(e){
+      stale=e.message==='409'||e.message==='403';
+      warn(stale?'播放记录已变化，刷新后可继续同步':'进度暂未同步，请检查连接');
+    }finally{saving=false}
+  }
+  function record(){
+    if(!started||stale||recovering||player.error||player.readyState<1||player.seeking||!Number.isFinite(player.currentTime))return;
+    lastAt=Date.now();
+    pending={action:player.ended?'ended':'progress',ms:Math.round(player.currentTime*1000)};
+    flush();
+  }
+  player.addEventListener('playing',()=>{started=true;record()});
+  player.addEventListener('timeupdate',()=>{if(!player.paused&&Date.now()-lastAt>=10000)record()});
+  for(const name of ['pause','seeked','ended'])player.addEventListener(name,record);
+  addEventListener('pagehide',record);
+  document.addEventListener('visibilitychange',()=>{if(document.hidden)record()});
+  if(resume)document.querySelector('#restart').onclick=()=>{
+    at=0;
+    player.currentTime=0;
+    resume.hidden=true;
+    player.play().catch(()=>warn('请点击播放'));
+  };
+}
+addEventListener('pageshow',e=>{if(e.persisted)location.reload()});
+player?.addEventListener('play',stopPreview);
+document.addEventListener('visibilitychange',()=>{if(document.hidden)stopPreview()});
+addEventListener('pagehide',stopPreview);
+document.addEventListener('keydown',e=>{if(e.key==='Escape')stopPreview()});
+for(const button of document.querySelectorAll('.peek')){
+  button.hidden=false;
+  const box=button.closest('li,section');
+  const figure=box.querySelector('figure');
+  button.onclick=()=>{
+    const same=active?.button===button;
+    stopPreview();
+    if(same)return;
+    player?.pause();
+    const clip=document.createElement('video');
+    clip.muted=true;
+    clip.playsInline=true;
+    clip.src=button.dataset.clip;
+    figure.append(clip);
+    active={button,clip};
+    button.textContent='结束预览';
+    button.setAttribute('aria-pressed','true');
+    function end(){if(active?.clip===clip)stopPreview()}
+    clip.onended=end;
+    clip.onerror=end;
+    clip.onplaying=()=>{if(active?.clip===clip)figure.classList.add('teasing')};
+    clip.play().catch(end);
+  };
+}
+const seek=document.querySelector('.seek');
+if(player&&seek){
+  const range=seek.querySelector('input'), tip=seek.querySelector('output');
+  const frame=tip.querySelector('i'), stamp=tip.querySelector('span');
+  const sync=()=>{if(Number.isFinite(player.duration)&&player.duration>0){
+    seek.hidden=false;
+    if(!dragging)range.value=1000*player.currentTime/player.duration;
+  }};
+  let dragging=false;
+  function show(fraction){
+    const pos=Math.max(0,Math.min(1,fraction));
+    const index=Math.min(11,Math.floor(pos*12));
+    frame.style.backgroundImage='url('+seek.dataset.sheet+')';
+    frame.style.backgroundPosition=(index%4)*100/3+'% '+Math.floor(index/4)*50+'%';
+    const s=Math.floor(pos*player.duration);
+    stamp.textContent=[Math.floor(s/3600),Math.floor(s/60)%60,s%60].map(n=>String(n).padStart(2,'0')).join(':');
+    tip.hidden=false;
+    tip.style.left=Math.max(0,Math.min(range.clientWidth-tip.offsetWidth,pos*range.clientWidth-tip.offsetWidth/2))+'px';
+  }
+  function hide(){dragging=false;tip.hidden=true;sync()}
+  range.onpointermove=e=>show((e.clientX-range.getBoundingClientRect().left)/range.clientWidth);
+  range.onpointerleave=()=>{if(!dragging)tip.hidden=true};
+  range.onpointerdown=e=>{dragging=true;show((e.clientX-range.getBoundingClientRect().left)/range.clientWidth)};
+  range.onpointerup=()=>{dragging=false;tip.hidden=true};
+  range.onpointercancel=range.onblur=hide;
+  range.oninput=()=>show(range.value/1000);
+  range.onchange=()=>{player.currentTime=range.value/1000*player.duration;hide()};
+  player.addEventListener('durationchange',sync);
+  player.addEventListener('timeupdate',sync);
+  sync();
+}
+</script>{{end}}</body></html>
+{{define "grid"}}
+<ul {{if .Admin}}class="rows"{{end}}>
+{{range .Items}}
+<li id="video-{{.ID}}"><a href="{{$.Link (printf "/watch/%s" .ID) $.Category $.Page}}" title="{{.Title}}">
+{{template "poster" .}}
+<div><b>{{.Title}}</b><small>{{.Category}} · {{if or $.Admin (eq .State "mounted")}}{{state .State}} · {{size .Size}}{{else}}{{.Height}}p<span class="added"> · {{date .Created}}</span>{{end}}</small></div></a>
+{{if $.Admin}}<a href="/admin/{{.ID}}">编辑</a>{{else}}{{template "peek" .}}{{template "mark" .}}
+{{if .Watched}}<small>{{if .Finished}}已看完{{else if .Position}}看到 {{duration .Position}}{{else}}刚开始观看{{end}}</small>{{end}}
+{{if or (eq $.View "history") (eq $.View "continue")}}<button class="forget" data-forget="{{.ID}}">移除记录</button>{{end}}{{end}}</li>
+{{end}}</ul>
+{{end}}
+{{define "peek"}}{{if .HasPreview}}<button type="button" class="peek" hidden data-clip="/preview/{{.ID}}" aria-pressed="false">预览</button>{{end}}{{end}}
+{{define "mark"}}<button hidden class="mark" aria-label="收藏 {{.Title}}" aria-pressed="{{.Starred}}" data-mark="{{.ID}}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M5 4q0-1 1-1h12q1 0 1 1v17l-7-5-7 5z"/></svg><span>{{if .Starred}}已收藏{{else}}收藏{{end}}</span></button>{{end}}
+{{define "poster"}}<figure>{{if .HasCover}}<img src="/cover/{{.ID}}" loading="lazy" alt="">{{else if eq .State "mounted"}}<svg width="62" height="46" viewBox="0 0 62 46" aria-label="网盘视频" fill="none"><path d="M18 39C-2 38 1 12 17 13C23-4 49 0 49 16C65 18 63 39 48 39Z" stroke="#7ce4ce" stroke-width="2"/><path fill="#7ce4ce" d="M27 15l13 8-13 8z"/></svg>{{else}}暂无封面{{end}}{{if .Duration}}<time>{{duration .Duration}}</time>{{end}}{{if .Percent}}<span class="meter" style="width:{{.Percent}}%"></span>{{end}}</figure>{{end}}

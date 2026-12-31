@@ -1,0 +1,11 @@
+**
+!media-server
+!health.py
+!snapshot.json
+!bot.lock.txt
+!src/
+src/**
+!media/
+media/**
+!src/tg2cloud/**/*.py
+!media/bot/**/*.py
