@@ -6,7 +6,7 @@
 
 **分组清理**　同步升级管理工具和 Bot 后，进入 **9 → 5**，选择普通失败、待核对或全部可释放副本。预览只显示任务编号和预计释放空间，每批最多 50 项。远端状态不确定时，先核实文件或将重要副本设为永久保留。智能模式下可从 **9 → 2 → 4** 单独开启待核对副本自动清理，默认关闭，至少保留 72 小时。
 
-本页适用于带完整 helper 的 **format 3 部署包**。先核对[发布状态](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/docs/development/V177-ACCEPTANCE.md)；旧包缺少 manage.sh 时按兼容流程升级，不只复制单个脚本，步骤见 [Compose 教程](/deploy/compose/)。
+本页适用于带完整 helper 的 **format 3 部署包**。先核对[发布状态](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/docs/development/V180-ACCEPTANCE.md)；旧包缺少 manage.sh 时按兼容流程升级，不只复制单个脚本，步骤见 [Compose 教程](/deploy/compose/)。
 
 ## 随包离线菜单
 
