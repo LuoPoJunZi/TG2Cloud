@@ -167,6 +167,14 @@ func initialize(db *sql.DB) error {
 	case app != 1413958979 || version < 1 || version > 13:
 		return errors.New("foreign database or unsupported Media schema")
 	}
+	// Keep onboarding state outside the catalog migration version. This table
+	// is compatible with every supported Media database.
+	if _, err = tx.Exec(`CREATE TABLE IF NOT EXISTS media_setup(
+ key TEXT PRIMARY KEY NOT NULL,
+ value TEXT NOT NULL
+);`); err != nil {
+		return err
+	}
 	if version < 2 {
 		if _, err = tx.Exec(archiveSchema); err != nil {
 			return err

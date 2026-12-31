@@ -105,6 +105,21 @@ func TestAccess(t *testing.T) {
 	call("/login", url.Values{}, nil, "same-origin", 429)
 }
 
+func TestSameSiteReverseProxyTrustsOnlyLoopback(t *testing.T) {
+	request := httptest.NewRequest("POST", "http://media.test/accounts", nil)
+	request.RemoteAddr = "127.0.0.1:40123"
+	request.Header.Set("Sec-Fetch-Site", "same-origin")
+	request.Header.Set("Origin", "https://media.test")
+	request.Header.Set("X-Forwarded-Proto", "https")
+	if !sameSite(request) {
+		t.Fatal("loopback Nginx HTTPS marker was rejected")
+	}
+	request.RemoteAddr = "203.0.113.10:40123"
+	if sameSite(request) {
+		t.Fatal("forwarded HTTPS marker from a non-loopback peer was trusted")
+	}
+}
+
 func TestMemberMigration(t *testing.T) {
 	root := t.TempDir()
 	l := openTest(t, root)

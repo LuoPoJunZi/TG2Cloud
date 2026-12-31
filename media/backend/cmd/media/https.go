@@ -20,6 +20,7 @@ import (
 
 type secureSite struct {
 	domain, cert, key, snapshot string
+	proxy                       bool
 	port                        int
 }
 

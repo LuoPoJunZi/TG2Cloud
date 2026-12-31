@@ -70,14 +70,17 @@ def manage(args):
         "project": rt.PROJECT,
         "mode": args.mode or "systemd",
         "domain": args.domain or "",
-        "port": 8443 if args.port is None else args.port,
-        "bot": args.bot,
+        "port": 443 if args.port is None else args.port,
+        "proxy": "nginx" if args.domain else "",
+        # New installs keep the Bot service dormant until the web wizard saves
+        # credentials. Existing instances retain their recorded bot setting.
+        "bot": args.bot or args.action == "install",
     }
     if args.auto_https:
         requested["acme"] = args.webroot or "standalone"
     old, plan = lifecycle.inspect(args.action, requested, args.adopt)
     if args.action == "https":
-        plan.update(domain=requested["domain"], port=requested["port"])
+        plan.update(domain=requested["domain"], port=requested["port"], proxy="nginx")
         plan.pop("acme", None)
         if args.auto_https:
             plan["acme"] = requested["acme"]
@@ -119,17 +122,14 @@ def manage(args):
     elif not args.yes and input("确认执行？[y/N] ").strip().lower() != "y":
         print("已取消")
         return
-    password = None
-    if not old and not args.yes and os.isatty(0):
-        password = console.password(optional=True)
     if plan.get("acme") and args.action != "uninstall":
         https.obtain(plan)
-    lifecycle.execute(args.action, old, plan, args.binary, password=password)
+    lifecycle.execute(args.action, old, plan, args.binary)
     if args.action == "uninstall":
         print("已卸载，重新执行 install 可恢复")
     else:
         print(
-            "程序启动与本机入口检查通过。管理员 admin，密码保存在 /etc/tg2cloud-media/site.env。"
+            "程序已部署。请打开网站的首次设置向导，在网页中设置管理员、Bot、监听账号和网盘。"
         )
         print("请独立验收公网访问、播放和 Bot 转存。")
         print("本地管理命令：tg2cloud-media")

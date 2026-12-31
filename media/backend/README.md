@@ -19,13 +19,10 @@ MEDIA_ROOT="$HOME/tg2cloud-media-test"
 mkdir -p -m 700 "$MEDIA_ROOT"
 go build -mod=readonly -o "$MEDIA_ROOT/media" ./cmd/media
 "$MEDIA_ROOT/media" -data "$MEDIA_ROOT" import "$HOME/sample.webm"
-read -rsp '本机媒体库独立密码（至少 16 字节） ' TG2CLOUD_MEDIA_PASSWORD
-echo
-TG2CLOUD_MEDIA_PASSWORD="$TG2CLOUD_MEDIA_PASSWORD" "$MEDIA_ROOT/media" -data "$MEDIA_ROOT" serve
-unset TG2CLOUD_MEDIA_PASSWORD
+TG2CLOUD_MEDIA_ONBOARDING=1 "$MEDIA_ROOT/media" -data "$MEDIA_ROOT" serve
 ```
 
-打开 `http://127.0.0.1:17880/`，用户名 `admin`，密码为刚输入的独立密码。点封面进入播放器，拖动进度条，再返回列表搜索。按 Ctrl+C 停止服务。端口冲突时在 `serve` 前加 `-port 17881`。HTTP Basic 仅适合此回环入口，不要暴露公网或配置外部转发。对外访问请单独启用网站的 HTTPS 端口。
+打开 `http://127.0.0.1:17880/setup`，在首次设置向导中创建管理员密码。随后用账号 `admin` 登录，点封面进入播放器，拖动进度条，再返回列表搜索。按 Ctrl+C 停止服务。端口冲突时在 `serve` 前加 `-port 17881`。HTTP Basic 仅适合此回环入口，不要暴露公网。对外访问请使用部署器生成的 Media 专属 Nginx HTTPS 反向代理。
 
 **入库**　可在另一终端使用同一个数据目录运行 `import`，一次传多个文件名，按顺序处理。只导入有权使用的本地视频，不接收网页提交的磁盘路径。建议先用短 MP4 或 WebM。使用 MP4/MOV 和 Matroska/WebM 解封装器，读取首个非封面视频流的尺寸、编码和时长。没有可靠时长时显示「时长未知」。网页使用原始文件，不转码，具体编码能否播放取决于浏览器。
 
@@ -176,7 +173,7 @@ media drive list
 - 别名使用大写字母开头，后续可用大写字母、数字和下划线。一个别名绑定一个目标目录。切换目录请建新别名。
 - 115 使用非根目录的数字 ID。给运行进程设置环境变量 `TG2CLOUD_MEDIA_CLOUD_TOKEN`，内容为独立的开放平台访问令牌。不读取既有网关的 Cookie。旧环境变量令牌需手动更新，网页扫码授权的账号可自动续期。
 - WebDAV 填完整的 HTTPS 集合地址，不要在 URL 写用户名、密码、查询参数或分享链接。只允许回环地址使用 HTTP。例中 NAS 需 `TG2CLOUD_MEDIA_NAS_USER` 和 `TG2CLOUD_MEDIA_NAS_PASSWORD`。使用独立且受限的账号。设置 `ro` 不能替代服务端只读权限。
-- 命令行创建的旧目标继续使用环境变量。更换凭据需重启服务，且应保持同一网盘身份。运行连接检查时也需在该终端注入对应凭据。服务登录密码依旧为 `TG2CLOUD_MEDIA_PASSWORD`。
+- 新安装优先在网站网盘管理中保存授权、目录和归档策略。命令行创建的旧目标继续使用环境变量，以保持兼容。更换凭据需重启服务，且应保持同一网盘身份。旧实例的服务登录密码依旧为 `TG2CLOUD_MEDIA_PASSWORD`。
 
 ```bash
 media drive check CLOUD

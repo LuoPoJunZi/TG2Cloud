@@ -6,7 +6,7 @@
 
 1. 按[媒体库说明](../backend/README.md)编译 `media`，放入独立的私有目录。升级前停服务，完整备份旧库。两个进程用同一普通用户、本地文件系统和根目录。仅限可信主机，禁止共享写权限、反代内部接口或公开 HTTP 端口。
 2. 在仓库根目录用独立 Python 3.12 虚拟环境安装 `python -m pip install --require-hashes -r requirements/bot.lock.txt`。准备 FFmpeg 和 FFprobe。
-3. 在两个终端分别用本机凭据管理工具注入环境变量。两端都需要 `TG2CLOUD_MEDIA_ROOT`（例为下方目录）和 `TG2CLOUD_MEDIA_HANDOFF_KEY`（相同的随机密钥，建议 32 随机字节的十六进制编码）。仅服务端需要 `TG2CLOUD_MEDIA_PASSWORD`（独立的网页登录密码，至少 16 字节）。仅 Bot 需要以下四项。
+3. 新安装由网站首次设置向导保存管理员、Bot、监听账号和网盘配置。Bot 进程只需要读取受管的 `config.json`、根目录和交接密钥。旧版手工部署仍可用环境变量启动，兼容字段如下。
 
 | 变量 | 内容 |
 | --- | --- |
@@ -25,7 +25,7 @@ umask 077
 
 ## 启动与验收
 
-先在 Bot 终端执行 `python -B -m media.bot init` 创建目录。需要频道或群组监听时，再运行 `python -B -m media.bot listener-login`，仅在 Linux 交互终端输入个人账号验证码。登录后监听仍停用。
+新安装启动 Bot 后，打开网站 `/setup` 保存 Bot 凭据，并在「监听账号」卡片中完成个人账号授权。验证码和两步验证密码只在网页表单提交，授权后监听仍需在网站中明确启用。旧版手工部署仍可使用 `python -B -m media.bot listener-login`。
 
 在服务端终端启动媒体库。省略 `-bot-inbox` 时不启用交接接口。交接双方都要使用支持请求与回执签名的同一版程序。旧版 Bearer 协议不再接受，升级和回退须同时处理网站与 Bot。双方继续使用同一个专用交接密钥。详见[安全审核](../SECURITY.md)。
 

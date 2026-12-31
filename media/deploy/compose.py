@@ -6,7 +6,8 @@ import os
 import shutil
 from pathlib import Path
 
-from .prepare import BASE, DATA, ROOT, prepare, units
+from . import nginx
+from .prepare import DATA, ROOT, prepare, units
 
 PROJECT = "tg2cloud-media"
 
@@ -55,32 +56,54 @@ def definition(domain, port, bot, uid, gid, tag, config="./config", data="./data
     }
     services = {"web": web}
     if domain:
-        if port < 1024:
-            web["cap_add"] = ["NET_BIND_SERVICE"]
-        for name in ("fullchain.pem", "privkey.pem"):
-            web["volumes"].append(
+        args.extend(["-domain", domain, "-proxy"])
+        services["nginx"] = {
+            "image": nginx.IMAGE,
+            "pull_policy": "missing",
+            "command": ["nginx", "-c", "/etc/nginx/nginx.conf", "-g", "daemon off;"],
+            "network_mode": "host",
+            "depends_on": {"web": {"condition": "service_healthy"}},
+            "read_only": True,
+            "tmpfs": [
+                "/var/cache/nginx:rw,nosuid,nodev,noexec",
+                "/var/run:rw,nosuid,nodev,noexec",
+                "/tmp:rw,nosuid,nodev,noexec",
+            ],
+            "volumes": [
                 {
                     "type": "bind",
-                    "source": f"{config}/{name}",
-                    "target": f"/run/{name}",
+                    "source": f"{config}/nginx.conf",
+                    "target": "/etc/nginx/nginx.conf",
                     "read_only": True,
                     "bind": {"create_host_path": False},
-                }
-            )
-        args.extend(
-            [
-                "-domain",
-                domain,
-                "-https-port",
-                str(port),
-                "-tls-cert",
-                "/run/fullchain.pem",
-                "-tls-key",
-                "/run/privkey.pem",
-                "-security-snapshot",
-                f"{BASE}/snapshot.json",
-            ]
-        )
+                },
+                *[
+                    {
+                        "type": "bind",
+                        "source": f"{config}/{name}",
+                        "target": f"/etc/tg2cloud-media/{name}",
+                        "read_only": True,
+                        "bind": {"create_host_path": False},
+                    }
+                    for name in ("fullchain.pem", "privkey.pem")
+                ],
+            ],
+            "restart": "unless-stopped",
+            "cap_drop": ["ALL"],
+            "cap_add": ["NET_BIND_SERVICE"],
+            "security_opt": ["no-new-privileges:true"],
+            "logging": {
+                "driver": "json-file",
+                "options": {"max-size": "10m", "max-file": "3"},
+            },
+            "healthcheck": {
+                "test": ["CMD-SHELL", "nginx -t -c /etc/nginx/nginx.conf"],
+                "interval": "10s",
+                "timeout": "5s",
+                "retries": 6,
+                "start_period": "5s",
+            },
+        }
     if bot:
         args.extend(["-bot-inbox", f"{DATA}/bot/downloads"])
         services["bot"] = service("bot", ["python", "-B", "-m", "media.bot", "run"])
@@ -107,7 +130,7 @@ def image_files(bundle, image):
         item.chmod(0o755 if item.is_dir() or item.name == "media-server" else 0o644)
 
 
-def export(output, binary, domain="", port=8443, bot=False):
+def export(output, binary, domain="", port=443, bot=False):
     project = definition(domain, port, bot, os.getuid(), os.getgid(), "standalone")
     project["name"] = "tg2cloud-media-standalone"
     prepare(output, binary, domain, port, bot)
@@ -117,6 +140,8 @@ def export(output, binary, domain="", port=8443, bot=False):
         (output / "data/bot/downloads").mkdir(parents=True, mode=0o700)
     for env in output.glob("*.env"):
         env.rename(output / "config" / env.name)
+    if (output / "nginx.conf").exists():
+        (output / "nginx.conf").rename(output / "config/nginx.conf")
     for item in units(domain, port, bot):
         (output / item).unlink()
     image_files(output, output / "image")
@@ -130,14 +155,14 @@ def main():
     parser.add_argument("--binary", required=True, type=Path)
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--domain", default="")
-    parser.add_argument("--port", type=int, default=8443)
+    parser.add_argument("--port", type=int, default=443)
     parser.add_argument("--bot", action="store_true")
     os.umask(0o077)
     try:
         export(**vars(parser.parse_args()))
     except (ValueError, OSError) as exc:
         parser.error(str(exc))
-    print("已生成 Compose 目录。请先配置 config，再构建和启动。")
+    print("已生成 Compose 目录。请构建并启动后打开 /setup，在网页中完成首次设置。")
 
 
 if __name__ == "__main__":

@@ -9,6 +9,11 @@ import shutil
 import time
 from pathlib import Path
 
+try:
+    from . import nginx
+except ImportError:  # direct `python media/deploy/prepare.py`
+    import nginx
+
 ROOT = Path(__file__).resolve().parents[2]
 BASE = "/opt/tg2cloud-media"
 DATA = "/var/lib/tg2cloud-media"
@@ -37,29 +42,20 @@ WantedBy=multi-user.target
 """
 
 
-def units(domain="", port=8443, bot=False):
+def units(domain="", port=443, bot=False):
     if not isinstance(port, int) or not 1 <= port <= 65535 or port == 17880:
-        raise ValueError("HTTPS 端口无效或与本机接口冲突")
+        raise ValueError("Nginx HTTPS 端口无效或与 Media 回环端口冲突")
     if domain:
         if len(domain) > 253 or not DOMAIN.fullmatch(domain):
             raise ValueError("请输入单独的 DNS 域名，不含路径或端口")
-    elif port != 8443:
+    elif port not in (443, 8443):
         raise ValueError("设置 HTTPS 端口需要域名")
     web = "[Unit]\nDescription=TG2Cloud Media\nAfter=network.target\n" + COMMON
     web += f"EnvironmentFile={ETC}/site.env\n"
     flags = f"-data {DATA}"
     result = {}
     if domain:
-        if port < 1024:
-            web += "AmbientCapabilities=CAP_NET_BIND_SERVICE\nCapabilityBoundingSet=CAP_NET_BIND_SERVICE\n"
-        for filename in ("fullchain.pem", "privkey.pem"):
-            web += (
-                f"LoadCredential={filename}:/etc/letsencrypt/live/{domain}/{filename}\n"
-            )
-        flags += (
-            f" -domain {domain} -https-port {port} -tls-cert %d/fullchain.pem"
-            f" -tls-key %d/privkey.pem -security-snapshot {BASE}/snapshot.json"
-        )
+        flags += f" -domain {domain} -proxy"
     if bot:
         web += f"ExecStartPre=/usr/bin/mkdir -p {DATA}/bot/downloads\n"
         flags += f" -bot-inbox {DATA}/bot/downloads"
@@ -73,6 +69,8 @@ def units(domain="", port=8443, bot=False):
     result["tg2cloud-media.service"] = (
         web + f"ExecStart={BASE}/media-server {flags} serve\n" + END
     )
+    if domain:
+        result[nginx.SERVICE] = nginx.unit(domain, port)
     return result
 
 
@@ -101,6 +99,7 @@ def prepare(output, binary, domain="", port=8443, bot=False):
     (output / "media-server").chmod(0o755)
     if domain:
         shutil.copyfile(snapshot, output / "snapshot.json")
+        write_private(output / "nginx.conf", nginx.render(domain, port))
     write_environment(output, bot)
     if bot:
         for folder in ("src/tg2cloud", "media/bot"):
@@ -120,7 +119,11 @@ def write_private(path, text):
 
 
 def write_environment(output, bot):
-    site = "TG2CLOUD_MEDIA_PASSWORD=" + secrets.token_urlsafe(30) + "\n"
+    # New installations choose the administrator password in the HTTPS setup
+    # wizard. Keep a separate probe key for the local healthcheck instead of
+    # exposing or asking the operator to copy a generated site password.
+    site = "TG2CLOUD_MEDIA_PASSWORD=\nTG2CLOUD_MEDIA_ONBOARDING=1\n"
+    site += "TG2CLOUD_MEDIA_HEALTH_KEY=" + secrets.token_urlsafe(32) + "\n"
     if bot:
         handoff = "TG2CLOUD_MEDIA_HANDOFF_KEY=" + secrets.token_urlsafe(32) + "\n"
         site += handoff
@@ -138,7 +141,7 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--binary", type=Path, required=True)
     parser.add_argument("--domain", default="")
-    parser.add_argument("--port", type=int, default=8443)
+    parser.add_argument("--port", type=int, default=443)
     parser.add_argument("--bot", action="store_true")
     args = parser.parse_args()
     os.umask(0o077)

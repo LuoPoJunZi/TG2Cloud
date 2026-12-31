@@ -7,7 +7,9 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"net"
 	"net/http"
+	"os"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -19,15 +21,47 @@ import (
 var blocked = regexp.MustCompile("(?i)(^|[^a-z0-9_-])(ClaudeBot|Claude-SearchBot|Claude-User|Claude-Agent|anthropic-ai|Claude-Web|claude-code|claude-cli|claude-desktop|claude-mcp|anthropicbot)([^a-z0-9_-]|$)")
 
 func (l *Library) Handler(password string) (http.Handler, error) {
-	if len(strings.TrimSpace(password)) < 16 {
+	if password != "" && !validPassword(password) {
 		return nil, errors.New("use a private password of at least 16 bytes")
+	}
+	if password == "" && os.Getenv("TG2CLOUD_MEDIA_ONBOARDING") != "1" {
+		return nil, errors.New("新安装需由部署包启用网站首次设置向导")
 	}
 	expected := sha256.Sum256([]byte(password))
 	site := l.routes()
 	return headers(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/" && os.Getenv("TG2CLOUD_MEDIA_ONBOARDING") == "1" && password == "" {
+			if configured, err := l.adminConfigured(r.Context()); err == nil && !configured {
+				http.Redirect(w, r, "/setup", http.StatusSeeOther)
+				return
+			}
+		}
+		// The service health probe uses a separate secret. It is only accepted
+		// on the loopback listener and never becomes a browser login credential.
+		if r.URL.Path == "/health" {
+			if key := os.Getenv("TG2CLOUD_MEDIA_HEALTH_KEY"); key != "" && isLoopback(r) && subtle.ConstantTimeCompare([]byte(r.Header.Get("X-TG2Cloud-Health")), []byte(key)) == 1 {
+				site.ServeHTTP(w, asUser(r, identity{Name: "admin", Role: "admin"}))
+				return
+			}
+		}
 		user, pass, ok := r.BasicAuth()
-		got := sha256.Sum256([]byte(pass))
-		if !ok || user != "admin" || subtle.ConstantTimeCompare(got[:], expected[:]) != 1 {
+		valid := false
+		if ok && user == "admin" {
+			if password != "" {
+				got := sha256.Sum256([]byte(pass))
+				valid = subtle.ConstantTimeCompare(got[:], expected[:]) == 1
+			} else if salt, digest, configured, err := l.adminCredential(r.Context()); err == nil && configured {
+				valid = validPassword(pass) && subtle.ConstantTimeCompare(derive(pass, salt), digest) == 1
+			}
+		}
+		if !valid {
+			// A new installation has no password until the first setup form is
+			// submitted. Only that form is reachable in this temporary state.
+			configured, err := l.adminConfigured(r.Context())
+			if err == nil && !configured && password == "" && r.URL.Path == "/setup" {
+				site.ServeHTTP(w, asUser(r, identity{Name: "admin", Role: "admin"}))
+				return
+			}
 			w.Header().Set("WWW-Authenticate", `Basic realm="TG2Cloud Media", charset="UTF-8"`)
 			http.Error(w, "Login required", 401)
 			return
@@ -36,10 +70,21 @@ func (l *Library) Handler(password string) (http.Handler, error) {
 	})), nil
 }
 
+func isLoopback(r *http.Request) bool {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		host = r.RemoteAddr
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
 func (l *Library) routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", l.home)
 	mux.HandleFunc("GET /admin", restricted(false, l.home))
+	mux.HandleFunc("GET /setup", restricted(true, l.setup))
+	mux.HandleFunc("POST /setup", restricted(true, l.setupAction))
 	mux.HandleFunc("GET /tasks", restricted(true, l.taskPage))
 	mux.HandleFunc("GET /processing", restricted(true, l.controlPage))
 	mux.HandleFunc("POST /processing", restricted(true, l.changeControl))

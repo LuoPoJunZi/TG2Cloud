@@ -35,6 +35,7 @@ type listing struct {
 	User                     identity      `json:"-"`
 	Public                   bool          `json:"-"`
 	Accounts                 bool          `json:"-"`
+	Setup                    *setupPage    `json:"-"`
 	Members                  []identity    `json:"-"`
 	Login                    bool          `json:"-"`
 	Message                  string        `json:"-"`
@@ -111,6 +112,9 @@ var controlMarkup string
 //go:embed chrome.html
 var chromeMarkup string
 
+//go:embed setup.html
+var setupMarkup string
+
 var layout = template.Must(template.New("library").Funcs(template.FuncMap{
 	"webAccount": webAccount,
 	"accountLabel": func(id string) string {
@@ -143,7 +147,7 @@ var layout = template.Must(template.New("library").Funcs(template.FuncMap{
 		return fmt.Sprintf("%.2f MiB", float64(n)/(1<<20))
 	},
 	"kbps": func(n int64) int64 { return n / 1000 },
-}).Parse(markup + driveMarkup + taskMarkup + telegramMarkup + mountMarkup + controlMarkup + chromeMarkup))
+}).Parse(markup + driveMarkup + taskMarkup + telegramMarkup + mountMarkup + controlMarkup + chromeMarkup + setupMarkup))
 
 func (l *Library) home(w http.ResponseWriter, r *http.Request) {
 	if page, ok := l.page(w, r); ok {
@@ -212,7 +216,7 @@ func (l *Library) watch(w http.ResponseWriter, r *http.Request) {
 func (l *Library) render(w http.ResponseWriter, r *http.Request, p listing) {
 	p.User = principal(r)
 	p.Public = r.TLS != nil
-	if p.Control == nil && p.Mounts == nil && p.Telegram == nil && !p.Tasks && !p.Login && !p.Accounts && p.Drives == nil && (p.Current == nil || p.Edit) {
+	if p.Setup == nil && p.Control == nil && p.Mounts == nil && p.Telegram == nil && !p.Tasks && !p.Login && !p.Accounts && p.Drives == nil && (p.Current == nil || p.Edit) {
 		if err := l.categories(r.Context(), &p); err != nil {
 			unavailable(w)
 			return

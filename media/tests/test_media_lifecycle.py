@@ -131,7 +131,7 @@ class LifecycleTests(unittest.TestCase):
         ):
             args = install.parse(console.options("install"))
         self.assertEqual(
-            (args.mode, args.domain, args.port), ("compose", "media.example", 8443)
+            (args.mode, args.domain, args.port), ("compose", "media.example", 443)
         )
         self.assertTrue(args.auto_https and args.bot)
         self.perform("install", plan())
@@ -245,6 +245,7 @@ class LifecycleTests(unittest.TestCase):
             patch.object(https, "verify_live") as verify,
             patch.object(rt, "stage") as stage,
         ):
+            self.docker.side_effect = lambda *args: "web nginx" if args[-1] == "--services" else ""
             install.manage(
                 install.parse(
                     ["https", "--domain", "media.example", "--auto-https", "--yes"]
@@ -261,7 +262,7 @@ class LifecycleTests(unittest.TestCase):
                 restart.assert_not_called()
                 (folder / "fullchain.pem").write_bytes(b"fixture-2")
                 console.operate("renew", False)
-                self.assertEqual(restart.call_args.args[1], "web")
+                self.assertEqual(restart.call_args.args[1], "nginx")
                 self.assertEqual((rt.CONF / "fullchain.pem").read_bytes(), b"fixture-2")
                 console.operate("renew", False)
                 self.assertEqual(restart.call_count, 1)
@@ -599,9 +600,11 @@ class LifecycleTests(unittest.TestCase):
             self.assertEqual(config["name"], "tg2cloud-media-standalone")
             services = config["services"]
             self.assertEqual("bot" in services, bot)
+            self.assertEqual("nginx" in services, bool(domain))
             self.assertEqual(services["web"]["build"]["context"], "./image")
-            for service in services.values():
-                self.assertEqual(service["user"], "10001:10001")
+            for name, service in services.items():
+                if name in {"web", "bot"}:
+                    self.assertEqual(service["user"], "10001:10001")
                 self.assertTrue(service["read_only"])
                 self.assertEqual(service["cap_drop"], ["ALL"])
                 self.assertNotIn("privileged", service)
@@ -619,7 +622,7 @@ class LifecycleTests(unittest.TestCase):
             if bot:
                 self.assertTrue((out / "image/media/bot/service.py").exists())
                 self.assertEqual(len(services["bot"]["volumes"]), 1)
-                self.assertEqual(len(services["web"]["volumes"]), 3)
+                self.assertEqual(len(services["web"]["volumes"]), 1)
                 self.assertTrue((out / "data/bot/downloads").is_dir())
             if cli := os.environ.get("MEDIA_COMPOSE_CLI"):
                 subprocess.run(

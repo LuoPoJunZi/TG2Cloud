@@ -28,6 +28,13 @@ class DeploymentTests(unittest.TestCase):
             {"media-server", "site.env", "tg2cloud-media.service"},
         )
         unit = (self.out / "tg2cloud-media.service").read_text()
+        env = (self.out / "site.env").read_text().splitlines()
+        self.assertIn("TG2CLOUD_MEDIA_PASSWORD=", env)
+        self.assertIn("TG2CLOUD_MEDIA_ONBOARDING=1", env)
+        health = next(
+            line for line in env if line.startswith("TG2CLOUD_MEDIA_HEALTH_KEY=")
+        )
+        self.assertTrue(health.split("=", 1)[1])
         for unexpected in (
             "-domain",
             "-bot-inbox",
@@ -45,23 +52,22 @@ class DeploymentTests(unittest.TestCase):
 
     def test_domain_and_bot(self):
         self.binary.write_bytes(b"\x7fELF\x02\x01" + bytes(12) + b"\xb7\x00")
-        prepare(self.out, self.binary, "media.example.org", 8443, True)
+        prepare(self.out, self.binary, "media.example.org", 443, True)
         site = (self.out / "tg2cloud-media.service").read_text()
+        proxy = (self.out / "nginx.conf").read_text()
         bot = (self.out / "tg2cloud-media-bot.service").read_text()
-        self.assertIn("-domain media.example.org -https-port 8443", site)
-        self.assertIn(
-            "LoadCredential=privkey.pem:/etc/letsencrypt/live/media.example.org/privkey.pem",
-            site,
-        )
-        self.assertNotIn("CAP_NET_BIND_SERVICE", site)
+        self.assertIn("-domain media.example.org -proxy", site)
+        self.assertIn("proxy_pass http://127.0.0.1:17880", proxy)
+        self.assertNotIn("tls-cert", site)
+        self.assertNotIn("LoadCredential", site)
         self.assertNotIn("site.env", bot)
         self.assertNotIn("bot.env", site)
-        self.assertNotIn("privkey", bot)
         self.assertIn("-bot-inbox /var/lib/tg2cloud-media/bot/downloads", site)
         for name in (
             "site.env",
             "bot.env",
             "snapshot.json",
+            "nginx.conf",
             "media/bot/__main__.py",
             "src/tg2cloud/app.py",
             "bot.lock.txt",
@@ -70,10 +76,7 @@ class DeploymentTests(unittest.TestCase):
         self.assertFalse(
             any(p.suffix in (".db", ".session", ".pyc") for p in self.out.rglob("*"))
         )
-        self.assertIn(
-            "AmbientCapabilities=CAP_NET_BIND_SERVICE",
-            units("media.example.org", 443)["tg2cloud-media.service"],
-        )
+        self.assertIn("ExecStart=/usr/sbin/nginx", units("media.example.org", 443)["tg2cloud-media-nginx.service"])
 
     def test_packaged_bot_init(self):
         prepare(self.out, self.binary, bot=True)
@@ -114,7 +117,7 @@ class DeploymentTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 units("media.test", port)
         with self.assertRaises(ValueError):
-            units("", 443)
+            units("", 80)
         self.binary.write_bytes(b"invalid executable")
         with self.assertRaises(ValueError):
             prepare(self.out, self.binary)

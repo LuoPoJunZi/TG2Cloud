@@ -1,7 +1,9 @@
 import argparse
 import asyncio
+import json
 import os
 import signal
+import stat
 from pathlib import Path
 
 from tg2cloud import install_network_policy
@@ -21,6 +23,20 @@ def required(name):
     return value
 
 
+def configured(root, name):
+    path = root / "bot" / "config.json"
+    try:
+        info = path.stat()
+        if not stat.S_ISREG(info.st_mode) or stat.S_IMODE(info.st_mode) != 0o600:
+            return os.getenv("TG2CLOUD_MEDIA_" + name, "").strip()
+        values = json.loads(path.read_text(encoding="utf8"))
+    except (OSError, ValueError, TypeError):
+        values = {}
+    return str(values.get(name, values.get(name.lower(), ""))).strip() or os.getenv(
+        "TG2CLOUD_MEDIA_" + name, ""
+    ).strip()
+
+
 def number(name, default=None):
     value = os.getenv("TG2CLOUD_MEDIA_" + name, default)
     if not value or not value.isascii() or not value.isdigit() or int(value) < 1:
@@ -37,11 +53,21 @@ def settings():
         if path.is_symlink():
             raise RuntimeError("Media Bot 目录不能使用符号链接")
         path.mkdir(mode=0o700, parents=True, exist_ok=True)
+    api_id = configured(root, "API_ID")
+    api_hash = configured(root, "API_HASH")
+    bot_token = configured(root, "BOT_TOKEN")
+    admin_id = configured(root, "ADMIN_ID")
+    if not api_id or not api_hash or not bot_token or not admin_id:
+        raise RuntimeError("等待网站首次设置中的 Telegram Bot 配置")
+    if not api_id.isascii() or not api_id.isdigit() or int(api_id) < 1:
+        raise RuntimeError("请检查 TG2CLOUD_MEDIA_API_ID")
+    if not admin_id.isascii() or not admin_id.isdigit() or int(admin_id) < 1:
+        raise RuntimeError("请检查 TG2CLOUD_MEDIA_ADMIN_ID")
     return Settings(
-        api_id=number("API_ID"),
-        api_hash=required("API_HASH"),
-        bot_token=required("BOT_TOKEN"),
-        allowed_user_id=number("ADMIN_ID"),
+        api_id=int(api_id),
+        api_hash=api_hash,
+        bot_token=bot_token,
+        allowed_user_id=int(admin_id),
         storage_backend="media",
         destination_label="TG2Cloud Media",
         data_dir=home / "data",
@@ -73,30 +99,39 @@ async def main():
     action = parser.parse_args().action
     os.umask(0o077)
     install_network_policy()
-    config = settings()
     if action == "init":
+        settings()
         return
-    if action == "listener-login":
-        db = TaskDB(database_path(config.data_dir))
+    while True:
         try:
-            await account.login(config, db)
+            config = settings()
+        except RuntimeError:
+            if action != "run":
+                raise
+            await asyncio.sleep(5)
+            continue
+        if action == "listener-login":
+            db = TaskDB(database_path(config.data_dir))
+            try:
+                await account.login(config, db)
+            finally:
+                db.close()
+            return
+        bridge = Library(number("PORT", "17880"), required("HANDOFF_KEY"))
+        if not (await bridge.probe()).accessible:
+            raise RuntimeError("Media 未就绪，请检查服务、端口、收件目录和交接密钥")
+        service = MediaBot(config, destination=bridge)
+        loop = asyncio.get_running_loop()
+        for sig in (signal.SIGTERM, signal.SIGINT):
+            try:
+                loop.add_signal_handler(sig, service._stop.set)
+            except NotImplementedError:
+                pass
+        try:
+            await service.run()
         finally:
-            db.close()
+            await service.stop()
         return
-    bridge = Library(number("PORT", "17880"), required("HANDOFF_KEY"))
-    if not (await bridge.probe()).accessible:
-        raise RuntimeError("Media 未就绪，请检查服务、端口、收件目录和交接密钥")
-    service = MediaBot(config, destination=bridge)
-    loop = asyncio.get_running_loop()
-    for sig in (signal.SIGTERM, signal.SIGINT):
-        try:
-            loop.add_signal_handler(sig, service._stop.set)
-        except NotImplementedError:
-            pass
-    try:
-        await service.run()
-    finally:
-        await service.stop()
 
 
 if __name__ == "__main__":

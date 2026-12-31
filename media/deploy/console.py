@@ -125,14 +125,13 @@ def options(action):
                 if not root:
                     raise ValueError("Webroot 不能为空")
                 args += ["--webroot", root]
-            port = input("HTTPS 端口（默认 8443）: ").strip() or "8443"
+            port = input("HTTPS 端口（默认 443）: ").strip() or "443"
             if not port.isascii() or not port.isdecimal():
                 raise ValueError("请输入端口数字")
             args += ["--domain", domain, "--port", port]
-        if (
-            action == "install"
-            and input("启用专用 Telegram Bot？[y/N] ").strip().lower() == "y"
-        ):
+        if action == "install":
+            # The Bot container waits for the web onboarding wizard. Credentials
+            # are no longer collected from the Linux terminal on new installs.
             args.append("--bot")
     if action in ("install", "upgrade") and not (rt.ROOT / "media-release.json").is_file():
         binary = input("可信预编译程序路径（留空使用 Go 构建）: ").strip()
@@ -157,6 +156,8 @@ def preflight(plan, binary, action):
         tools += ["ffmpeg", "ffprobe"]
         if plan["bot"]:
             tools.append("python3.12")
+        if plan.get("domain"):
+            tools.append("nginx")
     missing = [tool for tool in tools if not shutil.which(tool)]
     if missing:
         raise ValueError(
@@ -181,11 +182,17 @@ def running(plan):
         return set(
             rt.compose(rt.APP, "ps", "--status", "running", "--services").split()
         )
-    return {
-        "bot" if name.endswith("-bot.service") else "web"
-        for name in rt.names(plan)
-        if rt.unit_property(name, "ActiveState", True) == "active"
-    }
+    result = set()
+    for name in rt.names(plan):
+        if rt.unit_property(name, "ActiveState", True) != "active":
+            continue
+        if name.endswith("-bot.service"):
+            result.add("bot")
+        elif name == "tg2cloud-media-nginx.service":
+            result.add("nginx")
+        else:
+            result.add("web")
+    return result
 
 
 def service(plan, action):

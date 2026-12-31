@@ -24,6 +24,7 @@ func run(ctx context.Context, args []string) error {
 	port := flags.Int("port", 17880, "loopback HTTP port")
 	var s secureSite
 	flags.StringVar(&s.domain, "domain", "", "optional dedicated public DNS name")
+	flags.BoolVar(&s.proxy, "proxy", false, "the public HTTPS endpoint is an Nginx reverse proxy")
 	flags.IntVar(&s.port, "https-port", 8443, "HTTPS port for -domain")
 	flags.StringVar(&s.cert, "tls-cert", "", "PEM certificate chain")
 	flags.StringVar(&s.key, "tls-key", "", "PEM private key file")
@@ -33,7 +34,7 @@ func run(ctx context.Context, args []string) error {
 		return err
 	}
 	action := flags.Arg(0)
-	if (s.domain == "" && (s.cert != "" || s.key != "" || s.snapshot != "" || s.port != 8443)) || (s.domain != "" && action != "serve") {
+	if (s.domain == "" && (s.cert != "" || s.key != "" || s.snapshot != "" || s.port != 8443 || s.proxy)) || (s.domain != "" && action != "serve") || (s.proxy && (s.cert != "" || s.key != "" || s.snapshot != "")) {
 		return errors.New("use -domain, -tls-cert, -tls-key and -security-snapshot together with serve")
 	}
 	if *root == "" || action == "" || (action == "import" && flags.NArg() < 2) || (action == "serve" && (flags.NArg() != 1 || *port < 1 || *port > 65535)) {
@@ -73,11 +74,11 @@ func run(ctx context.Context, args []string) error {
 	password := os.Getenv("TG2CLOUD_MEDIA_PASSWORD")
 	handler, err := lib.Handler(password)
 	if err != nil {
-		return errors.New("set TG2CLOUD_MEDIA_PASSWORD (minimum 16 bytes)")
+		return errors.New("TG2CLOUD_MEDIA_PASSWORD 无效；新安装请在网站首次设置向导中设置管理员密码")
 	}
 	if *inbox != "" {
 		secret := os.Getenv("TG2CLOUD_MEDIA_HANDOFF_KEY")
-		if secret == password {
+		if secret != "" && secret == password {
 			return errors.New("use a separate Media Bot secret")
 		}
 		handler, err = lib.WithBot(handler, *inbox, secret)
@@ -97,7 +98,10 @@ func run(ctx context.Context, args []string) error {
 	defer ln.Close()
 	var public net.Listener
 	var site http.Handler
-	if s.domain != "" {
+	if s.domain != "" && s.proxy {
+		lib.SetMediaHTTPS(s.domain)
+		fmt.Printf("TG2Cloud Media  http://127.0.0.1:%d (Nginx HTTPS %s)\n", *port, s.domain)
+	} else if s.domain != "" {
 		public, site, err = s.listen(lib, password)
 		if err != nil {
 			return err

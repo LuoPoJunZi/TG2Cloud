@@ -47,7 +47,11 @@ func restricted(owner bool, fn http.HandlerFunc) http.HandlerFunc {
 }
 func sameSite(r *http.Request) bool {
 	scheme := "http://"
-	if r.TLS != nil {
+	// Media's dedicated Nginx terminates TLS and forwards only to the loopback
+	// listener.  Trust the scheme marker only on that private hop.  A request
+	// reaching the backend from any other address cannot manufacture HTTPS
+	// semantics by adding a forwarding header.
+	if r.TLS != nil || isLoopback(r) && strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
 		scheme = "https://"
 	}
 	site := r.Header.Get("Sec-Fetch-Site")
@@ -152,6 +156,12 @@ func (l *Library) authenticate(ctx context.Context, admin [32]byte, name, passwo
 	}
 	var salt, digest []byte
 	if name == "admin" {
+		if encodedSalt, encodedDigest, configured, err := l.adminCredential(ctx); err == nil && configured {
+			if subtle.ConstantTimeCompare(derive(password, encodedSalt), encodedDigest) == 1 {
+				return identity{Name: name, Role: "admin"}, nil
+			}
+			return identity{}, errLogin
+		}
 		got := sha256.Sum256([]byte(password))
 		if subtle.ConstantTimeCompare(got[:], admin[:]) == 1 {
 			return identity{Name: name, Role: "admin"}, nil

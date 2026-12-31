@@ -65,10 +65,14 @@ ARCHIVE_BUTTONS = {"pause": "暂停", "resume": "恢复", "retry": "重试"}
 class MediaBot(TransferService):
     async def start(self):
         from .listening import sync_loop
+        from .web_listener import listener_login_loop
 
         await super().start()
         self._background.append(
             asyncio.create_task(sync_loop(self), name="media-listening")
+        )
+        self._background.append(
+            asyncio.create_task(listener_login_loop(self), name="media-web-listener-login")
         )
 
     async def _handle_command(self, event, text):

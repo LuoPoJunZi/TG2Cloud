@@ -1,16 +1,20 @@
 # 更新日志
 
+## TG2Cloud v1.8.1
+
+2026-12-31，v1.8.1 待发布，完善 Media 网页首次设置、个人监听授权与专属 Nginx HTTPS 反代。CloudDrive2 与 OpenList 的既有部署路径保持不变。发布与兼容边界见[本版记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/docs/development/V181-ACCEPTANCE.md)，完整更新记录见[仓库更新记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/CHANGELOG.md)，正式资产生成后再补 Release 链接。
+
 ## TG2Cloud v1.8.0
 
 2026-12-31，[v1.8.0 正式版](https://github.com/LuoPoJunZi/TG2Cloud/releases/tag/v1.8.0)已发布。源码、双架构 Bot 镜像、两套 Compose 包和 Media 资源已由同标签 CI 验证。发布与兼容边界见[本版记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/docs/development/V180-ACCEPTANCE.md)与仓库的[完整更新记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/CHANGELOG.md)。
 
 ## TG2Cloud v1.7.7
 
-2026-12-23，[v1.7.7 正式版](https://github.com/LuoPoJunZi/TG2Cloud/releases/tag/v1.7.7)已发布，源码、双架构镜像与两套 Compose 包已核验。新增网关保护。持续上传失败或 CloudDrive2 缓存异常增长时自动暂停新转存并提醒管理员，保留排队任务和在途传输。见[本版记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/docs/development/V177-ACCEPTANCE.md)与[完整更新记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/CHANGELOG.md)。
+2026-12-23，[v1.7.7 正式版](https://github.com/LuoPoJunZi/TG2Cloud/releases/tag/v1.7.7)已发布，源码、双架构镜像与两套 Compose 包已核验。新增网关保护。持续上传失败或 CloudDrive2 缓存异常增长时自动暂停新转存并提醒管理员，保留排队任务和在途传输。见[本版记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/0a58a2016aaa8440964969f2c74688f61550487b/docs/development/V177-ACCEPTANCE.md)与[完整更新记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/CHANGELOG.md)。
 
 ## TG2Cloud v1.7.6
 
-2026-12-22，[v1.7.6 正式版](https://github.com/LuoPoJunZi/TG2Cloud/releases/tag/v1.7.6)已发布，源码、双架构镜像与两套 Compose 包已核验。新增按用户保存的转存通知设置。默认开启手动成功通知，关闭监听成功通知和定时汇总。失败提醒和已有回执更新保留。沿用 schema 3，增加 v1.7.5 双网关升级基线。见[本版记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/docs/development/V176-ACCEPTANCE.md)与[完整更新记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/CHANGELOG.md)。
+2026-12-22，[v1.7.6 正式版](https://github.com/LuoPoJunZi/TG2Cloud/releases/tag/v1.7.6)已发布，源码、双架构镜像与两套 Compose 包已核验。新增按用户保存的转存通知设置。默认开启手动成功通知，关闭监听成功通知和定时汇总。失败提醒和已有回执更新保留。沿用 schema 3，增加 v1.7.5 双网关升级基线。见[本版记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/7ac9a47678b482cfc1d8002ece250aa8e9138ad3/docs/development/V176-ACCEPTANCE.md)与[完整更新记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/CHANGELOG.md)。
 
 ## TG2Cloud v1.7.5
 
@@ -146,12 +150,13 @@
 
 v1.4.3 新增可选分类、管理员通知、家庭成员配额和白名单诊断报告。分类／通知默认关闭，成员默认不限额；涉及业务 schema 2，升级前备份。见[转存](/usage/first-transfer/)、[个人配额](/usage/commands/)、[维护](/operations/maintenance/)和[备份](/operations/backup/)。
 
-这里记录 TG2Cloud **全部历史版本**做了什么，而非仅列出目前还能下载的 Release。v1.0.0 至 v1.8.0 共 59 个版本，逐版说明如下；更细的修复与兼容记录见[仓库完整更新记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/CHANGELOG.md)。
+这里记录 TG2Cloud **全部历史版本**做了什么，而非仅列出目前还能下载的 Release。v1.0.0 至 v1.8.1 共 60 个版本，逐版说明如下；更细的修复与兼容记录见[仓库完整更新记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/CHANGELOG.md)。
 
 GitHub Releases 在完整正式发布后保留最近三个正式稳定版及其官方下载附件；主分支详细验收同样保留最近三个正式稳定版，更早版本保留历史变更说明、Git Tag 与镜像，其详细验收通过固定历史提交链接查阅。下面的测试结论按当时版本理解，不表示今日仍能下载，也不替代当前环境验收。当前安装与下载见[下载与校验](/download/)。
 
 | 版本 | 这一版主要做了什么 |
 | --- | --- |
+| [v1.8.1](#tg2cloud-v1-8-1) | Media 网页首次设置、个人监听授权与专属 Nginx HTTPS 反代。 |
 | [v1.8.0](#tg2cloud-v1-8-0) | TG2Cloud Media 独立媒体库、网站播放和统一发布链路。 |
 | [v1.7.7](#tg2cloud-v1-7-7) | 网关异常保护与管理员告警 |
 | [v1.7.6](#tg2cloud-v1-7-6) | 分来源成功通知与定时汇总 |

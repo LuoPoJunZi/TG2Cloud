@@ -84,7 +84,11 @@ def owner_mode(path):
 
 
 def names(plan):
-    return units(plan["domain"], plan["port"], plan["bot"])
+    return units(
+        plan["domain"],
+        plan["port"],
+        plan["bot"],
+    )
 
 
 def unit_property(name, key, required):
@@ -98,7 +102,17 @@ def unit_property(name, key, required):
 
 def check_units(plan, installed):
     expected = names(plan) if installed and plan["mode"] == "systemd" else {}
-    for name in units(bot=True):
+    candidates = units(
+        plan.get("domain", ""), plan.get("port", 443), plan.get("bot", False)
+    )
+    # A pre-reverse-proxy Media instance has no Nginx unit yet.  Permit that
+    # one-time migration; a managed proxy with its config present is checked
+    # strictly like every other unit.
+    if plan.get("domain") and not (CONF / "nginx.conf").is_file():
+        candidates.pop("tg2cloud-media-nginx.service", None)
+    if not plan.get("domain"):
+        candidates.update(units(bot=True))
+    for name in candidates:
         target = SYSTEM / name
         require_local(target)
         if name in expected:
@@ -124,7 +138,7 @@ def check_project(plan, installed):
     ids = docker(
         "ps", "-aq", "--filter", f"label=com.docker.compose.project={PROJECT}"
     ).split()
-    allowed = {"web", "bot"} if plan["bot"] else {"web"}
+    allowed = {"web", "nginx", "bot"} if plan["domain"] and plan["bot"] else ({"web", "nginx"} if plan["domain"] else {"web"})
     for cid in ids:
         labels = docker(
             "inspect",
@@ -261,10 +275,15 @@ def restart_service(plan, service):
             service,
         )
     else:
+        unit_name = {
+            "web": PROJECT + ".service",
+            "bot": PROJECT + "-bot.service",
+            "nginx": "tg2cloud-media-nginx.service",
+        }[service]
         run(
             "systemctl",
             "restart",
-            PROJECT + ("-bot" if service == "bot" else "") + ".service",
+            unit_name,
         )
     if service == "web":
         wait_local()
@@ -301,11 +320,16 @@ def activate(plan):
     wait_local()
     if plan["mode"] == "systemd" and plan["bot"]:
         run("systemctl", "enable", "--now", PROJECT + "-bot.service")
+    if plan["mode"] == "systemd" and plan.get("domain"):
+        run("systemctl", "enable", "--now", "tg2cloud-media-nginx.service")
     time.sleep(2)
     if plan["mode"] == "systemd":
         for name in names(plan):
             run("systemctl", "is-active", "--quiet", name)
     else:
         running = compose(APP, "ps", "--status", "running", "--services").split()
-        if set(running) != ({"web", "bot"} if plan["bot"] else {"web"}):
+        expected = {"web", "nginx"} if plan.get("domain") else {"web"}
+        if plan["bot"]:
+            expected.add("bot")
+        if set(running) != expected:
             raise RuntimeError("Media 容器未全部运行")

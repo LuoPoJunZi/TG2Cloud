@@ -10,6 +10,7 @@ from pathlib import Path
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from media.deploy import nginx
 from media.deploy.compose import definition
 from media.deploy.prepare import write_environment
 
@@ -33,6 +34,10 @@ def setup(output, image, domain, port, bot, uid, gid):
     if bot:
         (output / "data/bot/downloads").mkdir(parents=True, mode=0o700)
     write_environment(output / "config", bot)
+    if domain:
+        (output / "config/nginx.conf").write_text(
+            nginx.render(domain, port), encoding="utf8"
+        )
     (output / "compose.yaml").write_text(json.dumps(project, indent=2) + "\n", encoding="utf8")
 
 
@@ -40,7 +45,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--domain", default="")
-    parser.add_argument("--port", type=int, default=8443)
+    parser.add_argument("--port", type=int, default=443)
     parser.add_argument("--bot", action="store_true")
     args = parser.parse_args()
     os.umask(0o077)

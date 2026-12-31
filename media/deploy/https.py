@@ -1,4 +1,4 @@
-"""Media owns its TLS listener. Certbot only handles the selected hostname."""
+"""Manage the Media certificate used by its dedicated Nginx reverse proxy."""
 
 import os
 import shutil
@@ -42,7 +42,13 @@ def check_ports(plan, old):
     ports = []
     if not old or not old["installed"]:
         ports.append(("127.0.0.1", 17880))
-    if plan["domain"] and not (
+    if plan["domain"] and plan.get("proxy") == "nginx" and not (
+        old and old["installed"] and old["domain"] and old["port"] == plan["port"]
+    ):
+        ports.append(("0.0.0.0", plan["port"]))
+        if plan["port"] == 443:
+            ports.append(("0.0.0.0", 80))
+    elif plan["domain"] and not (
         old and old["installed"] and old["domain"] and old["port"] == plan["port"]
     ):
         ports.append(("0.0.0.0", plan["port"]))
@@ -134,7 +140,7 @@ def verify_live(plan):
 
 def sync_files(plan, uid, gid, atomic):
     folder = LIVE / plan["domain"]
-    if plan["mode"] == "compose":
+    if plan.get("proxy") == "nginx" or plan["mode"] == "compose":
         for name in FILES:
             dst = rt.CONF / name
             rt.require_local(dst)
@@ -213,7 +219,7 @@ def renew(plan, atomic, record, user):
     try:
         sync_files(updated, uid, gid, atomic)
         if running:
-            rt.restart_service(plan, "web")
+            rt.restart_service(plan, "nginx" if plan.get("proxy") == "nginx" else "web")
             verify_live(updated)
         record(updated)
     except (OSError, RuntimeError, subprocess.CalledProcessError, KeyboardInterrupt):

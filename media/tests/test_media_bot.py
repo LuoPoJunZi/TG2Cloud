@@ -4,6 +4,7 @@ import asyncio
 import base64
 import hashlib
 import http.client
+import json
 import os
 import socket
 import sqlite3
@@ -24,6 +25,46 @@ from media.bot.bridge import Library, Unavailable
 from media.bot.listening import exchange, snapshot
 from media.bot.service import MediaBot
 from tg2cloud.listening import account
+
+
+class MediaConfigTests(unittest.TestCase):
+    def test_settings_reads_web_bot_config(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            config_dir = root / "bot"
+            config_dir.mkdir(mode=0o700)
+            config = config_dir / "config.json"
+            config.write_text(
+                json.dumps(
+                    {
+                        "api_id": "12",
+                        "api_hash": "web-config",
+                        "bot_token": "123:web-config",
+                        "admin_id": "456",
+                    }
+                )
+                + "\n",
+                encoding="utf8",
+            )
+            config.chmod(0o600)
+            env = dict(os.environ)
+            for name in (
+                "TG2CLOUD_MEDIA_API_ID",
+                "TG2CLOUD_MEDIA_API_HASH",
+                "TG2CLOUD_MEDIA_ADMIN_ID",
+                "TG2CLOUD_MEDIA_BOT_TOKEN",
+            ):
+                env.pop(name, None)
+            env["TG2CLOUD_MEDIA_ROOT"] = str(root)
+            with (
+                patch.dict(os.environ, env, clear=True),
+                patch("media.bot.__main__.stat.S_IMODE", return_value=0o600),
+            ):
+                result = settings()
+            self.assertEqual(
+                (result.api_id, result.api_hash, result.bot_token, result.allowed_user_id),
+                (12, "web-config", "123:web-config", 456),
+            )
 
 
 class MediaTests(unittest.IsolatedAsyncioTestCase):

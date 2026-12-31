@@ -11,7 +11,7 @@ import tempfile
 from contextlib import closing
 from pathlib import Path
 
-from . import https
+from . import https, nginx
 from . import runtime as rt
 
 COMMAND = Path("/usr/local/bin/tg2cloud-media")
@@ -30,7 +30,7 @@ def stage_manager(app):
     admin = app / "admin"
     (admin / "deploy").mkdir(parents=True)
     shutil.copyfile(source.parent / "install.py", admin / "install.py")
-    for name in ("compose", "prepare", "runtime", "lifecycle", "console", "https"):
+    for name in ("compose", "prepare", "runtime", "lifecycle", "console", "https", "nginx"):
         shutil.copyfile(source / (name + ".py"), admin / "deploy" / (name + ".py"))
     snapshot_file = rt.ROOT / "security/snapshot.json"
     if not (app / "snapshot.json").exists() and snapshot_file.is_file():
@@ -66,6 +66,7 @@ def inspect(action, requested, adopt=False):
             or not isinstance(old.get("domain"), str)
             or old.get("installed") is not installed
             or old.get("mode") not in ("systemd", "compose")
+            or ("proxy" in old and old.get("proxy") not in ("", "nginx", "direct"))
         ):
             raise ValueError("安装记录与实际目录不一致，请先人工核对")
     elif adopt and action == "upgrade" and installed and requested["mode"] == "systemd":
@@ -87,7 +88,12 @@ def inspect(action, requested, adopt=False):
                 owner, mode = rt.owner_mode(p)
                 if owner or mode & 0o022:
                     raise ValueError("程序或配置目录需由 root 控制")
-        for name in ["site.env", "bot.env"] if old["bot"] else ["site.env"]:
+        required = ["site.env"]
+        if old["bot"]:
+            required.append("bot.env")
+        if old.get("domain") and old.get("proxy") == "nginx":
+            required.append("nginx.conf")
+        for name in required:
             p = rt.CONF / name
             rt.require_local(p)
             if not p.is_file() or p.stat().st_nlink != 1:
@@ -104,6 +110,10 @@ def inspect(action, requested, adopt=False):
             if not path.is_file() or rt.digest(path) != old.get("compose_sha"):
                 raise ValueError("Compose 定义发生变化，不覆盖")
     plan = dict(old or requested)
+    if plan.get("domain"):
+        plan.setdefault("proxy", "nginx")
+    else:
+        plan["proxy"] = ""
     rt.names(plan)
     if (
         old
@@ -183,6 +193,11 @@ def install_config(bundle, plan, values, uid, gid):
             p.mkdir(mode=0o700)
             os.chown(p, uid, gid)
     atomic(rt.CONF / "site.env", (bundle / "site.env").read_bytes())
+    if plan.get("proxy") == "nginx":
+        source = bundle / "nginx.conf"
+        if not source.is_file():
+            raise ValueError("缺少 Media Nginx 配置")
+        atomic(rt.CONF / "nginx.conf", source.read_bytes(), 0o644)
     record({**plan, "installed": False})
 
 
@@ -193,6 +208,7 @@ def snapshot(folder, plan):
         "instance.json",
         "fullchain.pem",
         "privkey.pem",
+        "nginx.conf",
     ):
         src = rt.CONF / name
         rt.require_local(src)
@@ -257,6 +273,7 @@ def switch(old, plan, app, uid, gid):
     activated = False
     switched = False
     started = False
+    generated_proxy_config = False
     had_command = COMMAND.exists()
     timer_changed = False
     try:
@@ -277,6 +294,9 @@ def switch(old, plan, app, uid, gid):
         app.rename(rt.APP)
         activated = True
         if plan["domain"]:
+            if plan.get("proxy") == "nginx":
+                atomic(rt.CONF / "nginx.conf", nginx.render(plan["domain"], plan["port"]).encode(), 0o644)
+                generated_proxy_config = True
             https.sync_files(plan, uid, gid, atomic)
         write_units(plan)
         started = True
@@ -296,13 +316,18 @@ def switch(old, plan, app, uid, gid):
                 rt.deactivate(plan)
             clear_units(plan)
             rt.APP.rename(backup / "failed-program")
+        if generated_proxy_config and not (backup / "nginx.conf").exists():
+            path = rt.CONF / "nginx.conf"
+            if path.is_file():
+                path.unlink()
         if previous:
             if (backup / "program").exists():
                 (backup / "program").rename(rt.APP)
-            for name in ("fullchain.pem", "privkey.pem"):
+            for name in ("fullchain.pem", "privkey.pem", "nginx.conf"):
                 if switched and (backup / name).exists():
                     atomic(rt.CONF / name, (backup / name).read_bytes())
-                    os.chown(rt.CONF / name, uid, gid)
+                    if name != "nginx.conf":
+                        os.chown(rt.CONF / name, uid, gid)
             write_units(old)
             rt.activate(old)
             record(old)
@@ -318,7 +343,10 @@ def switch(old, plan, app, uid, gid):
 
 
 def execute(action, old, plan, binary, *, password=None):
-    values = credentials() if not old and plan["bot"] else {}
+    # New Media installs intentionally leave Bot fields empty. The website
+    # setup wizard writes the private Bot config after the services start.
+    # Existing instances retain their env files and never re-enter this path.
+    values = {}
     uid, gid = user(old is not None)
     if action == "uninstall":
         switch(old, plan, None, uid, gid)

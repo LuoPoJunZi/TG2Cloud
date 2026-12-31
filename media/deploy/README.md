@@ -2,7 +2,7 @@
 
 [查看 Linux ARM64 隔离验收记录和未验证范围](ACCEPTANCE.md)
 
-Media 可以独立使用 systemd 或 Docker Compose。只安装网站即可导入本地视频，Telegram Bot 可选。无需安装 CloudDrive2 或 OpenList。请先在隔离环境验收。
+Media 可以独立使用 systemd 或 Docker Compose。新安装会准备一个等待网页配置的专用 Bot 服务，凭据、网盘和监听设置在网站首次设置向导中完成。无需安装 CloudDrive2 或 OpenList。请先在隔离环境验收。
 
 <a id="第七阶段--一键管理"></a>
 
@@ -15,7 +15,7 @@ Media 可以独立使用 systemd 或 Docker Compose。只安装网站即可导�
 - **systemd** 需要 FFmpeg、FFprobe，启用 Bot 时还需要 Python 3.12 与 venv。静音预览需要 FFmpeg 的 libx264 编码器。
 - **两种部署方式** 升级前备份完整数据目录，首次启动会将 Media 数据库升级至版本 13。保留[视频预览](../backend/README.md#视频预览和画面定位)、[个人收藏和观看记录](../backend/README.md#收藏观看历史与续播)和[归档任务](../backend/README.md#归档任务管理)的暂停状态。[挂载已有网盘视频](../backend/README.md#挂载已有网盘视频)需管理员在网站逐个开启，无需额外的系统挂载权限。
 - **Docker Compose** 需要 Linux 本地 Docker Engine 和 Compose 插件，建议使用已通过配置解析测试的 v2.39.4 或兼容版本。构建镜像需要访问基础镜像和软件包源。管理工具只连接本机 Docker 套接字，不安装、重启或清理 Docker。
-- **HTTPS** 可选。留空域名仅绑定本机 17880。指定域名默认使用 8443，需有 OpenSSL。请确认这两个端口不与现有服务冲突。两种模式共用 Media 专用目录，一台机器只安装其中一种。
+- **HTTPS** 可选。留空域名仅绑定本机 17880。指定域名由 Media 专属 Nginx 反向代理到 127.0.0.1:17880，默认使用 443（端口 443 时同时提供 80 到 HTTPS 的跳转）。请确认选定端口没有被其他服务占用。两种模式共用 Media 专用目录，一台机器只安装其中一种。CloudDrive2/OpenList 的共享代理不会被修改。
 
 在包含 `media/` 的完整源码根目录运行下面这条命令。若使用 `sudo bash install.sh` 的交互菜单，也可以选择 **3. Media 私人影视库**。这只适用于完整源码，已发布的旧版在线脚本仍按原有网关流程工作。
 
@@ -25,9 +25,9 @@ sudo bash install.sh --edition media
 
 1. 选择 **1. 安装或恢复**。首次安装按回车选 Docker Compose，输入 2 选 systemd。
 2. 填写独立域名，按下方表格选择证书方式。只想本机试用时直接回车，不开放公网端口。
-3. 选择是否启用专用 Bot。有可信的同架构 Linux 程序就填写绝对路径，否则留空，由本机 Go 编译。
-4. 核对部署方式、地址和目录后确认。输入管理员密码两次，或留空生成随机密码。启用 Bot 时在本机按提示输入四项凭据，输入不回显。
-5. 记下网站地址，使用 `admin` 登录。若使用随机密码，在私有终端用 `sudoedit /etc/tg2cloud-media/site.env` 查看 `TG2CLOUD_MEDIA_PASSWORD`。请勿分享这个文件。随后按下文「4. 验收与账号」检查播放与转存。
+3. 选择可信的同架构 Linux 程序，或留空由本机 Go 编译。
+4. 核对部署方式、地址和目录后确认。管理员进入网站后打开 `/setup`，在首次设置向导中保存管理员密码、Bot 凭据、监听账号、网盘和目录配置。
+5. 记下网站地址，先打开 `/setup` 完成向导，再使用 `admin` 登录。随后按下文「4. 验收与账号」检查播放与转存。
 
 ### 域名与自动 HTTPS
 
@@ -39,9 +39,9 @@ sudo bash install.sh --edition media
 | 2. 已有 HTTP 站点 Webroot | 已有 Nginx 等服务占用 80 时，填写该域名实际提供 HTTP 文件的宿主机目录。Docker Nginx 需填写绑定挂载的宿主机路径。确保外部可读取 `/.well-known/acme-challenge/`，同样需要 Certbot 和 systemd。 |
 | 3. 已有证书 | 在 `/etc/letsencrypt/live/域名/` 准备 `fullchain.pem` 和 `privkey.pem`。原工具负责续期，证书变更后执行 `sudo tg2cloud-media renew`。 |
 
-前两项经确认后使用 Let's Encrypt，不登记邮箱。已有同名证书时选 3。Media 自己提供 HTTPS，默认访问 `https://域名:8443`，请在安全组和防火墙放行选定端口。443 空闲时可以选 443。**不会改写 Nginx 站点或停止其他服务**，不要代理本机 17880。公网访问仍需从外部网络验收。
+前两项经确认后使用 Let's Encrypt，不登记邮箱。已有同名证书时选 3。Media 专属 Nginx 默认提供 `https://域名/`，Media 后端只监听 `127.0.0.1:17880`。部署器不会接管已有 Nginx、共享代理或 CloudDrive2/OpenList；若目标端口已占用会停止安装，请为 Media 使用独立主机或指定未占用的 HTTPS 端口。公网访问仍需从外部网络验收。
 
-自动签发成功后，`tg2cloud-media-renew.timer` 每天检查两次。证书不变时不重启，变化时只刷新 Media 网站，已停止的网站保持停止。签发失败请先检查域名、80 端口及站点目录。切换后本机证书核对失败时安装器尝试恢复旧服务。已由 Certbot 签发的证书不会随回退或卸载删除。
+自动签发成功后，`tg2cloud-media-renew.timer` 每天检查两次。证书不变时不重启，变化时只平滑重载 Media 专属 Nginx，已停止的网站保持停止。签发失败请先检查域名、80 端口及站点目录。切换后本机证书核对失败时安装器尝试恢复旧服务。已由 Certbot 签发的证书不会随回退或卸载删除。
 
 ### 日常管理
 
@@ -51,7 +51,7 @@ sudo bash install.sh --edition media
 | --- | --- |
 | 1. 升级 | 指定已审核的新版本完整源码根目录，按需提供预编译文件。 |
 | 2. 运行状态、3. 运行日志、4. 服务管理 | 查看网站与 Bot 的状态、最近日志，启动、停止或重启本实例。分享日志前请脱敏。 |
-| 5. 管理密码 | 重置网站管理员密码。正在运行的网站会重启，需重新登录。 |
+| 5. 管理密码 | 旧版兼容的本机密码重置。新安装优先在网站首次设置中修改管理员密码。 |
 | 6. 域名证书 | 从本机访问切换到 HTTPS、修改域名或端口、同步证书或查看有效期。配置切换会短暂停止 Media。 |
 | 7. Telegram | 登录监听账号，或更新原 Bot 凭据。登录时暂停个人监听，之后在网站或 Bot 核对再启用。不能借此切换 Bot 或管理员。 |
 | 8. 数据备份 | 保存配置与数据库快照。**不含视频和 drives.key**，完整恢复还需要原数据目录，见下文恢复说明。 |
@@ -64,7 +64,7 @@ sudo bash install.sh --edition media
 sudo bash install.sh --edition media install --mode compose --domain media.example.org --auto-https --check
 ```
 
-也可以直接指定操作。以下示例选择 Compose，使用 systemd 时将 `--mode compose` 换成 `--mode systemd`。需要域名和 Bot 时，在两条安装命令后都加 `--domain media.example.org --port 8443 --bot`。
+也可以直接指定操作。以下示例选择 Compose，使用 systemd 时将 `--mode compose` 换成 `--mode systemd`。需要域名和 Bot 时，在两条安装命令后都加 `--domain media.example.org --port 443 --bot`。
 
 ```bash
 sudo python3 -B media/install.py install --mode compose --check
@@ -89,16 +89,15 @@ sudo python3 -B media/install.py uninstall
 
 ### 受管 Compose 的日常操作
 
-管理工具生成的项目名为 `tg2cloud-media`。以下命令适用于受管 Compose，**不要**执行下方 systemd 的安装和启动命令。网页和可选 Bot 使用 Linux host 网络，网站沿用 Go 程序的回环和 TLS 端口。Bot 仅挂载独立数据目录的 bot 子目录，不挂载证书。配置来自独立 env 文件，请使用不加引号的单行值。容器权限允许读取其环境的管理员也能读取该服务凭据。
+管理工具生成的项目名为 `tg2cloud-media`。以下命令适用于受管 Compose，**不要**执行下方 systemd 的安装和启动命令。网页和可选 Bot 使用 Linux host 网络，Media 网站只监听回环 17880，Nginx 服务负责 HTTPS。Bot 仅挂载独立数据目录的 bot 子目录，不挂载证书。配置来自独立 env 文件，请使用不加引号的单行值。容器权限允许读取其环境的管理员也能读取该服务凭据。
 
 ```bash
 cd /opt/tg2cloud-media
 sudo docker compose -p tg2cloud-media -f compose.yaml ps
-# 仅启用 Bot 后，首次在交互终端登录监听账号
-sudo docker compose -p tg2cloud-media -f compose.yaml run --rm --no-deps bot python -B -m media.bot listener-login
+# 启动后打开网站 /setup，首次设置向导会保存 Bot 和监听账号
 ```
 
-网站使用专用证书副本。手动更新证书后可执行 `sudo tg2cloud-media renew` 同步副本。不要手改受管 compose.yaml，不要将配置、证书或数据库放入 image 目录。
+网站使用专用证书副本，Nginx 只读取该副本并反代到 Media 回环端口。手动更新证书后可执行 `sudo tg2cloud-media renew` 同步副本并平滑重载 Nginx。不要手改受管 compose.yaml，不要将配置、证书或数据库放入 image 目录。
 
 ### 自己管理 Compose
 
@@ -113,7 +112,7 @@ docker compose up -d --no-build --wait
 docker compose ps
 ```
 
-如需 Bot，生成时加 `--bot`，启动前填写 `config/bot.env`。HTTPS 加 `--domain media.example.org`，启动前将证书链和私钥分别放入 `config/fullchain.pem` 和 `config/privkey.pem`，仅运行用户可读。证书必须与域名匹配。更新前停止服务并完整备份，使用新目录生成新包、保留原 config 和 data，确认配置一致再构建启动。停用使用 `docker compose down`，保留 config 和 data。此路线不受一键管理器接管。
+如需 Bot，生成时加 `--bot`，启动后从网站 `/setup` 保存管理员、Bot、监听账号和网盘配置。HTTPS 加 `--domain media.example.org`，启动前将证书链和私钥分别放入 `config/fullchain.pem` 和 `config/privkey.pem`，仅运行用户可读。证书必须与域名匹配。更新前停止服务并完整备份，使用新目录生成新包、保留原 config 和 data，确认配置一致再构建启动。停用使用 `docker compose down`，保留 config 和 data。此路线不受一键管理器接管。
 
 ## 手动 systemd 部署参考
 
@@ -125,15 +124,15 @@ docker compose ps
 | 密码与配置 | `/etc/tg2cloud-media` |
 | 独立数据库、视频、Session | `/var/lib/tg2cloud-media` |
 | 服务 | `tg2cloud-media.service`、可选 `tg2cloud-media-bot.service` |
-| 入口 | 回环 17880，可选独立 HTTPS 8443 |
+| 入口 | Media 回环 17880；域名模式由 Media 专属 Nginx 提供 HTTPS |
 
 ## 1. 准备
 
 使用有 systemd 凭据支持的 Linux，例如 Debian 12 或更新版。准备与仓库 `go.mod` 相符的 Go、Python 3.10+、FFmpeg 和 FFprobe。启用 Bot 时另备 Python 3.12、venv 和专用 Telegram 账号信息。以下在源码根目录使用 Bash 操作，勿粘贴任何密钥到聊天或工单。
 
 - **仅本机试用**　不需要域名。浏览器在服务器本机访问，或经私人 SSH 隧道访问。不要对外转发 17880。
-- **域名访问**　选择独立子域名，如 `media.example.org`，配置 A 记录和可用的 AAAA 记录，直指服务器公网地址。允许访问所选 TCP 端口。已有网站占用 443 时保留 8443，不要停掉旧代理。此方案由 Media 直接处理 TLS，不信任转发头，不接 CDN。
-- 系统中需已有覆盖域名的受信任证书链和私钥，默认路径为 `/etc/letsencrypt/live/域名/{fullchain.pem,privkey.pem}`。可用已有 Certbot 与 DNS 服务商插件完成 DNS-01 签发。通过 `sudo certbot certificates` 在本机确认路径。若证书名带后缀，请在生成的单元中仅调整两个 `LoadCredential` 源路径。不要给服务用户放开整个证书目录。
+- **域名访问**　选择独立子域名，如 `media.example.org`，配置 A 记录和可用的 AAAA 记录，直指服务器公网地址。Media 专属 Nginx 处理 TLS，并将请求反代到 127.0.0.1:17880。已有服务占用 443 时不要停止旧代理，改用独立主机或未占用端口，并从外部网络验收。
+- 系统中需已有覆盖域名的受信任证书链和私钥，默认路径为 `/etc/letsencrypt/live/域名/{fullchain.pem,privkey.pem}`。可用已有 Certbot 与 DNS 服务商插件完成 DNS-01 签发。通过 `sudo certbot certificates` 在本机确认路径。Media 会把证书复制到 `/etc/tg2cloud-media/`，由专属 Nginx 读取。不要给 Media 用户或其他服务放开整个证书目录。
 - 发布前检查 [安全策略维护说明](../../security/OPERATIONS.md)。生成工具和服务启动时会提示过期快照。更新策略后，需重新复制核验过的 `security/snapshot.json` 并重启 Media。域名模式读取实际连接来源，沿用仓库来源地址与客户端限制。
 
 ## 2. 生成全新的私有部署目录
@@ -145,10 +144,10 @@ work="$(mktemp -d)"
 bundle="$work/bundle"
 (cd media/backend && go mod verify && CGO_ENABLED=0 go build -mod=readonly -trimpath -o "$work/media" ./cmd/media)
 python3 -B media/deploy/prepare.py --binary "$work/media" --output "$bundle" \
-  --domain media.example.org --port 8443 --bot
+  --domain media.example.org --port 443 --bot
 ```
 
-把示例域名改为自己的。仅本机部署时去掉 `--domain media.example.org --port 8443`，只用网站则去掉 `--bot`。生成工具只写新目录，不启用服务。目录含自动生成的管理员密码和可选的 Bot 交接密钥，不可分享或上传。不要使用未经核验的二进制。对另一种 Linux 架构编译时设置匹配的 GOARCH。
+把示例域名改为自己的。仅本机部署时去掉 `--domain media.example.org --port 443`，只用网站则去掉 `--bot`。生成工具只写新目录，不启用服务。目录含健康检查密钥和可选的 Bot 交接密钥，不可分享或上传。管理员密码在网站首次设置向导中创建。不要使用未经核验的二进制。对另一种 Linux 架构编译时设置匹配的 GOARCH。
 
 ## 3. 安装
 
@@ -184,23 +183,15 @@ sudo systemctl enable --now tg2cloud-media.service
 sudo systemctl is-active tg2cloud-media.service
 ```
 
-Bot 的四个空值按[Bot 说明](../bot/README.md)填写。保留网站与 Bot 已配对的交接密钥。系统凭据文件通过私有编辑器查看，勿复制日志。私下用 `sudoedit /etc/tg2cloud-media/site.env` 查看或更换管理员密码，修改后重启网站。安装完成后妥善保管或移除本次临时部署目录，尤其是两份配置副本。
+无需在终端填写 Bot 或管理员密码。保留网站与 Bot 已配对的交接密钥。系统凭据文件通过私有编辑器查看，勿复制日志。安装完成后妥善保管或移除本次临时部署目录，尤其是两份配置副本。
 
 ## 4. 验收与账号
 
-1. 域名模式用另一台电脑或手机访问 `https://media.example.org:8443/`，确认浏览器证书检查通过。账号 `admin`，密码取自 `site.env` 的 `TG2CLOUD_MEDIA_PASSWORD`。证书或域名错误时检查路径、系统时间和域名解析，不要关闭证书验证。仅本机模式使用 `http://127.0.0.1:17880/` 的管理员 Basic 认证。
-2. 管理 → 账号管理 → 填写账号、初始密码 → 选择权限 → 添加账号。账号为 3–32 位，以小写英文字母开头，可含小写字母、数字、下划线和短横线。使用不同的随机长密码，16–256 字节。管理员由服务器配置，网页不能再创建管理员。
+1. 域名模式用另一台电脑或手机访问 `https://media.example.org/setup`，确认浏览器证书检查通过并完成管理员密码设置。随后使用账号 `admin` 登录。证书或域名错误时检查路径、系统时间、Nginx 状态和域名解析，不要关闭证书验证。仅本机模式使用 `http://127.0.0.1:17880/setup` 完成首次设置。
+2. 管理 → 账号管理 → 填写账号、初始密码 → 选择权限 → 添加账号。账号为 3–32 位，以小写英文字母开头，可含小写字母、数字、下划线和短横线。使用不同的随机长密码，16–256 字节。管理员密码在首次设置向导中创建，后续仍可使用网站中的管理员身份管理成员。
 3. 在另一浏览器登录只读成员，播放已授权的视频并拖动进度条。尝试访问 `/admin` 应返回 403。编辑可修改片名和分类，不能管理账号、查看归档异常摘要或访问归档管理 API。**两类成员均能观看库内全部视频**，不适合不同成员有不同保密范围的情况。
 4. 将测试成员设为停用并保存。修改权限或密码后旧登录会在下一次请求时失效。已返回的数据、已建立的传输及尚未到期的网盘直链无法撤回。HTTPS 会话最长 12 小时，退出或服务重启会失效。成员账号仅能通过 HTTPS 登录。
-5. 可选 Bot 在网站就绪后执行 `sudo systemctl enable --now tg2cloud-media-bot.service`。个人监听首次授权在服务器终端运行下列命令，登录后到网站「管理 → Telegram 监听」或 Bot 内启用。网站和 Bot 请同步升级，沿用原本机端口与交接密钥，见[网站端监听管理](../bot/README.md#网站端监听管理)。
-
-```bash
-sudo systemd-run --pty --wait --collect --uid=tg2media \
-  -p WorkingDirectory=/opt/tg2cloud-media \
-  -p EnvironmentFile=/etc/tg2cloud-media/bot.env \
-  -p Environment=PYTHONPATH=/opt/tg2cloud-media/src \
-  /opt/tg2cloud-media/venv/bin/python -B -m media.bot listener-login
-```
+5. 可选 Bot 在网站首次设置完成后自动读取配置并启动。个人监听账号也从网站「首次设置 → 监听账号」授权，验证码和两步验证密码只提交到当前网站，不再要求在服务器终端运行登录命令。网站和 Bot 请同步升级，沿用原本机端口与交接密钥，见[网站端监听管理](../bot/README.md#网站端监听管理)。
 
 本地导入时将授权测试文件放在服务用户可读位置，再执行 `sudo -u tg2media /opt/tg2cloud-media/media-server -data /var/lib/tg2cloud-media import /实际路径/sample.mp4`。归档默认关闭。请从网站进入「管理 → 网盘管理」，按[网盘授权与归档](../backend/README.md#网页网盘管理)操作。旧环境变量仅写入 site.env。升级快照不含 drives.key，另行私密备份该密钥和整个媒体库。
 

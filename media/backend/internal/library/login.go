@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -102,7 +103,7 @@ func (s *signins) valid(l *Library, r *http.Request, token string) (identity, bo
 
 // PublicHandler never decorates the loopback handler: no Bot ingestion or Basic fallback.
 func (l *Library) PublicHandler(authority, password string) (http.Handler, error) {
-	if authority == "" || !validPassword(password) {
+	if authority == "" || password != "" && !validPassword(password) {
 		return nil, errLogin
 	}
 	admin := sha256.Sum256([]byte(password))
@@ -117,6 +118,21 @@ func (l *Library) PublicHandler(authority, password string) (http.Handler, error
 		if strings.HasPrefix(r.URL.Path, "/internal/") {
 			http.NotFound(w, r)
 			return
+		}
+		if r.URL.Path == "/" && os.Getenv("TG2CLOUD_MEDIA_ONBOARDING") == "1" && password == "" {
+			if configured, err := l.adminConfigured(r.Context()); err == nil && !configured {
+				http.Redirect(w, r, "/setup", http.StatusSeeOther)
+				return
+			}
+		}
+		// A new deployment has no administrator credential yet. Permit only
+		// the first setup page and its same-origin form until one is saved.
+		if r.URL.Path == "/setup" {
+			configured, err := l.adminConfigured(r.Context())
+			if err == nil && !configured && password == "" {
+				site.ServeHTTP(w, asUser(r, identity{Name: "admin", Role: "admin"}))
+				return
+			}
 		}
 		var token string
 		if c, e := r.Cookie(sessionName); e == nil {
@@ -177,7 +193,7 @@ func (l *Library) PublicHandler(authority, password string) (http.Handler, error
 		}
 		u, ok := s.valid(l, r, token)
 		if !ok {
-			if r.Method == "GET" && (r.URL.Path == "/" || strings.HasPrefix(r.URL.Path, "/watch/") || r.URL.Path == "/admin" || r.URL.Path == "/processing" || r.URL.Path == "/tasks" || r.URL.Path == "/telegram" || r.URL.Path == "/mounts" || r.URL.Path == "/accounts") {
+			if r.Method == "GET" && (r.URL.Path == "/" || strings.HasPrefix(r.URL.Path, "/watch/") || r.URL.Path == "/admin" || r.URL.Path == "/processing" || r.URL.Path == "/tasks" || r.URL.Path == "/telegram" || r.URL.Path == "/mounts" || r.URL.Path == "/accounts" || r.URL.Path == "/setup") {
 				path := "/login"
 				if next := mediaReturn(r.URL.Path); next != "/" {
 					path += "?next=" + url.QueryEscape(next)

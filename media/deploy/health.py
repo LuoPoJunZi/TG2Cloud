@@ -7,12 +7,18 @@ import os
 
 
 def check():
-    token = base64.b64encode(
-        ("admin:" + os.environ["TG2CLOUD_MEDIA_PASSWORD"]).encode()
-    ).decode()
+    headers = {}
+    key = os.environ.get("TG2CLOUD_MEDIA_HEALTH_KEY", "")
+    if key:
+        headers["X-TG2Cloud-Health"] = key
+    else:
+        token = base64.b64encode(
+            ("admin:" + os.environ["TG2CLOUD_MEDIA_PASSWORD"]).encode()
+        ).decode()
+        headers["Authorization"] = "Basic " + token
     conn = http.client.HTTPConnection("127.0.0.1", 17880, timeout=3)
     try:
-        conn.request("GET", "/health", headers={"Authorization": "Basic " + token})
+        conn.request("GET", "/health", headers=headers)
         result = conn.getresponse()
         return result.status == 200 and json.loads(result.read(128)) == {"ready": True}
     except (ValueError, OSError, http.client.HTTPException):
