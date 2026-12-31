@@ -28,7 +28,7 @@ COMMON = (
 INSTALLER = (
     "media/install.py", "media/deploy/.dockerignore", "media/deploy/Dockerfile",
     "media/deploy/health.py", "media/deploy/lifecycle.py", "media/deploy/runtime.py",
-    "media/deploy/console.py", "media/deploy/https.py", "security/snapshot.json",
+    "media/deploy/console.py", "media/deploy/https.py", "media/deploy/nginx.py", "security/snapshot.json",
     "requirements/bot.lock.txt", "media/backend/README.md",
 )
 
