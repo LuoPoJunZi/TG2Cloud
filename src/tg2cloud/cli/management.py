@@ -5,7 +5,7 @@ import argparse
 import json
 import shlex
 import sqlite3
-import subprocess
+import subprocess  # nosec B404 - launches the verified Media installer with a fixed interpreter
 import sys
 import tarfile
 from datetime import datetime, timezone
@@ -70,7 +70,9 @@ def launch_media(source, argv):
         entry = source / "media/install.py"
         if not entry.is_file() or entry.resolve() != entry:
             raise ValueError("此安装包不含 Media，请使用完整可信源码或正式 Media 安装包。")
-        return subprocess.run([sys.executable, "-I", "-B", str(entry), *argv], check=False).returncode
+        return subprocess.run(  # nosec B603 - fixed absolute entry, argv list, and no shell
+            [sys.executable, "-I", "-B", str(entry), *argv], check=False
+        ).returncode
 
 
 def select_gateway(session, ui, log, *, auto=False, title="本地管理", default="1", media=False):
