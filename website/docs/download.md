@@ -1,6 +1,6 @@
 # 安装、下载与校验
 
-当前文档对应 **TG2Cloud v1.8.0**，核对日期为 2026-12-31，当前版本待发布。实际可下载的正式版仍为 [v1.7.7 Release](https://github.com/LuoPoJunZi/TG2Cloud/releases/tag/v1.7.7)。v1.8.0 发布范围见[本版记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/docs/development/V180-ACCEPTANCE.md)。
+当前文档对应并已发布 **TG2Cloud v1.8.0**，核对日期为 2026-12-31。正式版与下载均以 [v1.8.0 Release](https://github.com/LuoPoJunZi/TG2Cloud/releases/tag/v1.8.0) 为准。v1.8.0 发布范围见[本版记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/docs/development/V180-ACCEPTANCE.md)。
 
 业务部署只使用正式稳定源码，部署平台为 Linux。已有外部 WebDAV 工具须在主菜单 11 的子菜单选择 9 升级维护组件，才会使用新向导。
 
@@ -77,8 +77,8 @@ tg2cloud uninstall --edition all --check
 
 | 文件 | 用途 |
 | --- | --- |
-| [TG2Cloud-v1.7.7-source.tar.gz](https://github.com/LuoPoJunZi/TG2Cloud/releases/download/v1.7.7/TG2Cloud-v1.7.7-source.tar.gz) | 同标签源码，包含两 Edition 运行资源 |
-| [SHA256SUMS.txt](https://github.com/LuoPoJunZi/TG2Cloud/releases/download/v1.7.7/SHA256SUMS.txt) | 对应该次 Actions 源码包的校验清单 |
+| [TG2Cloud-v1.8.0-source.tar.gz](https://github.com/LuoPoJunZi/TG2Cloud/releases/download/v1.8.0/TG2Cloud-v1.8.0-source.tar.gz) | 同标签源码，包含两 Edition 运行资源 |
+| [SHA256SUMS.txt](https://github.com/LuoPoJunZi/TG2Cloud/releases/download/v1.8.0/SHA256SUMS.txt) | 对应该次 Actions 源码包的校验清单 |
 
 将两个文件保存到同一目录，在 Linux 中执行：
 
@@ -86,9 +86,9 @@ tg2cloud uninstall --edition all --check
 sha256sum -c SHA256SUMS.txt
 ```
 
-v1.7.7 源码包的 SHA256 为 `b2256558a79fc9c4b34f36f7c336cea7936c272de858e3a95e56b3fca10ddf90`。校验不一致时停止，不混用其他版本的清单。校验和不是数字签名。
+v1.8.0 源码包的 SHA256 为 `67f61e1d8dffe07c7618108b6a9391de61674990e969b0f083c08c3a18539af2`。校验不一致时停止，不混用其他版本的清单。校验和不是数字签名。
 
-[本版 Release](https://github.com/LuoPoJunZi/TG2Cloud/releases/tag/v1.7.7) · [最新 Release](https://github.com/LuoPoJunZi/TG2Cloud/releases/latest) · [全部 Releases](https://github.com/LuoPoJunZi/TG2Cloud/releases)
+[本版 Release](https://github.com/LuoPoJunZi/TG2Cloud/releases/tag/v1.8.0) · [最新 Release](https://github.com/LuoPoJunZi/TG2Cloud/releases/latest) · [全部 Releases](https://github.com/LuoPoJunZi/TG2Cloud/releases)
 
 ### 在线入口与源码资产的区别
 

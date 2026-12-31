@@ -1,6 +1,6 @@
 # 资料来源与验证边界
 
-本文对应源码 **v1.8.0**，当前版本待发布。当前正式版为 [v1.7.7](https://github.com/LuoPoJunZi/TG2Cloud/releases/tag/v1.7.7)，核对日期为 **2026 年 12 月 31 日**。
+本文对应并已发布源码 **v1.8.0**，当前正式版为 [v1.8.0](https://github.com/LuoPoJunZi/TG2Cloud/releases/tag/v1.8.0)，核对日期为 **2026 年 12 月 31 日**。
 
 ## 主要来源
 
@@ -19,7 +19,7 @@
 
 `site.config.json` 的 `version` 表示网站讲解的软件源码版本；`publishedVersion` 表示实际可下载的正式版本，`releaseStatus` 区分 `unreleased` 与 `released`。`package.json` 和 lockfile 与网站源码版本保持一致；依赖和历史版本不机械替换。
 
-导航“最新 Release”只是跳转到 GitHub，不代表站内内容自动跟随最新。未发布的源码更新可以先更新文档版本，但必须说明待发布，并保留真实下载链接。正式发布完成后再同步下载链接、`publishedVersion`、状态、更新日志和教程。
+导航“最新 Release”只是跳转到 GitHub，不代表站内内容自动跟随最新。正式发布后同步维护下载链接、`publishedVersion`、状态、更新日志和教程。
 
 ## Markdown 内容在哪里
 

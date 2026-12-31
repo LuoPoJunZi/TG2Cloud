@@ -8,6 +8,22 @@
 - Media 低资源测试通过。安装诊断以只读方式显示数据盘可用空间和可用内存，不增加硬性门槛。
 - Python、Ruff、compileall、仓库结构和安全策略检查按交接记录完成。当前 Windows 环境复跑全量测试时缺少 `psutil`、`telethon` 等依赖，完整结果以 Linux CI 为准。
 
+## 同标签 CI 与发布资产
+
+v1.8.0 正式 Tag 和 Release 已发布。主 Release 工作流（同标签原生双架构） [52927155061](https://github.com/LuoPoJunZi/TG2Cloud/actions/runs/52927155061) 的准备、Linux 原生 AMD64／ARM64 验证、Media 双架构验证、Media 发布和 Release 资产校验全部通过。标准 Compose 工作流 [52928753258](https://github.com/LuoPoJunZi/TG2Cloud/actions/runs/52928753258) 也已通过，并向同一 Release 追加 CloudDrive2／OpenList 部署包。
+
+发布资源与 SHA256 如下：
+
+- `TG2Cloud-v1.8.0-source.tar.gz` `67f61e1d8dffe07c7618108b6a9391de61674990e969b0f083c08c3a18539af2`
+- `TG2Cloud-v1.8.0-compose-clouddrive2.tar.gz` `21eabcc7f73dec88bb2ffd00e3a1bf7f4203b641f9636ebbc36e27402dd27434`
+- `TG2Cloud-v1.8.0-compose-openlist.tar.gz` `bb4c380b73697ecfd23de6b32c36e04a20a761c5f683a99342fea52ff7939068`
+- `TG2Cloud-v1.8.0-media-compose.tar.gz` `8edb4d197eb64b457db4ae36bed59de65e9b48ba06497e4afbdad2020d43fcf7`
+- `TG2Cloud-v1.8.0-media-linux-amd64.tar.gz` `e7cde5f7dfe493fd867cc82ac3733d16cd9d61dd75bbe015c27f9272d1c79843`
+- `TG2Cloud-v1.8.0-media-linux-arm64.tar.gz` `ab2b51f6c9e2fd7f7572f38e8e85ef11f324436e4b2b970a01ad666e92136624`
+- Compose Bot 多架构镜像：`ghcr.io/luopojunzi/tg2cloud@sha256:ec3f32c9da44cf6ac31c4b9712b4db08f14a94e23855c33761b85a6a27f393f7`
+
+当前正式入口为 [v1.8.0 Release](https://github.com/LuoPoJunZi/TG2Cloud/releases/tag/v1.8.0)。以上记录均来自同一版本 Tag、发布资产和 Actions 结果，不以 main 后续变化替代正式版本事实。
+
 ## SG 隔离实机记录
 
 甲骨文云 SG 宿主实际为 12.5 GiB 内存和约 80 GiB 可用磁盘，因此没有把宿主机宣称为 1GB VPS。使用独立 ARM64 Media 容器施加 1 GiB 内存上限，旧 schema 12 数据升级到 schema 13，SQLite `quick_check` 通过。
@@ -16,13 +32,12 @@
 
 生产 CloudDrive2 Bot、Media 隔离站点和 Bot 均未修改，暂停中的真实视频未恢复或删除。
 
-## 发布边界
+## 验收边界
 
-- 当前尚未创建正式 Tag 或 Release，版本状态为待发布。计划资产包括 `TG2Cloud-v1.8.0-source.tar.gz`、`TG2Cloud-v1.8.0-compose-clouddrive2.tar.gz` 和 `TG2Cloud-v1.8.0-compose-openlist.tar.gz`，它们以及 Media 资产均为当前未生成状态，不填写虚构摘要。真实用户 VPS 验收尚未执行。待同标签原生双架构 CI、镜像构建和发布校验完成后再补录实际 Actions 运行链接与 SHA256。
+- 真实用户 VPS 验收尚未执行。真实 Telegram 新文件、真实 115 最终入库、公开 DNS、ACME 续期和外部网络播放仍需按发布后的实际环境单独验收。
 - 1 GiB 结果来自隔离容器限额，不代表真实 1GB 宿主长期运行。
 - 本轮未执行真实 systemd 卸载，未进行 24–48 小时稳定性观察。
-- 真实用户 VPS、真实 Telegram 新文件、真实 115 最终入库、公开 DNS、ACME 续期和外部网络播放仍需发布后验收。
-- Tag、CI、源码包、Media 包、镜像摘要和公开下载链接将在正式发布后补录。
+- 发布检查通过不等于真实网盘最终入库、真实网络吞吐或长期稳定性已确认。
 
 ## 兼容与回退
 

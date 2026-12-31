@@ -275,12 +275,12 @@ ip -br -4 addr
 
 ### 4. 选择路线并下载
 
-从[正式 v1.7.7 Release](https://github.com/LuoPoJunZi/TG2Cloud/releases/tag/v1.7.7)下载 **Compose 部署包**，不是 `source.tar.gz`。
+从[正式 v1.8.0 Release](https://github.com/LuoPoJunZi/TG2Cloud/releases/tag/v1.8.0)下载 **Compose 部署包**，不是 `source.tar.gz`。
 
 | 选择 | 部署包 | 校验文件 |
 | --- | --- | --- |
-| CloudDrive2 | [TG2Cloud-v1.7.7-compose-clouddrive2.tar.gz](https://github.com/LuoPoJunZi/TG2Cloud/releases/download/v1.7.7/TG2Cloud-v1.7.7-compose-clouddrive2.tar.gz) | [COMPOSE-SHA256SUMS.txt](https://github.com/LuoPoJunZi/TG2Cloud/releases/download/v1.7.7/COMPOSE-SHA256SUMS.txt) |
-| OpenList | [TG2Cloud-v1.7.7-compose-openlist.tar.gz](https://github.com/LuoPoJunZi/TG2Cloud/releases/download/v1.7.7/TG2Cloud-v1.7.7-compose-openlist.tar.gz) | 使用同一个 Compose 校验文件。 |
+| CloudDrive2 | [TG2Cloud-v1.8.0-compose-clouddrive2.tar.gz](https://github.com/LuoPoJunZi/TG2Cloud/releases/download/v1.8.0/TG2Cloud-v1.8.0-compose-clouddrive2.tar.gz) | [COMPOSE-SHA256SUMS.txt](https://github.com/LuoPoJunZi/TG2Cloud/releases/download/v1.8.0/COMPOSE-SHA256SUMS.txt) |
+| OpenList | [TG2Cloud-v1.8.0-compose-openlist.tar.gz](https://github.com/LuoPoJunZi/TG2Cloud/releases/download/v1.8.0/TG2Cloud-v1.8.0-compose-openlist.tar.gz) | 使用同一个 Compose 校验文件。 |
 
 下面两段**只执行所选 Edition 的一段**。示例会创建全新的目录，每行末尾的 `&&` 表示前一步成功后才继续；如果目录已存在或任一步报错，就停止核对，不删除旧目录来重装。
 
@@ -289,10 +289,10 @@ CloudDrive2：
 ```bash
 mkdir /opt/tg2cloud-compose-clouddrive2 &&
 cd /opt/tg2cloud-compose-clouddrive2 &&
-curl -fLO https://github.com/LuoPoJunZi/TG2Cloud/releases/download/v1.7.7/TG2Cloud-v1.7.7-compose-clouddrive2.tar.gz &&
-curl -fLO https://github.com/LuoPoJunZi/TG2Cloud/releases/download/v1.7.7/COMPOSE-SHA256SUMS.txt &&
+curl -fLO https://github.com/LuoPoJunZi/TG2Cloud/releases/download/v1.8.0/TG2Cloud-v1.8.0-compose-clouddrive2.tar.gz &&
+curl -fLO https://github.com/LuoPoJunZi/TG2Cloud/releases/download/v1.8.0/COMPOSE-SHA256SUMS.txt &&
 sha256sum --ignore-missing -c COMPOSE-SHA256SUMS.txt &&
-tar -xzf TG2Cloud-v1.7.7-compose-clouddrive2.tar.gz --strip-components=1
+tar -xzf TG2Cloud-v1.8.0-compose-clouddrive2.tar.gz --strip-components=1
 ```
 
 OpenList：
@@ -300,10 +300,10 @@ OpenList：
 ```bash
 mkdir /opt/tg2cloud-compose-openlist &&
 cd /opt/tg2cloud-compose-openlist &&
-curl -fLO https://github.com/LuoPoJunZi/TG2Cloud/releases/download/v1.7.7/TG2Cloud-v1.7.7-compose-openlist.tar.gz &&
-curl -fLO https://github.com/LuoPoJunZi/TG2Cloud/releases/download/v1.7.7/COMPOSE-SHA256SUMS.txt &&
+curl -fLO https://github.com/LuoPoJunZi/TG2Cloud/releases/download/v1.8.0/TG2Cloud-v1.8.0-compose-openlist.tar.gz &&
+curl -fLO https://github.com/LuoPoJunZi/TG2Cloud/releases/download/v1.8.0/COMPOSE-SHA256SUMS.txt &&
 sha256sum --ignore-missing -c COMPOSE-SHA256SUMS.txt &&
-tar -xzf TG2Cloud-v1.7.7-compose-openlist.tar.gz --strip-components=1
+tar -xzf TG2Cloud-v1.8.0-compose-openlist.tar.gz --strip-components=1
 ```
 
 NAS 用户可以把示例 `/opt/...` 换成自己的**全新、本地、真实数据目录**，同一段中的两处路径一起替换；不要使用已有实例目录、云盘挂载目录或软链接。NFS／SMB 共享目录可能无法提供所需权限，优先使用宿主机的本地受支持文件系统。
@@ -313,7 +313,7 @@ NAS 用户可以把示例 `/opt/...` 换成自己的**全新、本地、真实�
 应看到所选文件显示 `OK`，例如：
 
 ```text
-TG2Cloud-v1.7.7-compose-clouddrive2.tar.gz: OK
+TG2Cloud-v1.8.0-compose-clouddrive2.tar.gz: OK
 ```
 
 只下载一版时，`--ignore-missing` 会略过没有下载的另一 Edition；仍须看到**自己这份包**显示 `OK`。失败或提示没有文件被验证时不要继续。`COMPOSE-SHA256SUMS.txt` 与源码用的 `SHA256SUMS.txt` 不同，不能混用；校验和用于检查完整性，不是数字签名。

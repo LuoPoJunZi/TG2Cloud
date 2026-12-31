@@ -2,7 +2,7 @@
 
 ## TG2Cloud v1.8.0
 
-当前版本待发布，以下内容来自仓库的[完整更新记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/CHANGELOG.md)。正式下载仍指向 [v1.7.7 Release](https://github.com/LuoPoJunZi/TG2Cloud/releases/tag/v1.7.7)，不会提前生成 v1.8.0 下载链接。发布与兼容边界见[本版记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/docs/development/V180-ACCEPTANCE.md)。
+2026-12-31，[v1.8.0 正式版](https://github.com/LuoPoJunZi/TG2Cloud/releases/tag/v1.8.0)已发布。源码、双架构 Bot 镜像、两套 Compose 包和 Media 资源已由同标签 CI 验证。发布与兼容边界见[本版记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/docs/development/V180-ACCEPTANCE.md)与仓库的[完整更新记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/CHANGELOG.md)。
 
 ## TG2Cloud v1.7.7
 
