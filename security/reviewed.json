@@ -28,7 +28,7 @@
   "website/scripts/build.mjs": "0fd4e71c8c414a564dc7a90063959258a1ab47dee1b31da13eb9f19a864653e0",
   "website/src/access.mjs": "51c0b7861c4b183ce8b60e5752a1e854b9e2c69a1da02a1d00441160b2fd3ae9",
   ".github/workflows/media.yml": "974f3fe249a872d68a106f0192e7b6839d8477bb3a48819c5ab90c41dbb408c4",
-  ".github/workflows/release.yml": "0aa67188007301e8580f83a3a14be537442ecd21a8018a9e1d8b6e1182c0a840",
+  ".github/workflows/release.yml": "8aed4fc8d26ca024e06a7daa4853dd56cc9aad9adfde5f5dc9c7bab2f2c23942",
   "media/compose_setup.py": "d0921e6c185ce0e1b89ac8e981e201ba19a996f884f5337e3fe66dd394df3670",
   "media/deploy/prepare.py": "5be50c78e4e266e6c2d76abbd3da25ed819695b679e0bd98df80b7c5e5256b78",
   "media/install.py": "9391fc7321ab3545b25399ee692f83c4bce7e0fe78a5af3829b015371ee213a8",
