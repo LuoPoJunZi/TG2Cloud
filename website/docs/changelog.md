@@ -2,7 +2,7 @@
 
 ## TG2Cloud v1.8.1
 
-2026-12-31，v1.8.1 待发布，完善 Media 网页首次设置、个人监听授权与专属 Nginx HTTPS 反代。CloudDrive2 与 OpenList 的既有部署路径保持不变。发布与兼容边界见[本版记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/docs/development/V181-ACCEPTANCE.md)，完整更新记录见[仓库更新记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/CHANGELOG.md)，正式资产生成后再补 Release 链接。
+2026-12-31，[v1.8.1 正式版](https://github.com/LuoPoJunZi/TG2Cloud/releases/tag/v1.8.1)完善 Media 网页首次设置、个人监听授权与专属 Nginx HTTPS 反代。CloudDrive2 与 OpenList 的既有部署路径保持不变。发布与兼容边界见[本版记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/docs/development/V181-ACCEPTANCE.md)与[仓库更新记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/CHANGELOG.md)。
 
 ## TG2Cloud v1.8.0
 

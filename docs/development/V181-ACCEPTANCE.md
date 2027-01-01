@@ -10,11 +10,23 @@
 
 ## 同标签 CI 与发布资产
 
-同标签原生双架构 CI 将生成源码包、CloudDrive2/OpenList Compose 包和 Media 双架构资源。对应文件名包括 `TG2Cloud-v1.8.1-source.tar.gz`、`TG2Cloud-v1.8.1-compose-clouddrive2.tar.gz` 和 `TG2Cloud-v1.8.1-compose-openlist.tar.gz`。当前尚未执行正式发布，CI 运行编号、资产 SHA256 和镜像摘要待发布后补入，不填写虚构摘要。
+v1.8.1 正式 Tag 和 Release 已发布。主 Release 工作流（同标签原生双架构）[52963135680](https://github.com/LuoPoJunZi/TG2Cloud/actions/runs/52963135680) 的准备、Linux AMD64/ARM64 验证、Media 双架构验证、Media 发布和 Release 资产校验全部通过。Compose 工作流[52965020925](https://github.com/LuoPoJunZi/TG2Cloud/actions/runs/52965020925)也已通过，并向同一 Release 追加 CloudDrive2/OpenList 部署包。
 
-状态：待发布，当前未生成正式 Release 资产。
+发布资源与 SHA256 如下：
 
-当前工作区未执行 Go 编译、Docker Compose 实机、Linux Nginx/Certbot、真实域名或真实用户 VPS 验收。Windows 本地通过的 Python 回归不替代 Linux、Docker 和真实网关验证。
+- 源码包 `TG2Cloud-v1.8.1-source.tar.gz`：`13aaf114de41c899904634b83b97b78c35fbbb73b7413478ff25d50962f207ee`
+- CloudDrive2 Compose 资源：`TG2Cloud-v1.8.1-compose-clouddrive2.tar.gz`
+- OpenList Compose 资源：`TG2Cloud-v1.8.1-compose-openlist.tar.gz`
+- CloudDrive2 Compose 包：`08ae18e6cf204e85774b79d16481b446532fe031f519d97c29f1a26b4852c25c`
+- OpenList Compose 包：`3d53669b7855b954202680254769ed40ab768d5bea41751b69811eb40f5dd0fe`
+- Media Compose 包：`affd018ba8e138b1ee72156637d1c1656fa29f208a565c7e3a56897459529cf2`
+- Media Linux AMD64 包：`eb78c4b9f8c059376f5eb9c9b3ce40a5ac22504521989163d993500b1f568bdd`
+- Media Linux ARM64 包：`8ae6c3503cc09c4ddab7242dee5f3f1485d9aa2af398b3ef0cab738893a6dd1a`
+- Compose Bot 多架构镜像：`ghcr.io/luopojunzi/tg2cloud@sha256:92f6469a51759a01619aa0c1ecbe7fbba8a0c76f93fc500f3dcad07ef7092c5b`
+
+当前正式入口为 [v1.8.1 Release](https://github.com/LuoPoJunZi/TG2Cloud/releases/tag/v1.8.1)。以上记录均来自同一版本 Tag、发布资产和 Actions 结果，不以 main 后续变化替代正式版本事实。
+
+当前工作区尚未执行 Go 编译、Docker Compose 实机、Linux Nginx/Certbot、真实域名或真实用户 VPS 验收。Windows 本地通过的 Python 回归和 GitHub CI 不替代真实网关、Telegram、网盘和公网验收。
 
 ## 兼容与回退
 
