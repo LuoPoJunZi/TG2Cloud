@@ -1,7 +1,7 @@
 """Offline Media lifecycle tests. No Docker daemon, Linux user or service is touched."""
 
-import json
 import builtins
+import json
 import os
 import sqlite3
 import subprocess
