@@ -178,6 +178,22 @@ class InstallationUITests(unittest.TestCase):
             self.assertEqual(management.main([]), 0)
         self.assertEqual(selected.call_args.args[0].key, "openlist")
 
+    def test_public_install_menu_number_three_enters_media(self):
+        ui = Mock()
+        ui.ask.return_value = "3"
+        messages = []
+        session = Mock()
+        session.run.return_value = (1, "")
+        with patch.object(management.architecture, "check_environment"), \
+             patch.object(management.instances, "docker_inventory", return_value=set()), \
+             patch.object(management.instances, "discover", return_value=SimpleNamespace(present=False)), \
+             patch.object(management, "uninstall"):
+            selected = management.select_gateway(session, ui, messages.append, media=True)
+        self.assertEqual(selected, "media")
+        text = "\n".join(messages)
+        self.assertIn("3. Media", text)
+        self.assertEqual(ui.ask.call_args.args[0], "选择 Edition")
+
     def test_runtime_directory_is_not_an_instance_directory(self):
         with self.assertRaises(ValueError):
             configuration.check_product_directory(PRODUCTS["openlist"], Path("/opt/tg2cloud-cli/runtime"))

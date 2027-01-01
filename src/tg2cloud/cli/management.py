@@ -98,7 +98,7 @@ def select_gateway(session, ui, log, *, auto=False, title="本地管理", defaul
     if media:
         labels.append((3, "Media          私人影视库"))
     log(f"\n── TG2Cloud {title} ──\n\n" + numbered_menu(labels) + "\n\n0. 退出")
-    choice = choose(ui, "选择产品" if media else "选择网关", ("1", "2", "3", "0") if media else ("1", "2", "0"), default)
+    choice = choose(ui, "选择 Edition" if media else "选择网关", ("1", "2", "3", "0") if media else ("1", "2", "0"), default)
     if media and choice == "3":
         return "media"
     return None if choice == "0" else tuple(PRODUCTS)[int(choice) - 1]
@@ -625,8 +625,7 @@ def main(argv=None, *, mode_hint=None) -> int:
         ui.friendly = True
         session = LocalSession(log)
         entry = source / "media/install.py"
-        offer_media = (mode_hint == "public" and Path(sys.argv[0]).resolve() == source / "scripts/run_source.py"
-                       and not (source / "installation.json").exists()
+        offer_media = (mode_hint == "public" and not (source / "installation.json").exists()
                        and ((entry.is_file() and entry.resolve() == entry) or (source / ".bootstrap-release.json").is_file()))
         key = args.edition or select_gateway(session, ui, log, auto=not mode_hint,
                                             title="安装与管理" if mode_hint else "本地管理", media=offer_media)
