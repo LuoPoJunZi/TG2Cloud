@@ -1,6 +1,6 @@
 # 来源、致谢与素材说明
 
-**TG2Cloud v1.8.2**，资料核对日期为 2027-01-01。v1.8.2 已正式发布，当前版本事实以 [v1.8.2 Release](https://github.com/LuoPoJunZi/TG2Cloud/releases/tag/v1.8.2) 为准。项目与上游的版权及许可证见下文。
+**TG2Cloud v1.8.3**，资料核对日期为 2027-01-01。v1.8.3 尚未发布，当前正式版本事实以 [v1.8.2 Release](https://github.com/LuoPoJunZi/TG2Cloud/releases/tag/v1.8.2) 为准。项目与上游的版权及许可证见下文。
 
 ## 主项目与上游
 
