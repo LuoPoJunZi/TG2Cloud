@@ -1,6 +1,7 @@
 """Offline Media lifecycle tests. No Docker daemon, Linux user or service is touched."""
 
 import json
+import builtins
 import os
 import sqlite3
 import subprocess
@@ -8,7 +9,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, mock_open, patch
 
 from media import install
 from media.deploy import compose, console, https, lifecycle
@@ -68,6 +69,18 @@ class LifecycleTests(unittest.TestCase):
     def perform(self, action, p):
         old, current = lifecycle.inspect(action, p)
         lifecycle.execute(action, old, current, self.binary)
+
+    def test_media_prompt_reads_controlling_tty_when_stdin_is_script(self):
+        tty = mock_open(read_data="3\n")
+        with (
+            patch.object(console, "_ORIGINAL_INPUT", builtins.input),
+            patch.object(console.os, "isatty", return_value=False),
+            patch("builtins.open", tty),
+        ):
+            self.assertEqual(console.ask("请选择: "), "3")
+        self.assertEqual(tty.call_count, 2)
+        self.assertEqual(tty.call_args_list[0].args[0], "/dev/tty")
+        self.assertEqual(tty.call_args_list[1].args[0], "/dev/tty")
 
     def test_preview_cancel_and_uninstall_confirmation(self):
         with patch.object(lifecycle, "execute") as apply:

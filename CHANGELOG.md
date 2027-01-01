@@ -1,5 +1,9 @@
 # 更新记录
 
+## TG2Cloud v1.8.4
+
+2027-01-01，v1.8.4 修复 Media 子安装器在 `bash <(curl ...)` 或无标准输入的外层命令中读取 EOF 的问题。菜单、安装参数、执行确认、卸载确认和监听登录统一从控制终端读取，普通终端与测试输入保持兼容。CloudDrive2、OpenList、Bot、监听、转存、队列和 Compose 路径保持不变。详见[本版记录](docs/development/V184-ACCEPTANCE.md)。
+
 ## TG2Cloud v1.8.3
 
 2027-01-01，v1.8.3 完善 TG2Cloud Media 网页后台，并把 Media 入口与后台操作集中到浅色响应式管理壳层。安装入口增加 Media 第 3 项，CloudDrive2 与 OpenList 的既有安装、升级、监听、转存、队列和回退路径保持不变。网盘目录支持直接选择与取消选择，任务页显示真实进度和任务详情，后台导航按权限区分管理员与编辑者。
@@ -12,7 +16,7 @@
 
 ## TG2Cloud v1.8.1
 
-2026-12-31，v1.8.1 完善 TG2Cloud Media 的网页首次设置和 HTTPS 反向代理。Media 后端默认只监听回环 17880，systemd 与 Docker Compose 均使用 Media 专属 Nginx 终止 HTTPS 并代理到本机；CloudDrive2 与 OpenList 的共享代理和既有部署路径保持不变。新增反代同源校验、证书副本回退和 Compose Nginx 配置回归。见[本版记录](docs/development/V181-ACCEPTANCE.md)。
+2026-12-31，v1.8.1 完善 TG2Cloud Media 的网页首次设置和 HTTPS 反向代理。Media 后端默认只监听回环 17880，systemd 与 Docker Compose 均使用 Media 专属 Nginx 终止 HTTPS 并代理到本机；CloudDrive2 与 OpenList 的共享代理和既有部署路径保持不变。新增反代同源校验、证书副本回退和 Compose Nginx 配置回归。见[本版记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/b6fdb422431b5746b7875891a5a74b507de8112c/docs/development/V181-ACCEPTANCE.md)。
 
 ## TG2Cloud v1.8.0
 
@@ -293,12 +297,13 @@
 
 发布后验收补充：用户已提供 v1.4.5 的 CloudDrive2 ARM64 升级与单独 WebDAV 写入日志，按[记录范围](https://github.com/LuoPoJunZi/TG2Cloud/blob/c7e0b4b7497fbfa258c752dcff4666d1e2011eae/docs/development/V145-ACCEPTANCE.md)保留；上段未验收说明是发布当时状态，不扩展到本版或其他场景。
 
-本文件是 TG2Cloud 的完整版本记录，保留 **v1.0.0 至 v1.8.3 共 62 个版本**分别新增、修复和调整的内容，不以 GitHub 当前保留的 Release 数量裁剪历史。主分支详细验收仅保留最近三个正式稳定版。较早验收可在固定提交查阅。GitHub Release 清理预设为只读预览，旧附件可用性以 GitHub 为准。下表用于速查，点击版本可阅读当时的详细改动与验收边界。
+本文件是 TG2Cloud 的完整版本记录，保留 **v1.0.0 至 v1.8.4 共 63 个版本**分别新增、修复和调整的内容，不以 GitHub 当前保留的 Release 数量裁剪历史。主分支详细验收仅保留最近三个正式稳定版。较早验收可在固定提交查阅。GitHub Release 清理预设为只读预览，旧附件可用性以 GitHub 为准。下表用于速查，点击版本可阅读当时的详细改动与验收边界。
 
 截至 **2026-10-21**，GitHub 保留 [v1.4.2](https://github.com/LuoPoJunZi/TG2Cloud/releases/tag/v1.4.2)、[v1.4.1](https://github.com/LuoPoJunZi/TG2Cloud/releases/tag/v1.4.1)、[v1.2.1](https://github.com/LuoPoJunZi/TG2Cloud/blob/c7e0b4b7497fbfa258c752dcff4666d1e2011eae/CHANGELOG.md#tg2cloud-v121) 三个 Release／Tag。v1.0.2 及其他版本的发布页和标签虽已移除，下面的变更记录仍完整保留；“当时已发布／测试通过”不代表今天仍可下载，也不代表当前所有环境已验收。
 
 | 版本 | 这一版主要做了什么 |
 | --- | --- |
+| [v1.8.4](#tg2cloud-v184) | 修复 Media 子安装器的控制终端交互输入。 |
 | [v1.8.3](#tg2cloud-v183) | Media 响应式后台、网盘目录直接选择、任务详情与安装入口整合。 |
 | [v1.8.2](#tg2cloud-v182) | Media 根地址管理员设置、网页登录和浅色界面。 |
 | [v1.8.1](#tg2cloud-v181) | Media 网页首次设置、个人监听授权与专属 Nginx HTTPS 反代。 |

@@ -1,5 +1,6 @@
 """Small local console. Library and drive operations stay on the website."""
 
+import builtins
 import getpass
 import os
 import re
@@ -11,6 +12,43 @@ from pathlib import Path
 
 from . import https, lifecycle
 from . import runtime as rt
+
+
+_ORIGINAL_INPUT = builtins.input
+
+
+def _tty_ready():
+    """Return whether an interactive controlling terminal is available."""
+    if os.isatty(0) and os.isatty(1):
+        return True
+    try:
+        with open("/dev/tty", "r", encoding="utf-8") as reader, open(
+            "/dev/tty", "w", encoding="utf-8"
+        ) as writer:
+            return reader.isatty() and writer.isatty()
+    except OSError:
+        return False
+
+
+def ask(prompt):
+    """Read one answer from the controlling TTY when stdin is a script file.
+
+    The public command is commonly started with ``bash <(curl ...)``. The
+    parent menu already uses ``/dev/tty``, so the Media child must do the same
+    instead of reading the exhausted installer source from fd 0. Tests that
+    patch ``builtins.input`` and ordinary terminals keep the old path.
+    """
+    if builtins.input is not _ORIGINAL_INPUT or os.isatty(0):
+        return builtins.input(prompt)
+    try:
+        with open("/dev/tty", "r", encoding="utf-8", buffering=1) as reader, open(
+            "/dev/tty", "w", encoding="utf-8", buffering=1
+        ) as writer:
+            writer.write(prompt)
+            writer.flush()
+            return reader.readline().rstrip("\r\n")
+    except OSError:
+        return builtins.input(prompt)
 
 OPERATIONS = (
     "status",
@@ -32,7 +70,7 @@ def installed_entry():
 
 
 def source_upgrade():
-    raw = input("新版本可信源码根目录（留空取消）: ").strip()
+    raw = ask("新版本可信源码根目录（留空取消）: ").strip()
     if not raw:
         return
     root = Path(raw)
@@ -44,7 +82,7 @@ def source_upgrade():
     ):
         raise ValueError("需要完整 Media 源码目录")
     rt.require_local(script)
-    binary = "" if (root / "media-release.json").is_file() else input("预编译程序路径（留空从源码构建）: ").strip()
+    binary = "" if (root / "media-release.json").is_file() else ask("预编译程序路径（留空从源码构建）: ").strip()
     args = ["--binary", binary] if binary else []
     subprocess.run(
         [sys.executable, "-I", "-B", str(script), "upgrade", *args], check=True
@@ -54,22 +92,22 @@ def source_upgrade():
 def menu():
     if not rt.APP.exists():
         print("\n── TG2Cloud Media ──\n1. 安装或恢复\n0. 退出")
-        return "install" if input("请选择: ").strip() == "1" else None
+        return "install" if ask("请选择: ").strip() == "1" else None
     print(
         "\n── TG2Cloud Media ──\n1. 升级       2. 运行状态\n3. 运行日志   4. 服务管理\n5. 管理密码   6. 域名证书\n7. Telegram   8. 数据备份\n9. 故障诊断  99. 卸载\n0. 退出"
     )
-    key = input("请选择（默认 0）: ").strip()
+    key = ask("请选择（默认 0）: ").strip()
     if key == "7":
         return {"1": "listener-login", "2": "telegram"}.get(
-            input("1. 登录监听账号  2. 更新 Bot 凭据  0. 返回: ").strip(), "back"
+            ask("1. 登录监听账号  2. 更新 Bot 凭据  0. 返回: ").strip(), "back"
         )
     if key == "4":
         return {"1": "start", "2": "stop", "3": "restart"}.get(
-            input("1. 启动  2. 停止  3. 重启  0. 返回: ").strip(), "back"
+            ask("1. 启动  2. 停止  3. 重启  0. 返回: ").strip(), "back"
         )
     if key == "6":
         return {"1": "https", "2": "renew", "3": "status"}.get(
-            input("1. 配置 HTTPS  2. 续期或同步  3. 查看状态  0. 返回: ").strip(),
+            ask("1. 配置 HTTPS  2. 续期或同步  3. 查看状态  0. 返回: ").strip(),
             "back",
         )
     return {
@@ -91,7 +129,7 @@ def options(action):
         if (rt.CONF / "instance.json").exists():
             return args
         mode = (
-            input("1. Docker Compose（推荐）  2. systemd（回车默认 1）: ").strip()
+            ask("1. Docker Compose（推荐）  2. systemd（回车默认 1）: ").strip()
             or "1"
         )
         if mode not in ("1", "2"):
@@ -99,7 +137,7 @@ def options(action):
         args += ["--mode", "compose" if mode == "1" else "systemd"]
     if action in ("install", "https"):
         domain = (
-            input(
+            ask(
                 "网站域名"
                 + ("（留空仅本机）" if action == "install" else "（留空取消）")
                 + ": "
@@ -111,7 +149,7 @@ def options(action):
             return []
         if domain:
             method = (
-                input(
+                ask(
                     "1. 自动签发  2. 已有 HTTP 站点 Webroot  3. 已有证书（默认 1）: "
                 ).strip()
                 or "1"
@@ -121,11 +159,11 @@ def options(action):
             if method != "3":
                 args.append("--auto-https")
             if method == "2":
-                root = input("已映射至站点的宿主机绝对目录: ").strip()
+                root = ask("已映射至站点的宿主机绝对目录: ").strip()
                 if not root:
                     raise ValueError("Webroot 不能为空")
                 args += ["--webroot", root]
-            port = input("HTTPS 端口（默认 443）: ").strip() or "443"
+            port = ask("HTTPS 端口（默认 443）: ").strip() or "443"
             if not port.isascii() or not port.isdecimal():
                 raise ValueError("请输入端口数字")
             args += ["--domain", domain, "--port", port]
@@ -134,7 +172,7 @@ def options(action):
             # are no longer collected from the Linux terminal on new installs.
             args.append("--bot")
     if action in ("install", "upgrade") and not (rt.ROOT / "media-release.json").is_file():
-        binary = input("可信预编译程序路径（留空使用 Go 构建）: ").strip()
+        binary = ask("可信预编译程序路径（留空使用 Go 构建）: ").strip()
         if binary:
             args += ["--binary", binary]
     return args
@@ -256,9 +294,9 @@ def change_env(plan, bot):
 
 
 def listener_login(plan):
-    if not os.isatty(0) or not os.isatty(1):
+    if not _tty_ready():
         raise ValueError("请在本机交互终端登录监听账号")
-    if input("登录会暂停个人监听，确认继续？[y/N] ").strip().lower() != "y":
+    if ask("登录会暂停个人监听，确认继续？[y/N] ").strip().lower() != "y":
         return
     args = ["-B", "-m", "media.bot", "listener-login"]
     if plan["mode"] == "compose":
@@ -390,7 +428,7 @@ def operate(action, check):
         return
     if (
         action != "start"
-        and input("操作可能中断 Media，确认继续？[y/N] ").strip().lower() != "y"
+        and ask("操作可能中断 Media，确认继续？[y/N] ").strip().lower() != "y"
     ):
         return
     if action in ("password", "telegram"):

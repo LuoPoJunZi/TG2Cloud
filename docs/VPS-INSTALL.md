@@ -18,7 +18,7 @@ Oracle 等使用公网 NAT 的主机可能只有私有网卡地址。公网 A �
 
 只读状态显示「公网 IP 待确认」时，可在「域名证书管理 → 检查 HTTPS」中核对。交互升级也会直接提示确认，本次进程内只需确认一次。确认后仍检查端口归属、TLS、管理页、跳转和 WebDAV 访问限制。检查通过会保留现有域名和证书，无需选择修复。执行前地址映射或网卡发生变化时，请重新运行向导。非交互 `--check` 不代替人工确认。
 
-使用本页公开入口获取当前稳定工具，已有离线管理及外部 WebDAV 工具须各自显式升级。NAT 检查与 CPU 架构检测分别进行；历史反馈见[完整更新记录](../CHANGELOG.md)，当前实测范围见[发布记录](development/V181-ACCEPTANCE.md)。
+使用本页公开入口获取当前稳定工具，已有离线管理及外部 WebDAV 工具须各自显式升级。NAT 检查与 CPU 架构检测分别进行；历史反馈见[完整更新记录](../CHANGELOG.md)，当前实测范围见[发布记录](development/V184-ACCEPTANCE.md)。
 
 ## 支持范围
 
@@ -263,7 +263,7 @@ cd /opt/tg2cloud-openlist && docker compose down
 
 ## 验证与验收范围
 
-自动检查、历史用户反馈和本次实际业务验收分别记录。新安装、保留配置升级、WebDAV、真实 Telegram 转存、外部网络、续期及回退都要核对自己的环境；当前 CI、资产和待验收清单见[发布记录](development/V181-ACCEPTANCE.md)。
+自动检查、历史用户反馈和本次实际业务验收分别记录。新安装、保留配置升级、WebDAV、真实 Telegram 转存、外部网络、续期及回退都要核对自己的环境；当前 CI、资产和待验收清单见[发布记录](development/V184-ACCEPTANCE.md)。
 
 ## 参数、升级后检查与下一步
 
@@ -282,6 +282,6 @@ cd /opt/tg2cloud-openlist && docker compose down
 | `--show-credentials` | 私有终端逐项查看已保存凭据。 | 不升级／改密，不能与其他操作标志混用。 |
 | `--install-dir /opt/自定义目录` | 单 Edition 的受支持安装／识别位置。 | 不搬迁数据；与其他受管路径重叠或身份不符会拒绝。 |
 
-升级后核对实际 Bot／CLI 版本、容器健康、原配置、任务及 Session，再分别测试管理入口和自有文件转存。大文件、取消恢复、家人权限及公网访问各自验收，不将一次正常转存扩大为全部场景通过；已确认范围见[当前发布记录](development/V181-ACCEPTANCE.md)。
+升级后核对实际 Bot／CLI 版本、容器健康、原配置、任务及 Session，再分别测试管理入口和自有文件转存。大文件、取消恢复、家人权限及公网访问各自验收，不将一次正常转存扩大为全部场景通过；已确认范围见[当前发布记录](development/V184-ACCEPTANCE.md)。
 
 完整字段和数据位置见[配置参考](CONFIGURATION.md)，独立备份见[备份与恢复预检](BACKUP-RESTORE.md)，命名规则见[命名指南](NAMING.md)，常见异常见 [FAQ](FAQ.md)。

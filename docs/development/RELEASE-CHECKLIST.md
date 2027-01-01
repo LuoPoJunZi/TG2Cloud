@@ -1,6 +1,6 @@
 # 发布检查清单
 
-本页面向维护者。用户安装、升级见[VPS 指南](../VPS-INSTALL.md)、[内网指南](../LAN-INSTALL.md)和[Compose 教程](../COMPOSE.md)。版本唯一来源为 `src/tg2cloud/version.py`；文档整理本身不提升版本。当前正式版的发布事实见[v1.8.1 记录](V181-ACCEPTANCE.md)，以下步骤供后续维护复用。
+本页面向维护者。用户安装、升级见[VPS 指南](../VPS-INSTALL.md)、[内网指南](../LAN-INSTALL.md)和[Compose 教程](../COMPOSE.md)。版本唯一来源为 `src/tg2cloud/version.py`；文档整理本身不提升版本。当前正式版的发布事实见[v1.8.1 记录](V184-ACCEPTANCE.md)，以下步骤供后续维护复用。
 
 ## 1. 本地准备
 
@@ -33,7 +33,7 @@ python -B .github/scripts/prepare_bootstrap.py --directory build/bootstrap-candi
 python -B .github/scripts/release_metadata.py --tag v1.8.1
 ```
 
-只生成候选或检查元数据不代表已经发布。当前 helper 身份及实际 A/B 结果见[当前发布记录](V181-ACCEPTANCE.md)。
+只生成候选或检查元数据不代表已经发布。当前 helper 身份及实际 A/B 结果见[当前发布记录](V184-ACCEPTANCE.md)。
 
 ## 3. 源码发布
 

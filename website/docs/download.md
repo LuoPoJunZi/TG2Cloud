@@ -1,6 +1,6 @@
 # 安装、下载与校验
 
-当前文档对应 **TG2Cloud v1.8.3**，核对日期为 2027-01-01。v1.8.3 已发布，包含两 Edition 源码和经过同标签 CI 验证的 Media 资源。发布范围见[本版记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/docs/development/V183-ACCEPTANCE.md)。
+当前文档对应候选源码 **TG2Cloud v1.8.4**，核对日期为 2027-01-01。v1.8.4 待发布，当前可下载的正式资产仍是 [v1.8.3 Release](https://github.com/LuoPoJunZi/TG2Cloud/releases/tag/v1.8.3)。v1.8.4 发布范围见[本版记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/docs/development/V184-ACCEPTANCE.md)。
 
 业务部署只使用正式稳定源码，部署平台为 Linux。已有外部 WebDAV 工具须在主菜单 11 的子菜单选择 9 升级维护组件，才会使用新向导。
 
@@ -98,6 +98,6 @@ v1.8.3 源码包 SHA256 为 `0729d59bf068e5e75598bff85d2b13ff82a86d687f06bc3bbb6
 
 ## 发布与验收范围
 
-源码、镜像和两版 Compose 部署包须使用同一版本；Compose 下载和摘要核对见[完整教程](/deploy/compose/)。GitHub Releases 的三版自动清理默认仅预览；完整版本事实见[更新日志](/changelog/)，当前资产和实机验收范围见[发布记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/docs/development/V183-ACCEPTANCE.md)。
+源码、镜像和两版 Compose 部署包须使用同一版本；Compose 下载和摘要核对见[完整教程](/deploy/compose/)。GitHub Releases 的三版自动清理默认仅预览；完整版本事实见[更新日志](/changelog/)，当前资产和实机验收范围见[发布记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/docs/development/V184-ACCEPTANCE.md)。
 
 发布及校验成功不等于真实 VPS、Telegram、DNS／ACME 或网盘转存已验收。测试结论按实际版本和范围理解，不提供 EXE 下载和桌面构建步骤。

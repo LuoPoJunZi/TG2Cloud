@@ -59,7 +59,7 @@ api = "https://api.github.com/repos/LuoPoJunZi/TG2Cloud"
 # Update this pin only after the helper revision passes its CI and review.
 # It is independent of the target Release, which need not contain the CLI.
 installer_commit = "e99ecb89f517e1b13f207a2172c7278a6cc13872"
-installer_version = "1.8.3"
+installer_version = "1.8.4"
 
 def validate_url(url):
     parsed = urllib.parse.urlsplit(url)

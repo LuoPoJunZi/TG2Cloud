@@ -116,10 +116,10 @@ def manage(args):
         print("只读预览结束，未执行构建、停服或写入。")
         return
     if args.action == "uninstall":
-        if input("确认卸载请输入 TG2Cloud-Media: ").strip() != "TG2Cloud-Media":
+        if console.ask("确认卸载请输入 TG2Cloud-Media: ").strip() != "TG2Cloud-Media":
             print("已取消")
             return
-    elif not args.yes and input("确认执行？[y/N] ").strip().lower() != "y":
+    elif not args.yes and console.ask("确认执行？[y/N] ").strip().lower() != "y":
         print("已取消")
         return
     if plan.get("acme") and args.action != "uninstall":

@@ -1,3 +1,9 @@
+## TG2Cloud v1.8.4
+
+本版本修复 Media 子安装器在脚本输入流或非交互外层会话中读取 EOF 的问题。Media 菜单、安装参数、执行确认、卸载确认和监听登录统一从控制终端读取，普通终端、`/dev/tty` 和自动化测试输入保持兼容。CloudDrive2、OpenList、Bot、监听、转存、队列和 Docker Compose 路径不变。
+
+发布资产、同标签 CI 结果和兼容范围见[本版记录](docs/development/V184-ACCEPTANCE.md)。
+
 ## TG2Cloud v1.8.3
 
 本版本完善 TG2Cloud Media 网页后台，并将 Media 加入公开一键安装向导的第 3 项。
@@ -45,3 +51,9 @@ TG2Cloud Media 正式纳入统一 Release，原有 CloudDrive2 与 OpenList 部�
 ## 升级与验收
 
 CloudDrive2 与 OpenList 沿用原有 schema 3 和升级回退边界。Media 当前 schema 13，升级前会备份配置、数据库、Session 和媒体数据。SG 已完成 1 GiB 隔离容器的低内存、升级、回退和卸载模拟，真实 1GB 宿主长期稳定性仍需发布后单独验收。见[发布记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/docs/development/V181-ACCEPTANCE.md)。
+## TG2Cloud v1.8.4
+
+本版本修复 Media 子安装器在脚本输入流或非交互外层会话中读取 EOF 的问题。Media 菜单、安装参数、执行确认、卸载确认和监听登录统一从控制终端读取，普通终端、`/dev/tty` 和自动化测试输入保持兼容。CloudDrive2、OpenList、Bot、监听、转存、队列和 Docker Compose 路径不变。
+
+发布资产、同标签 CI 结果和兼容范围见[本版记录](docs/development/V184-ACCEPTANCE.md)。
+
