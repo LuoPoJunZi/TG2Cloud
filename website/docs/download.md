@@ -1,6 +1,6 @@
 # 安装、下载与校验
 
-当前文档对应 **TG2Cloud v1.8.3**，核对日期为 2027-01-01。v1.8.3 尚未发布，当前可下载的正式资产仍是 [v1.8.2 Release](https://github.com/LuoPoJunZi/TG2Cloud/releases/tag/v1.8.2)。v1.8.3 发布范围见[本版记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/docs/development/V183-ACCEPTANCE.md)。
+当前文档对应 **TG2Cloud v1.8.3**，核对日期为 2027-01-01。v1.8.3 待发布，当前可下载的正式资产仍是 [v1.8.2 Release](https://github.com/LuoPoJunZi/TG2Cloud/releases/tag/v1.8.2)。v1.8.3 发布范围见[本版记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/docs/development/V183-ACCEPTANCE.md)。
 
 业务部署只使用正式稳定源码，部署平台为 Linux。已有外部 WebDAV 工具须在主菜单 11 的子菜单选择 9 升级维护组件，才会使用新向导。
 

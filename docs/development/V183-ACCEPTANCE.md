@@ -19,7 +19,7 @@
 
 ## 发布状态
 
-本文件在候选提交阶段记录改动范围。正式 Release、源码与 Media/Compose 资产校验和同标签 Actions 结果将在发布完成后补充，不把本地测试写成线上验收。
+本文件在候选提交阶段记录改动范围。当前状态为待发布，沿用 CloudDrive2/OpenList schema 3。同标签原生双架构 CI、真实用户 VPS 和公网服务尚未执行或完成。当前未生成 `TG2Cloud-v1.8.3-source.tar.gz`、`TG2Cloud-v1.8.3-compose-clouddrive2.tar.gz` 和 `TG2Cloud-v1.8.3-compose-openlist.tar.gz` 等官方资产。这里不填写虚构 SHA256、镜像摘要或 Actions 编号，不填写虚构摘要，正式 Release 完成后再补充实际结果。
 
 ## 兼容边界
 
