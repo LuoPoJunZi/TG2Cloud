@@ -2,7 +2,7 @@
 
 ## TG2Cloud v1.8.2
 
-2027-01-01，v1.8.2 **待发布**，优化 TG2Cloud Media 的首次访问和登录体验。首次访问根地址显示居中的浅色管理员创建页，创建后统一进入网页登录，未登录不能直接打开 `/setup`。反代、本机回环访问和旧版密码模式保持兼容，主界面、管理页、网盘页和监听页改为浅色背景。CloudDrive2 与 OpenList 的既有部署路径不变。详见[仓库发布记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/docs/development/V182-ACCEPTANCE.md)与[完整更新记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/CHANGELOG.md)。
+2027-01-01，[v1.8.2 正式版](https://github.com/LuoPoJunZi/TG2Cloud/releases/tag/v1.8.2)已发布，优化 TG2Cloud Media 的首次访问和登录体验。首次访问根地址显示居中的浅色管理员创建页，创建后统一进入网页登录，未登录不能直接打开 `/setup`。反代、本机回环访问和旧版密码模式保持兼容，主界面、管理页、网盘页和监听页改为浅色背景。CloudDrive2 与 OpenList 的既有部署路径不变。详见[仓库发布记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/docs/development/V182-ACCEPTANCE.md)与[完整更新记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/CHANGELOG.md)。
 
 ## TG2Cloud v1.8.1
 

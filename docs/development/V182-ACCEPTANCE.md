@@ -19,8 +19,19 @@
 
 ## 同标签 CI 与发布资产
 
-v1.8.2 待发布。正式 Tag `v1.8.2` 创建后补充同标签原生双架构 CI 链接、源码包、两份 Compose 包、Media 包及 SHA256。预计资产名称包括 `TG2Cloud-v1.8.2-source.tar.gz`、`TG2Cloud-v1.8.2-compose-clouddrive2.tar.gz` 和 `TG2Cloud-v1.8.2-compose-openlist.tar.gz`。当前未生成正式资产，SHA256 不填写虚构摘要。未完成这些核验前，不把本地检查写成发布资产或实机验收通过。
+同标签原生双架构发布工作流 [53078569404](https://github.com/LuoPoJunZi/TG2Cloud/actions/runs/53078569404) 已通过，Compose 双架构工作流 [53079600223](https://github.com/LuoPoJunZi/TG2Cloud/actions/runs/53079600223) 已通过。正式 Release 为 [v1.8.2](https://github.com/LuoPoJunZi/TG2Cloud/releases/tag/v1.8.2)，包含源码、两份 Compose 包和 Media 包。GHCR 多架构 manifest 为 `ghcr.io/luopojunzi/tg2cloud@sha256:5cd32529d2006b3afe53dfe82264a9a3ebe4a2aca72a5ca68c889ba31044c9d6`。
+
+实际校验摘要如下，均来自 Release 下载的校验清单：
+
+| 资产 | SHA256 |
+| --- | --- |
+| `TG2Cloud-v1.8.2-source.tar.gz` | `2c2ab635716ea008ad6267d21867c0bdd5fd2505d3007ee97612f4dec20a800a` |
+| `TG2Cloud-v1.8.2-compose-clouddrive2.tar.gz` | `c584cd7511f9111be82d119839bd883e96e6248dee1daeef53dd6b9202f88254` |
+| `TG2Cloud-v1.8.2-compose-openlist.tar.gz` | `e0d9dff75fc5d72e0109fabe06b7ff3da62caea2157d6567e46ad7528eee35ef` |
+| `TG2Cloud-v1.8.2-media-compose.tar.gz` | `0e95a74e42cdd79886fc87ad9327b8f8f44d7602e047c66f3ced31e2eac0b854` |
+| `TG2Cloud-v1.8.2-media-linux-amd64.tar.gz` | `16d52c1d565517ae9c5a2d88f42c606343446871dad8788ffb19a77f06d6e61e` |
+| `TG2Cloud-v1.8.2-media-linux-arm64.tar.gz` | `c92e5a55159e85c3436351fe5d3802d654b062a948cef758b238c29379910ca0` |
 
 ## 兼容与边界
 
-CloudDrive2 和 OpenList 继续使用原有容器名、网络名、数据目录、数据库、Bot Session 和 WebDAV 配置。Media 继续使用独立目录、服务、数据库和 Compose 项目。真实用户 VPS 尚未执行，未进行真实 Telegram、网盘、公网 DNS、ACME 或长期稳定性验收。
+CloudDrive2 和 OpenList 继续使用原有容器名、网络名、数据目录、数据库、Bot Session 和 WebDAV 配置。Media 继续使用独立目录、服务、数据库和 Compose 项目。真实用户 VPS 尚未执行，未进行真实 Telegram、网盘、公网 DNS、ACME 或长期稳定性验收。CI 和发布资产通过不等于实机全链路验收通过。

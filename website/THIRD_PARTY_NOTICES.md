@@ -1,6 +1,6 @@
 # 来源、致谢与素材说明
 
-**TG2Cloud v1.8.2**，资料核对日期为 2027-01-01。v1.8.2 待发布，当前版本事实仍以 v1.8.1 为准。项目与上游的版权及许可证见下文。
+**TG2Cloud v1.8.2**，资料核对日期为 2027-01-01。v1.8.2 已正式发布，当前版本事实以 [v1.8.2 Release](https://github.com/LuoPoJunZi/TG2Cloud/releases/tag/v1.8.2) 为准。项目与上游的版权及许可证见下文。
 
 ## 主项目与上游
 
@@ -13,7 +13,7 @@ TG2Cloud 有权授权且首次按新条款分发的原创新增部分采用 MITN
 
 主要技术资料：
 - README：https://github.com/LuoPoJunZi/TG2Cloud/blob/main/README.md
-- 当前正式发布：https://github.com/LuoPoJunZi/TG2Cloud/releases/tag/v1.8.1
+- 当前正式发布：https://github.com/LuoPoJunZi/TG2Cloud/releases/tag/v1.8.2
 - 运行维护：https://github.com/LuoPoJunZi/TG2Cloud/blob/main/docs/OPERATIONS.md
 - VPS 单行脚本：https://github.com/LuoPoJunZi/TG2Cloud/blob/main/docs/VPS-INSTALL.md
 - CHANGELOG：https://github.com/LuoPoJunZi/TG2Cloud/blob/main/CHANGELOG.md
