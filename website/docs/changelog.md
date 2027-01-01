@@ -1,5 +1,9 @@
 # 更新日志
 
+## TG2Cloud v1.8.3
+
+2027-01-01，[v1.8.3 正式版](https://github.com/LuoPoJunZi/TG2Cloud/releases/tag/v1.8.3)完善 TG2Cloud Media 响应式网页后台、网盘目录直接选择、归档任务详情与公开安装入口。CloudDrive2 与 OpenList 的既有部署路径保持不变。发布与兼容边界见[本版记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/docs/development/V183-ACCEPTANCE.md)与[完整更新记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/CHANGELOG.md)。
+
 ## TG2Cloud v1.8.2
 
 2027-01-01，[v1.8.2 正式版](https://github.com/LuoPoJunZi/TG2Cloud/releases/tag/v1.8.2)已发布，优化 TG2Cloud Media 的首次访问和登录体验。首次访问根地址显示居中的浅色管理员创建页，创建后统一进入网页登录，未登录不能直接打开 `/setup`。反代、本机回环访问和旧版密码模式保持兼容，主界面、管理页、网盘页和监听页改为浅色背景。CloudDrive2 与 OpenList 的既有部署路径不变。详见[仓库发布记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/docs/development/V182-ACCEPTANCE.md)与[完整更新记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/CHANGELOG.md)。
@@ -10,7 +14,7 @@
 
 ## TG2Cloud v1.8.0
 
-2026-12-31，[v1.8.0 正式版](https://github.com/LuoPoJunZi/TG2Cloud/releases/tag/v1.8.0)已发布。源码、双架构 Bot 镜像、两套 Compose 包和 Media 资源已由同标签 CI 验证。发布与兼容边界见[本版记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/docs/development/V180-ACCEPTANCE.md)与仓库的[完整更新记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/CHANGELOG.md)。
+2026-12-31，[v1.8.0 正式版](https://github.com/LuoPoJunZi/TG2Cloud/releases/tag/v1.8.0)已发布。源码、双架构 Bot 镜像、两套 Compose 包和 Media 资源已由同标签 CI 验证。发布与兼容边界见[本版记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/3b6de6204846e51e8bcd02ec3613b1cea3002129/docs/development/V180-ACCEPTANCE.md)与仓库的[完整更新记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/CHANGELOG.md)。
 
 ## TG2Cloud v1.7.7
 
@@ -154,12 +158,13 @@
 
 v1.4.3 新增可选分类、管理员通知、家庭成员配额和白名单诊断报告。分类／通知默认关闭，成员默认不限额；涉及业务 schema 2，升级前备份。见[转存](/usage/first-transfer/)、[个人配额](/usage/commands/)、[维护](/operations/maintenance/)和[备份](/operations/backup/)。
 
-这里记录 TG2Cloud **全部历史版本**做了什么，而非仅列出目前还能下载的 Release。v1.0.0 至 v1.8.2 共 61 个版本，逐版说明如下；更细的修复与兼容记录见[仓库完整更新记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/CHANGELOG.md)。
+这里记录 TG2Cloud **全部历史版本**做了什么，而非仅列出目前还能下载的 Release。v1.0.0 至 v1.8.3 共 62 个版本，逐版说明如下；更细的修复与兼容记录见[仓库完整更新记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/CHANGELOG.md)。
 
 GitHub Releases 在完整正式发布后保留最近三个正式稳定版及其官方下载附件；主分支详细验收同样保留最近三个正式稳定版，更早版本保留历史变更说明、Git Tag 与镜像，其详细验收通过固定历史提交链接查阅。下面的测试结论按当时版本理解，不表示今日仍能下载，也不替代当前环境验收。当前安装与下载见[下载与校验](/download/)。
 
 | 版本 | 这一版主要做了什么 |
 | --- | --- |
+| [v1.8.3](#tg2cloud-v1-8-3) | Media 响应式后台、网盘目录直接选择、任务详情与安装入口整合。 |
 | [v1.8.2](#tg2cloud-v1-8-2) | Media 根地址管理员设置、网页登录和浅色界面。 |
 | [v1.8.1](#tg2cloud-v1-8-1) | Media 网页首次设置、个人监听授权与专属 Nginx HTTPS 反代。 |
 | [v1.8.0](#tg2cloud-v1-8-0) | TG2Cloud Media 独立媒体库、网站播放和统一发布链路。 |

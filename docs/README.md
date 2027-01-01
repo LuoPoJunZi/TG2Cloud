@@ -50,7 +50,6 @@
 - [v1.8.3 发布与兼容记录](development/V183-ACCEPTANCE.md) · Media 响应式后台、网盘目录直接选择、任务详情与安装入口整合。
 - [v1.8.2 发布与兼容记录](development/V182-ACCEPTANCE.md) · Media 根地址管理员设置、网页登录和浅色界面。
 - [v1.8.1 发布与兼容记录](development/V181-ACCEPTANCE.md) · Media 网页首次设置与专属 Nginx 反向代理。
-- [v1.8.0 发布与兼容记录](development/V180-ACCEPTANCE.md) · Media 独立部署与低资源生命周期验收。
 
 - [贡献指南](../.github/CONTRIBUTING.md)
 - [仓库结构与维护规范](development/REPOSITORY.md)

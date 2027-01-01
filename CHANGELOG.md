@@ -16,7 +16,7 @@
 
 ## TG2Cloud v1.8.0
 
-2026-12-31，v1.8.0 将 TG2Cloud Media 纳入统一发布链路，同时保留 CloudDrive2 和 OpenList 两种既有部署方式。Media 支持独立的本地媒体库、视频信息与封面处理、网站播放、多网盘归档、断点续传、远端核验、自动释放本地副本，以及 Linux 与 Docker Compose 安装管理。发布包由同一 Tag 生成并包含 Linux AMD64、ARM64 和 Compose 资源。现有 Bot、监听、队列、失败保留、升级回退和两种网关路径保持兼容。见[本版记录](docs/development/V180-ACCEPTANCE.md)。
+2026-12-31，v1.8.0 将 TG2Cloud Media 纳入统一发布链路，同时保留 CloudDrive2 和 OpenList 两种既有部署方式。Media 支持独立的本地媒体库、视频信息与封面处理、网站播放、多网盘归档、断点续传、远端核验、自动释放本地副本，以及 Linux 与 Docker Compose 安装管理。发布包由同一 Tag 生成并包含 Linux AMD64、ARM64 和 Compose 资源。现有 Bot、监听、队列、失败保留、升级回退和两种网关路径保持兼容。见[本版记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/3b6de6204846e51e8bcd02ec3613b1cea3002129/docs/development/V180-ACCEPTANCE.md)。
 
 ## TG2Cloud v1.7.7
 
@@ -293,12 +293,13 @@
 
 发布后验收补充：用户已提供 v1.4.5 的 CloudDrive2 ARM64 升级与单独 WebDAV 写入日志，按[记录范围](https://github.com/LuoPoJunZi/TG2Cloud/blob/c7e0b4b7497fbfa258c752dcff4666d1e2011eae/docs/development/V145-ACCEPTANCE.md)保留；上段未验收说明是发布当时状态，不扩展到本版或其他场景。
 
-本文件是 TG2Cloud 的完整版本记录，保留 **v1.0.0 至 v1.8.2 共 61 个版本**分别新增、修复和调整的内容，不以 GitHub 当前保留的 Release 数量裁剪历史。主分支详细验收仅保留最近三个正式稳定版。较早验收可在固定提交查阅。GitHub Release 清理预设为只读预览，旧附件可用性以 GitHub 为准。下表用于速查，点击版本可阅读当时的详细改动与验收边界。
+本文件是 TG2Cloud 的完整版本记录，保留 **v1.0.0 至 v1.8.3 共 62 个版本**分别新增、修复和调整的内容，不以 GitHub 当前保留的 Release 数量裁剪历史。主分支详细验收仅保留最近三个正式稳定版。较早验收可在固定提交查阅。GitHub Release 清理预设为只读预览，旧附件可用性以 GitHub 为准。下表用于速查，点击版本可阅读当时的详细改动与验收边界。
 
 截至 **2026-10-21**，GitHub 保留 [v1.4.2](https://github.com/LuoPoJunZi/TG2Cloud/releases/tag/v1.4.2)、[v1.4.1](https://github.com/LuoPoJunZi/TG2Cloud/releases/tag/v1.4.1)、[v1.2.1](https://github.com/LuoPoJunZi/TG2Cloud/blob/c7e0b4b7497fbfa258c752dcff4666d1e2011eae/CHANGELOG.md#tg2cloud-v121) 三个 Release／Tag。v1.0.2 及其他版本的发布页和标签虽已移除，下面的变更记录仍完整保留；“当时已发布／测试通过”不代表今天仍可下载，也不代表当前所有环境已验收。
 
 | 版本 | 这一版主要做了什么 |
 | --- | --- |
+| [v1.8.3](#tg2cloud-v183) | Media 响应式后台、网盘目录直接选择、任务详情与安装入口整合。 |
 | [v1.8.2](#tg2cloud-v182) | Media 根地址管理员设置、网页登录和浅色界面。 |
 | [v1.8.1](#tg2cloud-v181) | Media 网页首次设置、个人监听授权与专属 Nginx HTTPS 反代。 |
 | [v1.8.0](#tg2cloud-v180) | TG2Cloud Media 独立媒体库、网站播放和统一发布链路。 |
