@@ -84,6 +84,10 @@ func isLoopback(r *http.Request) bool {
 func (l *Library) routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", l.home)
+	mux.HandleFunc("GET /media-icon.png", restricted(false, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "image/png")
+		_, _ = w.Write(adminIcon)
+	}))
 	mux.HandleFunc("GET /admin", restricted(false, l.home))
 	mux.HandleFunc("GET /setup", restricted(true, l.setup))
 	mux.HandleFunc("POST /setup", restricted(true, l.setupAction))

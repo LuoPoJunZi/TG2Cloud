@@ -13,7 +13,7 @@
 
 一键脚本与 Compose 是不同部署方式，已有实例按原方式升级，不能相互覆盖或接管。
 
-教程按当前功能组织；历史版本改动集中在[完整版本记录](../CHANGELOG.md)。当前发布、验证与兼容范围见[本版记录](development/V182-ACCEPTANCE.md)，两种部署按原方式升级。
+教程按当前功能组织；历史版本改动集中在[完整版本记录](../CHANGELOG.md)。当前发布、验证与兼容范围见[本版记录](development/V183-ACCEPTANCE.md)，两种部署按原方式升级。
 
 ## 遇到问题从哪里查
 
@@ -47,6 +47,7 @@
 
 ## 开发与发布
 
+- [v1.8.3 发布与兼容记录](development/V183-ACCEPTANCE.md) · Media 响应式后台、网盘目录直接选择、任务详情与安装入口整合。
 - [v1.8.2 发布与兼容记录](development/V182-ACCEPTANCE.md) · Media 根地址管理员设置、网页登录和浅色界面。
 - [v1.8.1 发布与兼容记录](development/V181-ACCEPTANCE.md) · Media 网页首次设置与专属 Nginx 反向代理。
 - [v1.8.0 发布与兼容记录](development/V180-ACCEPTANCE.md) · Media 独立部署与低资源生命周期验收。

@@ -22,6 +22,7 @@ type taskRow struct {
 	BytesPerSecond, IdleSeconds, Resumed          int64
 	Attempts                                      int
 	Release, Paused                               bool
+	HasCover                                      bool
 }
 type taskPage struct {
 	Items        []taskRow
@@ -75,7 +76,7 @@ func (l *Library) tasks(w http.ResponseWriter, r *http.Request) {
 	active, trackers := l.active, l.meters
 	l.worker.Unlock()
 	rows, err := l.db.QueryContext(ctx, `SELECT c.id,c.title,c.bytes,c.state,coalesce(a.target,?4),coalesce(a.release,?5),
- coalesce(a.error,''),coalesce(a.attempts,0),coalesce(a.due,0),h.video IS NOT NULL`+taskSource+
+ coalesce(a.error,''),coalesce(a.attempts,0),coalesce(a.due,0),h.video IS NOT NULL,c.has_cover`+taskSource+
 		" WHERE "+where+` AND (?3='' OR instr(lower(c.title),lower(?3))>0 OR instr(lower(a.target),lower(?3))>0)
  ORDER BY c.id IN (?1,?2) DESC, a.error<>'' DESC, h.video IS NOT NULL, c.state IN ('kept','remote'), c.created_at DESC,c.id
  LIMIT ?6 OFFSET ?7`, active[0], active[1], search, p.Target, p.Release, taskLimit+1, (page-1)*taskLimit)
@@ -86,7 +87,7 @@ func (l *Library) tasks(w http.ResponseWriter, r *http.Request) {
 	defer rows.Close()
 	for rows.Next() {
 		var t taskRow
-		if err = rows.Scan(&t.ID, &t.Title, &t.Size, &t.State, &t.Target, &t.Release, &t.Error, &t.Attempts, &t.Due, &t.Paused); err != nil {
+		if err = rows.Scan(&t.ID, &t.Title, &t.Size, &t.State, &t.Target, &t.Release, &t.Error, &t.Attempts, &t.Due, &t.Paused, &t.HasCover); err != nil {
 			unavailable(w)
 			return
 		}
@@ -161,8 +162,8 @@ func (l *Library) applyTasks(ctx context.Context, action string, tokens []string
 		var t taskRow
 		var v Video
 		err = tx.QueryRowContext(ctx, `SELECT c.id,c.original,c.mime,c.state,coalesce(a.target,?),coalesce(a.release,?),
-    coalesce(a.error,''),coalesce(a.attempts,0),coalesce(a.due,0),h.video IS NOT NULL`+taskSource+" WHERE c.id=?", p.Target, p.Release, id).
-			Scan(&t.ID, &v.Title, &v.MIME, &t.State, &t.Target, &t.Release, &t.Error, &t.Attempts, &t.Due, &t.Paused)
+    coalesce(a.error,''),coalesce(a.attempts,0),coalesce(a.due,0),h.video IS NOT NULL,c.has_cover`+taskSource+" WHERE c.id=?", p.Target, p.Release, id).
+			Scan(&t.ID, &v.Title, &v.MIME, &t.State, &t.Target, &t.Release, &t.Error, &t.Attempts, &t.Due, &t.Paused, &t.HasCover)
 		if errors.Is(err, sql.ErrNoRows) {
 			continue
 		}

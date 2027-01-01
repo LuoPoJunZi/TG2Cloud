@@ -70,6 +70,9 @@ type drivePage struct {
 	Folders                           []p115.Folder
 	Next, Offset                      int
 	Policy                            Policy
+	CoverBytes, PreviewBytes          int64
+	MediaBytes                        int64
+	AvailableBytes                    int64
 }
 type loginFlow struct {
 	expected string
@@ -270,6 +273,9 @@ func (l *Library) changeDrive(ctx context.Context, r *http.Request, p *drivePage
 	v := r.PostForm.Get
 	name := strings.ToUpper(strings.TrimSpace(v("name")))
 	id := v("account")
+	if v("action") == "select" && name == "" {
+		name = automaticDriveAlias(v("folder"))
+	}
 	switch v("action") {
 	case "mkdir":
 		if !webAccount(id) {
@@ -386,6 +392,11 @@ func (l *Library) changeDrive(ctx context.Context, r *http.Request, p *drivePage
 			return "请先确认。正在使用或已有归档的目录不能移除。"
 		}
 		return "已移除目标，网盘文件未变更。"
+	case "unselect":
+		if name == "" || l.RemoveDrive(ctx, name) != nil {
+			return "当前目录正在使用或已有归档，不能取消选择。"
+		}
+		return "已取消选择，网盘文件未变更。"
 	case "forget":
 		if v("confirm") == "on" && (strings.HasPrefix(id, "115:") || webAccount(id)) {
 			res, e := l.db.ExecContext(ctx, "DELETE FROM vault WHERE account=? AND NOT EXISTS(SELECT 1 FROM bindings WHERE account=?)", id, id)
@@ -406,11 +417,34 @@ func (l *Library) changeDrive(ctx context.Context, r *http.Request, p *drivePage
 	return "操作无效。"
 }
 
+// A directory row can be selected directly from the browser. Keep the target
+// alias deterministic so the operator does not have to invent a second name
+// for a folder that already has a stable remote ID.
+func automaticDriveAlias(folder string) string {
+	folder = strings.TrimSpace(folder)
+	if cid.MatchString(folder) {
+		return "TG_" + folder
+	}
+	return "TG_FOLDER"
+}
+
 func (l *Library) showDrives(w http.ResponseWriter, r *http.Request, p drivePage) {
 	ctx := r.Context()
 	var err error
 	p.Policy, _, _, err = policy(ctx, l.db)
 	if err != nil {
+		unavailable(w)
+		return
+	}
+	p.AvailableBytes = -1
+	if c, e := l.controls(ctx); e == nil {
+		if c.Disk >= 0 {
+			p.AvailableBytes = c.Disk
+		}
+	}
+	if err = l.db.QueryRowContext(ctx, `SELECT coalesce(sum(bytes),0), coalesce(sum(length(cover)),0),
+ coalesce((SELECT sum(coalesce(length(clip),0)+coalesce(length(sheet),0)) FROM previews),0) FROM videos`).
+		Scan(&p.MediaBytes, &p.CoverBytes, &p.PreviewBytes); err != nil {
 		unavailable(w)
 		return
 	}

@@ -15,6 +15,8 @@ import (
 )
 
 type listing struct {
+	Summary                  bool          `json:"-"`
+	AdminNonce               string        `json:"-"`
 	FromAdmin                bool          `json:"-"`
 	PreviousVideo, NextVideo string        `json:"-"`
 	DirectCapable            bool          `json:"-"`
@@ -48,6 +50,7 @@ type listing struct {
 	Category                 string        `json:"category"`
 	Sort                     string        `json:"sort"`
 	Admin                    bool          `json:"-"`
+	Management               bool          `json:"-"`
 	Edit                     bool          `json:"-"`
 	Total                    int           `json:"-"`
 	Categories               []category    `json:"-"`
@@ -79,10 +82,17 @@ func (p listing) Link(path, category string, page int) string {
 	if page > 1 {
 		v.Set("page", strconv.Itoa(page))
 	}
+	if path == "/admin" && p.VideoAdmin() && len(v) == 0 {
+		v.Set("library", "1")
+	}
 	if len(v) == 0 {
 		return path
 	}
 	return path + "?" + v.Encode()
+}
+func (p listing) VideoAdmin() bool {
+	return p.Admin && !p.Summary && !p.Tasks && !p.Accounts && !p.Organize &&
+		p.Control == nil && p.Setup == nil && p.Mounts == nil && p.Telegram == nil && p.Drives == nil
 }
 func (p listing) Page() int { return p.Prev + 1 }
 func (p listing) Base() string {
@@ -91,6 +101,12 @@ func (p listing) Base() string {
 	}
 	return "/"
 }
+
+//go:embed admin.html
+var adminMarkup string
+
+//go:embed admin-icon.png
+var adminIcon []byte
 
 //go:embed library.html
 var markup string
@@ -120,7 +136,8 @@ var setupMarkup string
 var onboardingMarkup string
 
 var layout = template.Must(template.New("library").Funcs(template.FuncMap{
-	"webAccount": webAccount,
+	"archiveCount": func(states map[string]int) int { return states["remote"] + states["kept"] },
+	"webAccount":   webAccount,
 	"accountLabel": func(id string) string {
 		if webAccount(id) {
 			return "115 网页 · " + id[len("web115:"):]
@@ -129,6 +146,22 @@ var layout = template.Must(template.New("library").Funcs(template.FuncMap{
 			return "开放平台 · " + id[4:]
 		}
 		return id
+	},
+	"folderSelected": func(targets []target, folder string) bool {
+		for _, item := range targets {
+			if item.Folder == folder {
+				return true
+			}
+		}
+		return false
+	},
+	"folderTargetName": func(targets []target, folder string) string {
+		for _, item := range targets {
+			if item.Folder == folder {
+				return item.Name
+			}
+		}
+		return ""
 	},
 	"date": func(t int64) string { return time.Unix(t, 0).Format("2006.01.02") },
 	"state": func(s string) string {
@@ -150,8 +183,14 @@ var layout = template.Must(template.New("library").Funcs(template.FuncMap{
 		}
 		return fmt.Sprintf("%.2f MiB", float64(n)/(1<<20))
 	},
+	"mib": func(n int64) int64 {
+		if n <= 0 {
+			return 0
+		}
+		return n / (1 << 20)
+	},
 	"kbps": func(n int64) int64 { return n / 1000 },
-}).Parse(markup + driveMarkup + taskMarkup + telegramMarkup + mountMarkup + controlMarkup + chromeMarkup + setupMarkup + onboardingMarkup))
+}).Parse(markup + driveMarkup + taskMarkup + telegramMarkup + mountMarkup + controlMarkup + chromeMarkup + setupMarkup + onboardingMarkup + adminMarkup))
 
 func (l *Library) home(w http.ResponseWriter, r *http.Request) {
 	if page, ok := l.page(w, r); ok {
@@ -220,13 +259,18 @@ func (l *Library) watch(w http.ResponseWriter, r *http.Request) {
 func (l *Library) render(w http.ResponseWriter, r *http.Request, p listing) {
 	p.User = principal(r)
 	p.Public = r.TLS != nil
+	p.Management = p.Admin || p.Control != nil || p.Mounts != nil || p.Telegram != nil || p.Setup != nil || p.Tasks || p.Drives != nil || p.Accounts || p.Organize || p.Edit
 	if !p.Onboarding && p.Setup == nil && p.Control == nil && p.Mounts == nil && p.Telegram == nil && !p.Tasks && !p.Login && !p.Accounts && p.Drives == nil && (p.Current == nil || p.Edit) {
 		if err := l.categories(r.Context(), &p); err != nil {
 			unavailable(w)
 			return
 		}
 	}
-	if p.Control == nil && p.Mounts == nil && p.Telegram == nil && p.Admin && !p.Tasks && !p.Edit && !p.Organize && p.User.Role == "admin" {
+	if p.VideoAdmin() && !p.Edit && p.User.Role == "admin" && r.URL.Path == "/admin" && r.URL.RawQuery == "" {
+		p.Summary = true
+		if len(p.Items) > 7 {
+			p.Items = p.Items[:7]
+		}
 		var err error
 		p.Status, err = l.Status(r.Context())
 		if err == nil {
@@ -240,11 +284,14 @@ func (l *Library) render(w http.ResponseWriter, r *http.Request, p listing) {
 			return
 		}
 	}
-	if p.Tasks || (!p.Login && !p.Accounts && !p.Admin && p.Drives == nil) {
+	if p.Management || (!p.Login && !p.Accounts && !p.Admin && p.Drives == nil) {
 		nonce := rand.Text()
+		if p.Management {
+			p.AdminNonce = nonce
+		}
 		if p.Tasks {
 			p.TaskNonce = nonce
-		} else {
+		} else if !p.Management {
 			p.PreviewNonce = nonce
 		}
 		const key = "Content-Security-Policy"

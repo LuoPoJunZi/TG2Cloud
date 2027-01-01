@@ -206,6 +206,11 @@ class BootstrapLayoutTests(unittest.TestCase):
         current = re.findall(r'^installer_commit\s*=\s*"([0-9a-f]{40})"$',
                              (ROOT / "install.sh").read_text(encoding="utf-8"), re.MULTILINE)
         self.assertEqual(len(current), 1)
+        helper_entry = subprocess.check_output(
+            ["git", "show", f"{current[0]}:scripts/run_source.py"], cwd=ROOT,
+            text=True,
+        )
+        self.assertIn('["install", "--edition", "media"]', helper_entry)
         # Retain the actual v1.3.0 historical bundle check as pins advance.
         for pin in sorted({"ee6feef5cfd35e50c315cddf91ab0cb35c40a384", current[0]}):
             with self.subTest(pin=pin), tempfile.TemporaryDirectory() as private:

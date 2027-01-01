@@ -6,6 +6,22 @@
 {{if .User.CanEdit}}<a href="/admin" {{if or .Admin .Drives .Accounts}}aria-current="page"{{end}}><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 7h4m4 0h10M3 17h10m4 0h4"/><circle cx="9" cy="7" r="2"/><circle cx="15" cy="17" r="2"/></svg>管理</a>{{end}}
 </nav>
 {{end}}
+{{define "adminTitle"}}{{if .Summary}}运行概览{{else}}{{if .Drives}}网盘管理{{else if .Mounts}}网盘挂载{{else if .Telegram}}Telegram 监听与订阅{{else if .Control}}媒体处理{{else if .Setup}}配置中心{{else if .Tasks}}归档任务{{else if .Accounts}}账号与权限{{else if .Organize}}分类管理{{else if .Edit}}编辑视频{{else}}视频管理{{end}}{{end}}{{end}}
+{{define "adminSidebar"}}
+<a href="/" class="a-brand"><img src="/media-icon.png" alt="">TG2Cloud <span>Media</span></a>
+<nav class="admin-nav" aria-label="后台导航">
+{{$admin := eq .User.Role "admin"}}
+{{if $admin}}<a class="admin-nav__link" href="/admin" {{if .Summary}}aria-current="page"{{end}}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3h7v8H3zM14 3h7v5h-7zM3 15h7v6H3zM14 12h7v9h-7z"/></svg><span>运行概览</span></a>{{end}}
+<div class="admin-nav__group"><span class="admin-nav__group-label">内容管理</span>
+<a class="admin-nav__link" href="/admin?library=1" {{if .VideoAdmin}}aria-current="page"{{end}}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18v14H3zM10 9l5 3-5 3z"/></svg><span>视频管理</span></a><a class="admin-nav__link" href="/categories" {{if .Organize}}aria-current="page"{{end}}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h7l2 2h9v12H3zM3 10h18"/></svg><span>分类管理</span></a>
+{{if $admin}}<a class="admin-nav__link" href="/tasks" {{if .Tasks}}aria-current="page"{{end}}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6l2 2 3-4m-5 9 2 2 3-4M11 6h10m-10 7h10M3 20h18"/></svg><span>归档任务</span></a>{{end}}</div>
+{{if $admin}}<div class="admin-nav__group"><span class="admin-nav__group-label">资源接入</span>
+<a class="admin-nav__link" href="/drives" {{if .Drives}}aria-current="page"{{end}}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 18a4.5 4.5 0 0 1-.3-9A6.7 6.7 0 0 1 18.8 10 4 4 0 0 1 18 18z"/></svg><span>网盘管理</span></a><a class="admin-nav__link" href="/mounts" {{if .Mounts}}aria-current="page"{{end}}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 13l3-8h13l3 8v6h-19zM3 13h18M6 16h1M10 16h1"/></svg><span>网盘挂载</span></a><a class="admin-nav__link" href="/telegram" {{if .Telegram}}aria-current="page"{{end}}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 11 18-8-5 18-5-6-4 2v-4zM7 13 18 6l-7 9"/></svg><span>Telegram 监听</span></a></div>
+<div class="admin-nav__group"><span class="admin-nav__group-label">系统</span>
+<a class="admin-nav__link" href="/processing" {{if .Control}}aria-current="page"{{end}}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h4m4 0h10M3 12h11m4 0h3M3 18h4m4 0h10M7 4h4v4H7zM14 10h4v4h-4zM7 16h4v4H7z"/></svg><span>媒体处理</span></a><a class="admin-nav__link" href="/accounts" {{if .Accounts}}aria-current="page"{{end}}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 20v-2q0-4-6-4t-6 4v2M5.5 7a3.5 3.5 0 1 1 7 0 3.5 3.5 0 1 1-7 0M16 4q6 3 0 6M17 14q4 1 4 5"/></svg><span>账号与权限</span></a><a class="admin-nav__link" href="/setup" {{if .Setup}}aria-current="page"{{end}}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3h6l1 3 3 1 2.5 4-2 2 1 3-3 4-3-1-2 2H10l-2-3-3 1-3-5 2-2-1-4 4-2 1 1zM9 12a3 3 0 1 0 6 0 3 3 0 1 0-6 0"/></svg><span>配置中心</span></a></div>{{end}}
+</nav>
+<div class="admin-sidebar__footer"><div class="admin-sidebar__actions"><a class="admin-sidebar__action" href="/" aria-label="返回媒体库" title="返回媒体库">⌂</a><a class="admin-sidebar__action" href="{{if .Drives}}/drives{{else}}/admin{{end}}" aria-label="刷新页面" title="刷新页面">↻</a><form action="/logout" method="post"><button class="admin-sidebar__action admin-sidebar__action--danger" aria-label="退出登录" title="退出登录">↪</button></form></div></div>
+{{end}}
 {{define "searchIcon"}}<svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="7"/><path d="m16 16 5 5"/></svg>{{end}}
 {{define "chromeStyle"}}
 <style>

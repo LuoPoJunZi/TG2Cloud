@@ -17,6 +17,7 @@ import (
 
 type setupPage struct {
 	Done               bool
+	Section            string
 	Drives             int
 	WebAccounts        int
 	BotPaired          bool
@@ -249,6 +250,10 @@ func (l *Library) setup(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		unavailable(w)
 		return
+	}
+	p.Section = r.URL.Query().Get("section")
+	if p.Section != "automation" && p.Section != "preview" && p.Section != "telegram" && p.Section != "frontend" && p.Section != "other" {
+		p.Section = "telegram"
 	}
 	l.render(w, r, listing{Admin: true, Setup: p})
 }

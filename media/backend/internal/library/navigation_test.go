@@ -39,3 +39,29 @@ func TestMediaNavigationScope(t *testing.T) {
 		t.Fatal("viewer filters or access")
 	}
 }
+
+func TestManagementShell(t *testing.T) {
+	l := openTest(t, t.TempDir())
+	body := requestAs(t, l, taskAdmin, "/admin", "", 200)
+	for _, marker := range []string{"class=\"admin-shell\"", "class=\"admin-sidebar\"", "网盘管理", "视频管理", "配置中心", "class=\"admin-current-page-header\""} {
+		if !strings.Contains(body, marker) {
+			t.Fatalf("management shell missing %q", marker)
+		}
+	}
+	if strings.Contains(body, `class="wrap bar"`) || strings.Contains(body, "<form role=\"search\"") {
+		t.Fatal("management shell rendered the public header")
+	}
+	editor := requestAs(t, l, identity{Name: "editor", Role: "editor"}, "/admin", "", 200)
+	if strings.Contains(editor, "网盘管理") || strings.Contains(editor, "归档任务") || strings.Contains(editor, "账号管理") {
+		t.Fatal("editor received administrator-only navigation")
+	}
+	setup := requestAs(t, l, taskAdmin, "/setup", "", 200)
+	for _, marker := range []string{"配置中心", "Telegram", "媒体生成", "媒体处理", "账号与权限"} {
+		if !strings.Contains(setup, marker) {
+			t.Fatalf("configuration center missing %q", marker)
+		}
+	}
+	if strings.Contains(setup, "服务器终端登录") {
+		t.Fatal("configuration center still advertises terminal-only listener setup")
+	}
+}

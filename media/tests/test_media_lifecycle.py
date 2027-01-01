@@ -168,6 +168,29 @@ class LifecycleTests(unittest.TestCase):
             )
             self.assertFalse(rt.APP.exists())
 
+    def test_wait_local_accepts_onboarding_health_response(self):
+        response = Mock(
+            status=200,
+            read=Mock(return_value=b'{ "ready": true }\n'),
+            getheader=Mock(return_value=""),
+        )
+        with patch.object(rt.http.client, "HTTPConnection") as connection:
+            connection.return_value.getresponse.return_value = response
+            rt.wait_local()
+        connection.return_value.request.assert_called_once_with("GET", "/health")
+
+    def test_proxy_certificate_files_are_root_readable(self):
+        folder = self.root / "live/media.example"
+        folder.mkdir(parents=True)
+        (folder / "fullchain.pem").write_bytes(b"chain")
+        (folder / "privkey.pem").write_bytes(b"private")
+        rt.CONF.mkdir()
+        with patch.object(https, "LIVE", folder.parent):
+            https.sync_files(plan("compose", True) | {"domain": "media.example"}, 10001, 10001, lifecycle.atomic)
+        if os.name != "nt":
+            self.assertEqual((rt.CONF / "fullchain.pem").stat().st_mode & 0o777, 0o644)
+            self.assertEqual((rt.CONF / "privkey.pem").stat().st_mode & 0o777, 0o600)
+
     def test_occupied_http_uses_explicit_webroot(self):
         p = dict(plan(), domain="media.example", acme="standalone")
         with (
@@ -243,6 +266,9 @@ class LifecycleTests(unittest.TestCase):
             patch.object(https, "check_ports"),
             patch.object(rt, "check_certificate"),
             patch.object(https, "verify_live") as verify,
+            patch.object(
+                https, "secure_certificate_file", wraps=https.secure_certificate_file
+            ) as secure,
             patch.object(rt, "stage") as stage,
         ):
             self.docker.side_effect = lambda *args: "web nginx" if args[-1] == "--services" else ""
@@ -271,6 +297,9 @@ class LifecycleTests(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, "health"):
                     console.operate("renew", False)
                 self.assertEqual((rt.CONF / "fullchain.pem").read_bytes(), b"fixture-2")
+                self.assertTrue(
+                    any(call.args[1] == "privkey.pem" for call in secure.call_args_list)
+                )
             self.perform("uninstall", plan("compose"))
             self.assertFalse((rt.SYSTEM / https.TIMER).exists())
             self.assertTrue((folder / "fullchain.pem").exists())

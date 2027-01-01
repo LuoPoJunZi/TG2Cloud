@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#f5f8fa">
 <meta name="referrer" content="no-referrer">
-<title>{{if .Admin}}管理 · {{end}}{{with .Current}}{{.Title}} · {{end}}TG2Cloud Media</title>
+<title>{{if .Management}}管理 · {{end}}{{with .Current}}{{.Title}} · {{end}}TG2Cloud Media</title>
 <style>
 *{box-sizing:border-box}
 :root{color-scheme:light;--ink:#1d2935;--sub:#607080;--line:#dbe4eb;--a:#137f71}
@@ -156,12 +156,30 @@ summary{cursor:pointer;overflow-wrap:anywhere}
 .notice:empty{display:none}
 @media(max-width:1000px){.bar{flex-wrap:wrap;gap:10px;padding:12px 0}.bar nav{margin-left:auto}.bar form[role]{width:100%}.bar input{flex:1}}
 @media(max-width:640px){.bar nav{order:3;width:100%;gap:18px;overflow:auto}.bar nav a{padding:4px 0 7px}.bar .exit{height:32px}.bar form[role]{order:4}.bar .brand{margin:auto 0}.activity h1{flex-basis:100%}.organize input{font-size:16px}.sort{gap:5px}.sort>*{padding:0 8px}}
-</style>
+/* 91 admin.css layout and tokens */
+body.management{color-scheme:dark;background:#0d1726;color:#e8f2ff;--bg-page:#0d1726;--bg-surface:#142033;--bg-elevated:#1d2c44;--bg-sunken:#0a1320;--text-strong:#f2f8ff;--text-default:#d8e6f5;--text-muted:#9db1c8;--text-faint:#7890aa;--border-subtle:rgba(180,216,245,.12);--border-default:rgba(180,216,245,.20);--border-strong:rgba(180,216,245,.32);--accent:#80cfff;--accent-hover:#a8deff;--success:#71dfb2;--warning:#f0c477;--danger:#ff8c9a;--radius-sm:8px;--radius-md:12px;--radius-lg:16px}
+body.management[data-palette="ocean"]{color-scheme:dark;background:#0b1d1e;color:#e5fbf8;--bg-page:#0b1d1e;--bg-surface:#102b2c;--bg-elevated:#173b3b;--bg-sunken:#081617;--text-strong:#f0fffd;--text-default:#d7f1ed;--text-muted:#91bbb5;--text-faint:#6f9995;--border-subtle:rgba(144,231,218,.13);--border-default:rgba(144,231,218,.22);--border-strong:rgba(144,231,218,.36);--accent:#62e2d2;--accent-hover:#8af3e5}
+body.management[data-palette="plum"]{color-scheme:dark;background:#171321;color:#f1eaff;--bg-page:#171321;--bg-surface:#211a30;--bg-elevated:#2e2442;--bg-sunken:#100d18;--text-strong:#fcf8ff;--text-default:#e9def7;--text-muted:#b6a6c9;--text-faint:#8d7ca1;--border-subtle:rgba(211,184,255,.13);--border-default:rgba(211,184,255,.22);--border-strong:rgba(211,184,255,.36);--accent:#c8a8ff;--accent-hover:#e0d3ff}
+body.management[data-palette="light"]{color-scheme:light;background:#f4f7fb;color:#263346;--bg-page:#f4f7fb;--bg-surface:#fff;--bg-elevated:#edf2f8;--bg-sunken:#edf2f8;--text-strong:#172235;--text-default:#263346;--text-muted:#617085;--text-faint:#8090a5;--border-subtle:#dbe4ee;--border-default:#c9d5e2;--border-strong:#aebed0;--accent:#315fa7;--accent-hover:#234b8b;--success:#198b67;--warning:#ad7412;--danger:#c24a58}
+.management .admin-shell{--admin-sidebar-width:232px;height:100vh;min-height:100vh;overflow:hidden;background:var(--bg-page);color:var(--text-default);display:grid;grid-template-columns:var(--admin-sidebar-width) minmax(0,1fr)}
+.management .admin-sidebar{display:flex;flex-direction:column;background:transparent;border-right:1px solid var(--border-subtle);padding:20px 12px;position:sticky;top:0;height:100vh;min-height:0;overflow:hidden;z-index:50}
+.management .admin-nav{display:flex;flex-direction:column;flex:1 1 auto;gap:24px;min-height:0;overflow-y:auto;padding:0 0 16px;scrollbar-width:none}.management .admin-nav::-webkit-scrollbar{display:none}
+.management .admin-nav__group{display:flex;flex-direction:column;gap:2px}.management .admin-nav__group-label{display:block;margin-bottom:6px;padding:0 12px;color:var(--text-faint);font-size:12px;font-weight:500;letter-spacing:.04em;line-height:1.3;text-align:left}.management .admin-nav__link{position:relative;display:flex;align-self:stretch;align-items:center;justify-content:flex-start;gap:12px;width:100%;max-width:100%;min-height:38px;padding:0 12px;border:0;border-radius:10px;background:transparent;color:var(--text-muted);line-height:1.3;text-align:left;transition:color .14s ease,background .14s ease}.management .admin-nav__link:hover{color:var(--text-strong);background:rgba(244,244,245,.06);text-decoration:none}.management .admin-nav__link.is-active{color:var(--text-strong);background:rgba(244,244,245,.10);box-shadow:none}.management .admin-nav__icon{display:inline-flex;flex:0 0 auto;align-items:center;justify-content:center;width:18px;height:18px;color:inherit;font-size:15px}.management .admin-nav__text{display:grid;gap:4px;min-width:0;justify-items:start}.management .admin-nav__title{color:inherit;font-size:14px;font-weight:500}.management .admin-nav__link.is-active .admin-nav__title{font-weight:600}
+.management .admin-sidebar__footer{display:flex;flex:0 0 auto;flex-direction:column;gap:2px;padding-top:12px;border-top:1px solid var(--border-subtle)}.management .admin-sidebar__actions{display:flex;align-items:center;gap:4px;padding:0 4px}.management .admin-sidebar__action{display:inline-grid;place-items:center;width:32px;height:32px;padding:0;border:0;border-radius:9px;background:transparent;color:var(--text-muted);font-size:17px;transition:color .14s ease,background .14s ease}.management .admin-sidebar__action:hover{color:var(--text-strong);background:rgba(244,244,245,.06);text-decoration:none}.management .admin-sidebar__action--danger{margin-left:auto}.management .admin-sidebar__action--danger:hover{color:var(--danger);background:rgba(242,114,127,.12)}.management .admin-sidebar__actions form{margin:0}
+.management .admin-main{display:flex;flex-direction:column;height:100vh;min-width:0;min-height:0;overflow-y:auto;padding:0 32px 32px;background:var(--bg-page);scrollbar-gutter:stable}.management .admin-current-page-header{position:sticky;top:0;z-index:51;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;min-height:72px;margin:0 -32px 20px;padding:14px 32px;border-bottom:1px solid var(--border-subtle);background:var(--bg-page);backdrop-filter:saturate(1.6) blur(18px)}.management .admin-page__title{margin:0;font-size:26px;font-weight:600;color:var(--text-strong);letter-spacing:-.02em}.management .admin-current-page-actions{display:flex;align-items:center;justify-content:flex-end;gap:8px;min-width:0;margin-left:auto}.management .admin-current-page-actions a{display:inline-flex;align-items:center;min-height:34px;padding:0 12px;border:1px solid var(--border-default);border-radius:8px;color:var(--text-default);background:transparent;font-size:13px}.management .admin-current-page-actions a:hover{color:var(--text-strong);background:rgba(244,244,245,.06);text-decoration:none}.management .admin-page-content{display:flex;flex:1 1 auto;min-width:0;min-height:0;flex-direction:column}.management .admin-page{display:flex;flex:1 1 auto;flex-direction:column;min-width:0;min-height:0}
+.management .admin-mobile-nav-toggle,.management .admin-mobile-nav-backdrop{display:none}.management h1,.management h2{color:var(--text-strong)}.management p,.management small{color:var(--text-muted)}.management a{color:var(--text-default)}.management a:hover{color:var(--text-strong)}.management button{background:var(--accent);color:#0c0c0e;border:1px solid var(--accent);border-radius:8px}.management button:hover{background:#fff}.management input,.management select,.management textarea{background:var(--bg-sunken);color:var(--text-default);border-color:var(--border-default)}.management .palette-switcher{display:inline-flex;align-items:center;gap:5px;padding:3px;border:1px solid var(--border-subtle);border-radius:10px;background:var(--bg-surface)}.management .palette-switcher button{min-height:28px;padding:0 8px;border:1px solid transparent;border-radius:7px;background:transparent;color:var(--text-muted);font-size:12px;font-weight:500}.management .palette-switcher button:hover,.management .palette-switcher button.is-active{border-color:var(--border-default);background:var(--bg-elevated);color:var(--text-strong)}.management .palette-switcher .palette-dot{display:inline-block;width:9px;height:9px;margin-right:4px;border-radius:50%;vertical-align:-1px}.management .palette-dot.midnight{background:#80cfff}.management .palette-dot.ocean{background:#62e2d2}.management .palette-dot.plum{background:#c8a8ff}.management .palette-dot.light{background:#315fa7}
+.management .ops,.management .vault,.management .mounts,.management .tg,.management #jobs{width:100%;max-width:none;margin:0;overflow-wrap:anywhere}.management .ops section,.management .vault section,.management .mounts article,.management .tg article,.management .tg .recent,.management #jobs article{border-color:var(--border-subtle)}.management .ops .stats{grid-template-columns:repeat(3,minmax(0,1fr));gap:0;margin:20px 0 28px;padding:20px 0;border:1px solid var(--border-subtle);border-radius:16px;background:var(--bg-surface)}.management .ops .stats>div{min-height:100px;padding:0 24px;border:0;border-radius:0;background:transparent;box-shadow:none}.management .ops .stats>div+div{border-left:1px solid var(--border-subtle)}.management .ops .stats strong{color:var(--text-strong);font-size:22px}.management .ops section{padding:20px 0}.management .ops .accent,.management .ops summary{color:var(--text-strong)}
+.management .vault section{background:var(--bg-surface);border:1px solid var(--border-subtle);border-radius:16px;padding:20px;margin:0 0 20px;box-shadow:none}.management .vault .admin-storage-summary{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:0;margin:0 0 20px;padding:20px 0;border:1px solid var(--border-subtle);border-radius:16px;background:var(--bg-surface)}.management .vault .admin-storage-summary__metric{padding:0 24px;border:0;border-radius:0;background:transparent;text-align:center}.management .vault .admin-storage-summary__metric+.admin-storage-summary__metric{border-left:1px solid var(--border-subtle)}.management .vault .admin-storage-summary__metric strong{display:block;font-size:22px;color:var(--text-strong);font-variant-numeric:tabular-nums}.management .vault .admin-storage-summary__metric span{display:block;color:var(--text-muted);font-size:12px}
+.management .vault .admin-drive-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}.management .vault .admin-drive-grid article{display:flex;align-items:stretch;flex-direction:column;gap:14px;min-width:0;min-height:220px;margin:0;padding:20px;border:1px solid var(--border-subtle);border-radius:12px;background:var(--bg-surface);box-shadow:none}.management .vault .admin-drive-grid article>div{min-width:0}.management .vault .admin-drive-grid article form{margin-top:auto;justify-content:space-between}.management .vault .admin-drive-grid article strong{color:var(--text-strong)}.management .vault .admin-drive-grid article p{margin:6px 0}.management .vault .admin-drive-grid article small{display:block}.management .vault h1,.management .mounts h1,.management .tg h1,.management #jobs h1{font-size:26px}.management .mounts article{padding:20px;background:var(--bg-surface);border:1px solid var(--border-subtle);border-radius:12px;margin:12px 0}.management .tg .counts{padding:18px 20px;border:1px solid var(--border-subtle);border-radius:12px;background:var(--bg-surface)}.management .tg .counts b{color:var(--text-strong)}.management .tg article{padding:18px 0}.management #jobs nav{border-bottom-color:var(--border-subtle)}.management .rows li{padding:12px;margin:10px 0;border:1px solid var(--border-subtle);border-radius:12px;background:var(--bg-surface)}
+@media(max-width:1040px){.management .vault .admin-drive-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.management .vault .admin-storage-summary{grid-template-columns:repeat(2,minmax(0,1fr))}.management .ops .stats{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:760px){.management .admin-shell{display:block;height:auto;min-height:100vh;overflow:visible}.management .admin-mobile-nav-toggle{display:grid;place-items:center;position:fixed;top:12px;left:12px;z-index:80;width:36px;height:36px;border:1px solid var(--border-default);border-radius:9px;background:var(--bg-surface);color:var(--text-default);font-size:18px}.management .admin-mobile-nav-backdrop.is-visible{display:block;position:fixed;inset:0;z-index:60;border:0;background:rgba(6,6,8,.66)}.management .admin-sidebar{position:fixed;left:0;top:0;bottom:0;z-index:70;width:min(84vw,300px);height:100vh;padding:20px 12px;transform:translateX(-100%);transition:transform .22s ease;background:var(--bg-surface);border-right:1px solid var(--border-subtle);border-bottom:0}.management .admin-sidebar.is-open{transform:translateX(0)}.management .admin-nav{display:flex;flex-direction:column;gap:24px;overflow-y:auto;padding:0 0 4px}.management .admin-nav__group{display:flex;flex-direction:column}.management .admin-nav__group-label{display:block}.management .admin-nav__link{flex:0 0 auto;min-height:38px;padding:0 12px;background:transparent;border:0}.management .admin-nav__icon{display:inline-flex}.management .admin-sidebar__footer{display:flex}.management .admin-main{height:auto;min-height:100vh;overflow:visible;padding:0 16px 48px}.management .admin-current-page-header{min-height:62px;margin:0 -16px 20px;padding:12px 16px 12px 60px}.management .admin-page__title{font-size:21px}.management .admin-current-page-actions{gap:6px}.management .admin-current-page-actions a{padding:0 10px;font-size:12px}.management .vault .admin-drive-grid{grid-template-columns:1fr}.management .vault .admin-storage-summary{gap:0}.management .vault .admin-storage-summary__metric{padding:0 12px}.management .vault .admin-storage-summary__metric strong{font-size:18px}.management .ops .stats{grid-template-columns:1fr;gap:0}.management .ops .stats>div{min-height:0;padding:14px 20px}.management .ops .stats>div+div{border-left:0;border-top:1px solid var(--border-subtle)}}</style>
 {{template "chromeStyle"}}
+{{if .Management}}{{template "adminStyle"}}{{end}}
 </head>
-<body class="{{if .Onboarding}}onboarding{{else if .Login}}signin{{else if or .Admin .Accounts .Drives}}management{{else if .Current}}watch{{else}}collection{{end}}">
+<body {{if .Management}}data-palette="light"{{end}} class="{{if .Onboarding}}onboarding{{else if .Login}}signin{{else if .Management}}management{{else if .Current}}watch{{else}}collection{{end}}">
 <a class="skip" href="#content">跳至主要内容</a>
-{{if not .Onboarding}}<header><div class="wrap bar">
+{{if .Management}}<div class="admin-shell"><button type="button" class="admin-mobile-nav-toggle" aria-label="打开后台菜单" aria-controls="admin-navigation" aria-expanded="false">☰</button><button type="button" class="admin-mobile-nav-backdrop" aria-label="关闭后台菜单" hidden></button><aside id="admin-navigation" class="admin-sidebar" aria-label="后台导航">{{template "adminSidebar" .}}</aside><main class="admin-main"><header class="admin-current-page-header"><h1 class="admin-page__title">{{template "adminTitle" .}}</h1><div class="admin-current-page-actions" aria-label="当前页面操作"><div class="palette-switcher" aria-label="界面配色"><button type="button" data-palette="midnight"><span class="palette-dot midnight"></span>深夜蓝</button><button type="button" data-palette="ocean"><span class="palette-dot ocean"></span>青绿色</button><button type="button" data-palette="plum"><span class="palette-dot plum"></span>紫灰</button><button type="button" data-palette="light"><span class="palette-dot light"></span>珍珠白</button></div>{{if .Drives}}<a href="/mounts">网盘挂载</a>{{else if .Mounts}}<a href="/drives">添加网盘</a>{{else if .Telegram}}<a href="/telegram">刷新状态</a><a href="/setup">配置中心</a>{{else if .Setup}}<a href="/telegram">监听与订阅</a><a href="/drives">存储设置</a>{{else if .Admin}}<a href="/categories">分类管理</a>{{end}}</div></header><div class="admin-page-content">
+{{else if not .Onboarding}}<header><div class="wrap bar">
 <a class="brand" href="/" aria-label="TG2Cloud Media">TG2Cloud <span>Media</span></a>
 {{if not .Login}}
 {{template "primaryNav" .}}
@@ -175,7 +193,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}
 </form>{{end}}
 {{if .Public}}<form action="/logout" method="post"><button class="exit">退出</button></form>{{end}}
 {{end}}</div></header>{{end}}
-<main class="wrap" id="content" tabindex="-1">
+<div class="{{if .Management}}admin-page{{else}}wrap{{end}}" id="content" tabindex="-1">
 {{if .Onboarding}}
 {{template "onboarding" .}}
 {{else if .Login}}
@@ -273,13 +291,13 @@ summary{cursor:pointer;overflow-wrap:anywhere}
 {{if .Items}}<h2 class="more">本页其他视频</h2>{{template "grid" .}}{{end}}
 {{else}}
 {{if .Admin}}
-<div class="line manage-title"><h1>媒体管理</h1><a href="/">返回首页 →</a></div>
-<nav class="manage-links" aria-label="管理工具"><a href="/categories">分类管理</a>{{if eq .User.Role "admin"}}<a href="/setup">首次设置</a><a href="/telegram">Telegram 监听</a><a href="/tasks">归档任务</a><a href="/drives">网盘管理</a><a href="/mounts">网盘挂载</a><a href="/accounts">账号管理</a>{{end}}</nav>
-{{if .Saved}}<p role="status">已保存视频资料</p>{{end}}
-{{if eq .User.Role "admin"}}
-{{template "overview" .}}
+{{if .Summary}}{{template "summary" .}}
 {{if .Delayed}}<details class="delays" open><summary>归档异常 · 最多显示 10 部</summary>
 {{range .Delayed}}<p><a href="/watch/{{.ID}}">{{.Title}}</a> · {{.Reason}} · 已失败 {{.Attempts}} 次</p>{{end}}</details>{{end}}
+{{else}}
+<div class="a-heading"><h1>视频管理</h1><button type="button" id="displayMode">封面视图</button></div>
+<form class="a-search" action="/admin"><input type="search" name="q" maxlength="128" aria-label="搜索视频" placeholder="搜索视频、分类或来源" value="{{.Query}}"><input type="hidden" name="category" value="{{.Category}}"><input type="hidden" name="sort" value="{{.Sort}}"><button>搜索</button></form>
+{{if .Saved}}<p role="status">已保存视频资料</p>{{end}}
 {{end}}
 {{else if .Spotlight}}
 {{with .Spotlight}}
@@ -291,7 +309,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}
 <a class="cta" href="/watch/{{.ID}}"><svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 1L15 8L3 15Z"/></svg>{{if .Position}}继续播放{{else}}立即播放{{end}}</a>{{template "peek" .}}</div>
 </section>{{end}}
 {{end}}
-<div class="line list-title">
+{{if not .Summary}}<div class="line list-title">
 <h2>{{if .Query}}“{{.Query}}” 的搜索结果{{else if .Category}}{{.Category}}{{else if .Admin}}视频列表{{else if eq .View "favorites"}}我的收藏{{else if eq .View "history"}}观看历史{{else if eq .View "continue"}}继续观看{{else if eq .View "mounted"}}网盘视频 {{.Mount}}{{else}}我的视频{{end}}</h2>
 <form class="sort" action="{{.Base}}">
 {{if .Mount}}<input type="hidden" name="mount" value="{{.Mount}}">{{end}}
@@ -325,9 +343,67 @@ summary{cursor:pointer;overflow-wrap:anywhere}
 {{end}}
 <nav class="pager" aria-label="分页">{{if .Prev}}<a href="{{.Link .Base .Category .Prev}}">← 上一页</a>{{end}}
 {{if or .Prev .Next}}第 {{.Page}} 页{{end}}
-{{if .Next}}<a href="{{.Link .Base .Category .Next}}">下一页 →</a>{{end}}</nav>
+{{if .Next}}<a href="{{.Link .Base .Category .Next}}">下一页 →</a>{{end}}</nav>{{end}}
 {{end}}
-</main>
+</div>
+{{if .Management}}</div></main>{{template "mobileAdmin" .}}</div>{{end}}
+{{if .Management}}<script nonce="{{.AdminNonce}}">
+(() => {
+  const toggle = document.querySelector('.admin-mobile-nav-toggle');
+  const sidebar = document.querySelector('.admin-sidebar');
+  const backdrop = document.querySelector('.admin-mobile-nav-backdrop');
+  if (!toggle || !sidebar || !backdrop) return;
+  const close = () => { sidebar.classList.remove('is-open'); backdrop.classList.remove('is-visible'); backdrop.hidden = true; toggle.setAttribute('aria-expanded', 'false'); more.setAttribute('aria-expanded','false'); };
+  toggle.addEventListener('click', () => { const open = !sidebar.classList.contains('is-open'); sidebar.classList.toggle('is-open', open); backdrop.classList.toggle('is-visible', open); backdrop.hidden = !open; toggle.setAttribute('aria-expanded', String(open)); more.setAttribute('aria-expanded',String(open)); });
+  backdrop.addEventListener('click', close);
+  sidebar.addEventListener('click', (event) => { if (event.target.closest('a')) close(); });
+  const more = document.getElementById('moreNav');
+  more.addEventListener('click',()=>toggle.click());
+  document.addEventListener('keydown',e=>{if(e.key==='Escape'){close();more.setAttribute('aria-expanded','false')}});
+  const view = document.getElementById('displayMode');
+  if(view){
+    function setGrid(grid){
+      document.body.classList.toggle('admin-grid',grid);
+      view.textContent=grid?'列表视图':'封面视图';
+      view.setAttribute('aria-pressed',String(grid));
+    }
+    let grid=true;
+    try{grid=localStorage.getItem('media-grid')!=='list'}catch{}
+    setGrid(grid);
+    view.onclick=()=>{
+      grid=!grid;setGrid(grid);
+      try{localStorage.setItem('media-grid',grid?'grid':'list')}catch{}
+    };
+  }
+  const jobs = document.getElementById('activeJobs');
+  if(jobs && jobs.dataset.busy==='true'){
+    fetch('/api/tasks?filter=active&page=1',{cache:'no-store'}).then(r=>{
+      if(!r.ok)throw Error();
+      return r.json();
+    }).then(({Items})=>{
+      jobs.textContent=Items.length?'':'暂无进行中的任务';
+      for(const t of Items.slice(0,2)){
+        const link=document.createElement('a');
+        link.href='/tasks#active';link.textContent=t.Title;
+        jobs.append(link);
+        if(t.Size>0 && ['upload','verify'].includes(t.Stage)){
+          const bar=document.createElement('progress');
+          bar.max=t.Size;bar.value=t.Bytes;bar.setAttribute('aria-label',t.Title);
+          jobs.append(bar);
+        }
+        const info=document.createElement('small');
+        info.textContent=({upload:'上传中',verify:'核验中',cleanup:'释放本地副本',confirm:'等待远端确认'})[t.Stage]||'处理中';
+        if(t.BytesPerSecond>0)info.textContent+=' · '+(t.BytesPerSecond/1048576).toFixed(2)+' MiB/s';
+        jobs.append(info);
+      }
+    }).catch(()=>{jobs.textContent='进度暂不可用，请查看队列'});
+  }
+  const paletteButtons = document.querySelectorAll('button[data-palette]');
+  const applyPalette = (palette) => { const selected = ['midnight', 'ocean', 'plum', 'light'].includes(palette) ? palette : 'midnight'; document.body.dataset.palette = selected; try{localStorage.setItem('tg2cloud-admin-palette', selected)}catch{} paletteButtons.forEach((button) => button.classList.toggle('is-active', button.dataset.palette === selected)); };
+  try{applyPalette(localStorage.getItem('tg2cloud-admin-palette') || 'light')}catch{applyPalette('light')}
+  paletteButtons.forEach((button) => button.addEventListener('click', () => applyPalette(button.dataset.palette)));
+})();
+</script>{{end}}
 {{if .PreviewNonce}}<div class="notice" role="status"></div><script nonce="{{.PreviewNonce}}">
 let active;
 function stopPreview(){

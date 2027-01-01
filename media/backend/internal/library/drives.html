@@ -11,9 +11,20 @@
 .vault img{max-width:100%;height:auto}
 .vault input[type=checkbox]{width:18px;height:18px;padding:0;accent-color:#76ebce;vertical-align:middle}
 .vault details{min-width:0;max-width:100%}.vault input:not([type=checkbox]){width:min(100%,260px)}
+.admin-card{background:var(--bg-surface);border:1px solid var(--border-subtle);border-radius:var(--radius-lg);padding:20px;margin-bottom:20px}
+.admin-storage-summary{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:0;padding:20px 0}
+.management .vault section,.management .vault .admin-card{background:var(--bg-surface)!important;border-color:var(--border-subtle)!important;box-shadow:none!important;color:var(--text-default)}.management .vault h2,.management .vault h3,.management .vault strong{color:var(--text-strong)}.management .vault input,.management .vault select,.management .vault textarea{background:var(--bg-sunken)!important;color:var(--text-default)!important;border-color:var(--border-default)!important}.management .vault summary{color:var(--text-default)}
+.target-state{font-weight:600}.target-ok{color:#5fcf9c!important}.target-warn{color:#e8b765!important}
+.folder-row{padding:0!important;display:flex!important;align-items:center;justify-content:space-between;gap:12px}.folder-browse,.folder-visibility{display:flex;align-items:center;margin:0!important;padding:0!important;border:0;background:transparent}.folder-browse{flex:1;min-width:0}.folder-name{display:flex;align-items:center;gap:8px;width:100%;padding:16px 0;border:0;background:transparent;color:inherit;text-align:left;cursor:pointer;font-weight:600}.folder-name:hover{color:var(--text-strong)}.folder-chevron{font-size:21px;line-height:1;color:#8a99a8}.folder-icon{font-size:17px;line-height:1;color:var(--text-muted)}.folder-toggle{display:inline-flex;align-items:center;justify-content:center;min-width:40px;min-height:40px;padding:6px 10px;border:1px solid var(--border-default)!important;border-radius:9px;background:transparent!important;color:var(--text-muted)!important;font-size:20px;line-height:1;cursor:pointer}.folder-toggle:hover,.folder-toggle[aria-pressed=true]{border-color:var(--border-strong)!important;color:var(--text-strong)!important;background:var(--bg-hover)!important}.management .folder-name{color:#f4f4f5}.management .folder-name:hover{color:var(--text-strong)}.management .folder-toggle{border-color:var(--border-default)!important;background:transparent!important;color:var(--text-muted)!important}.management .folder-toggle:hover,.management .folder-toggle[aria-pressed=true]{border-color:var(--border-strong)!important;color:var(--text-strong)!important;background:var(--bg-hover)!important}
 </style>
 <div class="vault"><a class="back" href="/admin">← 返回管理</a><div class="line"><h1>网盘管理</h1><a href="/mounts">挂载已有视频 →</a></div>
 {{if .Message}}<p role="status">{{.Message}}</p>{{end}}
+{{if and (not .Session) (not .Account)}}<section class="admin-card admin-storage-summary" aria-label="本地媒体存储">
+<div class="admin-storage-summary__metric"><span>封面占用</span><strong>{{size .CoverBytes}}</strong></div>
+<div class="admin-storage-summary__metric"><span>预览占用</span><strong>{{size .PreviewBytes}}</strong></div>
+<div class="admin-storage-summary__metric"><span>本地媒体合计</span><strong>{{size .MediaBytes}}</strong></div>
+<div class="admin-storage-summary__metric"><span>磁盘可用</span><strong>{{if ge .AvailableBytes 0}}{{size .AvailableBytes}}{{else}}未知{{end}}</strong></div>
+</section>{{end}}
 {{if .Session}}
 <section><h2>115 扫码授权</h2><img src="/drives/qr/{{.Session}}" alt="115 授权二维码" width="256">
 <p>请用 115 客户端扫码并确认。{{if .Auto}}页面会自动检查。{{end}}</p>
@@ -28,16 +39,12 @@ form.addEventListener('submit',()=>clearTimeout(timer));
 <section id="picker"><h2>选择上传目录 · {{accountLabel .Account}}</h2>
 {{if .From}}
 <form method="post" action="/drives"><input type="hidden" name="account" value="{{.Account}}"><input type="hidden" name="parent" value="{{.From}}"><input type="hidden" name="offset" value="{{.FromOffset}}"><button name="action" value="browse">返回上级</button><strong>{{.CurrentName}}</strong></form>
-<details><summary>选择当前目录</summary>
-<form method="post" action="/drives"><input type="hidden" name="account" value="{{.Account}}"><input type="hidden" name="parent" value="{{.From}}"><input type="hidden" name="offset" value="{{.FromOffset}}"><input type="hidden" name="folder" value="{{.Parent}}">{{template "alias"}}<button name="action" value="select">保存</button></form></details>
+<form class="folder-visibility" method="post" action="/drives"><input type="hidden" name="account" value="{{.Account}}"><input type="hidden" name="parent" value="{{.From}}"><input type="hidden" name="offset" value="{{.FromOffset}}"><input type="hidden" name="folder" value="{{.Parent}}"><input type="hidden" name="name" value="{{folderTargetName $.Targets .Parent}}"><button class="folder-toggle" name="action" value="{{if folderSelected $.Targets .Parent}}unselect{{else}}select{{end}}" aria-label="{{if folderSelected $.Targets .Parent}}取消选择当前目录{{else}}选择并保存当前目录{{end}}" aria-pressed="{{folderSelected $.Targets .Parent}}">{{if folderSelected $.Targets .Parent}}☑{{else}}☐{{end}}</button></form>
 {{end}}
 {{if .Web}}<details><summary>新建文件夹</summary>
 <form method="post" action="/drives"><input type="hidden" name="account" value="{{.Account}}"><input type="hidden" name="parent" value="{{.Parent}}"><input required name="title" aria-label="文件夹名称" placeholder="文件夹名称"><button name="action" value="mkdir">在网盘创建</button></form></details>{{end}}
 <form method="post" action="/drives"><input type="hidden" name="account" value="{{.Account}}"><input type="hidden" name="offset" value="0"><input type="hidden" name="action" value="browse"><button name="parent" value="0">回到根目录</button> 当前目录 ID {{.Parent}}</form>
-{{range .Folders}}<article><strong>{{.Name}}</strong>
-<form method="post" action="/drives"><input type="hidden" name="account" value="{{$.Account}}"><input type="hidden" name="parent" value="{{.ID}}"><input type="hidden" name="offset" value="0"><input type="hidden" name="from" value="{{$.Parent}}"><input type="hidden" name="fromOffset" value="{{$.Offset}}"><input type="hidden" name="currentName" value="{{.Name}}"><button name="action" value="browse">进入</button></form>
-<details><summary>选用此目录</summary>
-<form method="post" action="/drives"><input type="hidden" name="account" value="{{$.Account}}"><input type="hidden" name="parent" value="{{$.Parent}}"><input type="hidden" name="offset" value="{{$.Offset}}"><input type="hidden" name="folder" value="{{.ID}}">{{template "alias"}}<button name="action" value="select">保存</button></form></details></article>
+{{range .Folders}}<article class="folder-row"><form class="folder-browse" method="post" action="/drives"><input type="hidden" name="account" value="{{$.Account}}"><input type="hidden" name="parent" value="{{.ID}}"><input type="hidden" name="offset" value="0"><input type="hidden" name="from" value="{{$.Parent}}"><input type="hidden" name="fromOffset" value="{{$.Offset}}"><input type="hidden" name="currentName" value="{{.Name}}"><button class="folder-name" name="action" value="browse" aria-label="展开目录 {{.Name}}"><span class="folder-chevron" aria-hidden="true">›</span><span class="folder-icon" aria-hidden="true">□</span><span>{{.Name}}</span></button></form><form class="folder-visibility" method="post" action="/drives"><input type="hidden" name="account" value="{{$.Account}}"><input type="hidden" name="parent" value="{{$.Parent}}"><input type="hidden" name="offset" value="{{$.Offset}}"><input type="hidden" name="folder" value="{{.ID}}"><input type="hidden" name="name" value="{{folderTargetName $.Targets .ID}}"><button class="folder-toggle" name="action" value="{{if folderSelected $.Targets .ID}}unselect{{else}}select{{end}}" aria-label="{{if folderSelected $.Targets .ID}}取消选择目录 {{.Name}}{{else}}选择并保存目录 {{.Name}}{{end}}" aria-pressed="{{folderSelected $.Targets .ID}}">{{if folderSelected $.Targets .ID}}☑{{else}}☐{{end}}</button></form></article>
 {{else}}<p>本页没有子目录。</p>{{end}}
 {{if .Next}}<form method="post" action="/drives"><input type="hidden" name="account" value="{{.Account}}"><input type="hidden" name="parent" value="{{.Parent}}"><input type="hidden" name="offset" value="{{.Next}}"><input type="hidden" name="from" value="{{.From}}"><input type="hidden" name="fromOffset" value="{{.FromOffset}}"><input type="hidden" name="currentName" value="{{.CurrentName}}"><button name="action" value="browse">下一页</button></form>{{end}}
 <a href="/drives">取消选择</a></section>
@@ -55,12 +62,12 @@ form.addEventListener('submit',()=>clearTimeout(timer));
 <section><details><summary>添加 WebDAV</summary><p>填写公网 HTTPS 完整子目录。更新密码时保持目标名称、目录和权限不变。</p>
 <form method="post" action="/drives" autocomplete="off">{{template "alias"}}<input type="url" name="folder" required placeholder="https://example.org/videos" aria-label="WebDAV 目录"><input name="user" required placeholder="用户名" aria-label="用户名"><input name="password" type="password" autocomplete="new-password" required placeholder="密码" aria-label="密码"><button name="action" value="dav">检查并保存</button></form></details></section>
 <section><h2>已绑定目录</h2>
-{{range .Targets}}<article><div><strong>{{.Name}} · {{if eq .Kind "115web"}}115 网页{{else}}{{.Kind}}{{end}}{{if .ReadOnly}} · 只读{{end}}</strong><p>{{.Label}} {{if ne .Kind "webdav"}} · ID {{.Folder}}{{end}}</p><small>{{if .Auth}}{{accountLabel .Auth}}{{else}}环境变量授权{{end}}</small>
-<p>连接检查 · {{.Result}} {{.Checked}}</p>
+{{if .Targets}}<div class="admin-drive-grid">{{range .Targets}}<article class="admin-drive-card"><div><strong>{{.Name}} · {{if eq .Kind "115web"}}115 网页{{else}}{{.Kind}}{{end}}{{if .ReadOnly}} · 只读{{end}}</strong><p>{{.Label}} {{if ne .Kind "webdav"}} · ID {{.Folder}}{{end}}</p><small>{{if .Auth}}{{accountLabel .Auth}}{{else}}环境变量授权{{end}}</small>
+<p class="target-state {{if eq .Result "正常"}}target-ok{{else}}target-warn{{end}}">连接检查 · {{.Result}} {{.Checked}}</p>
 {{if .Used.Valid}}<small>已用 {{size .Used.Int64}}　</small>{{end}}{{if .Available.Valid}}<small>可用 {{size .Available.Int64}}</small>{{end}}
 {{if .LastScan}}<p>上次扫描成功 {{.LastScan}}</p>{{end}}{{if .ScanError}}<p>{{.ScanError}}</p>{{end}}</div>
 <form method="post" action="/drives"><input type="hidden" name="name" value="{{.Name}}"><button name="action" value="check">检查连接</button>
-<details><summary>移除</summary><label><input type="checkbox" name="confirm"> 确认</label><button name="action" value="remove">移除目标</button></details></form></article>{{else}}<p>尚未绑定目录，视频保存在本地。</p>{{end}}</section>
+<details><summary>移除</summary><label><input type="checkbox" name="confirm"> 确认</label><button name="action" value="remove">移除目标</button></details></form></article>{{end}}</div>{{else}}<p>尚未绑定目录，视频保存在本地。</p>{{end}}</section>
 <section><h2>归档设置</h2><p>已有任务保留原目标和清理选项。智能模式需要设置预算并允许释放本地原件。</p>
 <form method="post" action="/drives">
 <label>上传目标 <select name="target"><option value="">请选择</option>{{range .Targets}}{{if not .ReadOnly}}<option {{if eq $.Policy.Target .Name}}selected{{end}}>{{.Name}}</option>{{end}}{{end}}</select></label>

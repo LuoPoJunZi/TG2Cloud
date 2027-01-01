@@ -1,3 +1,15 @@
+## TG2Cloud v1.8.3
+
+本版本完善 TG2Cloud Media 网页后台，并将 Media 加入公开一键安装向导的第 3 项。
+
+- Media 后台采用响应式管理壳层，包含运行概览、视频管理、归档任务、网盘管理、Telegram 监听、媒体处理和配置中心。
+- 网盘目录支持直接选择、取消选择和稳定的内部目标别名，不要求用户重复填写目录名称。
+- 归档任务显示任务详情、封面、阶段进度和上传速度，桌面端与手机端共用同一权限边界。
+- Media HTTPS 健康检查兼容网页首次设置状态，证书副本保持 Nginx 可读且私钥权限受控。
+- CloudDrive2、OpenList、一键安装、Docker Compose 和既有 Bot 功能继续独立运行。
+
+发布资产、同标签 CI 结果和兼容范围见[本版记录](docs/development/V183-ACCEPTANCE.md)。
+
 ## TG2Cloud v1.8.2
 
 本版本优化 TG2Cloud Media 的网站入口和视觉体验。

@@ -327,7 +327,7 @@ def switch(old, plan, app, uid, gid):
                 if switched and (backup / name).exists():
                     atomic(rt.CONF / name, (backup / name).read_bytes())
                     if name != "nginx.conf":
-                        os.chown(rt.CONF / name, uid, gid)
+                        https.secure_certificate_file(rt.CONF / name, name)
             write_units(old)
             rt.activate(old)
             record(old)

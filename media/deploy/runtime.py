@@ -295,13 +295,17 @@ def wait_local():
         try:
             connection.request("GET", "/health")
             response = connection.getresponse()
-            if (
+            if response.status == 200:
+                payload = json.loads(response.read(128))
+                if payload == {"ready": True}:
+                    break
+            elif (
                 response.status == 401
                 and 'realm="TG2Cloud Media"'
                 in response.getheader("WWW-Authenticate", "")
             ):
                 break
-        except (OSError, http.client.HTTPException):
+        except (ValueError, OSError, http.client.HTTPException):
             pass
         finally:
             connection.close()

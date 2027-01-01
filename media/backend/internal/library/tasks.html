@@ -50,7 +50,7 @@
 <button id="apply" disabled>执行 (0)</button>
 </div>
 <div role="status"></div>
-<div id="jobRows"></div>
+<div class="job-layout"><div id="jobRows"></div><section id="jobDetail" class="a-inspect" aria-label="归档详情" hidden></section></div>
 <div class="pages" hidden><button class="quiet" id="prev">上一页</button><span></span><button class="quiet" id="next">下一页</button></div>
 <p>上传进度按读取的文件字节统计。传完后仍需网盘确认和完整核验。暂停仅阻止后续调度。</p>
 <noscript>查看和管理归档任务需要启用 JavaScript。</noscript>
@@ -108,6 +108,43 @@ function updateBar(bar,t){
  bar.nextElementSibling.textContent=info;
 }
 let layoutKey='';
+let focused='';
+const inspector=$('#jobDetail');
+const compact=matchMedia('(max-width:1180px)');
+function inspect(id,scroll=false){
+ focused=id;
+ const t=data.find(row=>row.ID===id);
+ inspector.replaceChildren();
+ inspector.hidden=!t;
+ for(const row of list.querySelectorAll('article'))row.classList.toggle('current',row.dataset.id===id);
+ if(!t)return;
+ if(compact.matches){
+  const close=node(inspector,'button','返回列表','quiet');
+  close.onclick=()=>{inspect('');list.scrollIntoView({block:'nearest'})};
+ }
+ node(inspector,'h2','归档详情');
+ const img=node(inspector,'img');
+ img.alt='';img.onerror=()=>{img.hidden=true};img.src='/cover/'+encodeURIComponent(t.ID);
+ const title=node(inspector,'a',t.Title);title.href='/watch/'+encodeURIComponent(t.ID);
+ const state=t.Stage?stages[t.Stage]:t.Paused?'已暂停':t.Error?'等待重试':states[t.State];
+ node(inspector,'p',state);
+ if(t.HasCover&&(t.Stage==='upload'||t.Stage==='verify')){
+  const bar=node(inspector,'progress');bar.max=t.Size;bar.setAttribute('aria-label',state);
+  node(inspector,'small');updateBar(bar,t);
+ }
+ for(const [name,value] of [['文件大小',size(t.Size)],['归档目标',t.Target||'未设置'],['本地原件',t.State==='remote'?'已释放':t.State==='kept'?'已保留':t.Release?'核验后释放':'保留本地']]){
+  node(node(inspector,'p',name),'b',value);
+ }
+ if(t.Error)node(inspector,'small',faults[t.Error]||'归档异常','problem');
+ const actionsBox=node(inspector,'div',undefined,'actions');
+ for(const op of allowed(t)){
+  const button=node(actionsBox,'button',actions[op]);
+  button.disabled=writing;
+  button.onclick=()=>submit(op,[t]);
+ }
+ if(scroll&&compact.matches)inspector.scrollIntoView({block:'center'});
+}
+compact.addEventListener('change',()=>inspect(compact.matches?'':focused||data[0]?.ID));
 function paint(){
  const focus=document.activeElement?.dataset.key;
  list.replaceChildren();
@@ -115,11 +152,14 @@ function paint(){
  if(!data.length)node(list,'p',!filter&&!query?'还没有归档任务，可在「未归档」中选择视频排队。':'当前没有符合条件的任务','empty');
  for(const t of data){
   const item=node(list,'article'),ops=allowed(t);
+  item.dataset.id=t.ID;
   const box=node(item,'input');box.type='checkbox';box.setAttribute('aria-label','选择 '+t.Title);
   box.dataset.key=t.ID;box.checked=selected.has(t.Token);box.disabled=!ops.length||writing;
   box.onchange=()=>{if(box.checked)selected.add(t.Token);else selected.delete(t.Token);selection()};
   const meta=node(item,'div'),a=node(meta,'a',t.Title);a.href='/watch/'+t.ID;
   node(meta,'small',[size(t.Size),t.Target||'未设置目标',t.Release?'核验后释放':'保留本地'].join(' · '));
+  const more=node(meta,'button','详情','inspect-link');
+  more.dataset.key=t.ID+'detail';more.onclick=()=>inspect(t.ID,true);
   const detail=node(item,'div',undefined,'detail');
   const problem=!t.Stage&&t.Error;
   const label=t.Stage?stages[t.Stage]:t.Paused?'已暂停':problem?'等待重试':states[t.State];
@@ -138,6 +178,7 @@ function paint(){
    b.onclick=()=>submit(op,[t]);
   }
  }
+ inspect(data.some(t=>t.ID===focused)?focused:compact.matches?'':data[0]?.ID);
  selection();
 
  $('.pages span').textContent='第 '+page+' 页';
@@ -163,6 +204,8 @@ async function refresh(){
   const key=JSON.stringify([off,data.map(t=>[t.Token,t.Title,t.Stage,t.Size,allowed(t),t.Due*1000>Date.now()])]);
   if(key!==layoutKey){paint();layoutKey=key}
   else{
+   const detailBar=inspector.querySelector('progress');
+   if(detailBar){const current=data.find(t=>t.ID===focused);if(current)updateBar(detailBar,current)}
    data.forEach((t,i)=>{
     if(t.Stage==='upload'||t.Stage==='verify')updateBar(list.children[i].querySelector('progress'),t);
    });
@@ -191,6 +234,7 @@ async function submit(action,rows){
 function reset(){
  selected.clear();message.textContent='';layoutKey='';data=[];paint();
  $('.pages').hidden=true;
+ inspect('');
  list.textContent='正在读取任务…';
  for(const tab of tabs)tab.setAttribute('aria-pressed',String(tab.dataset.tab===filter));
  refresh();
@@ -206,6 +250,8 @@ $('#next').onclick=()=>{page++;reset()};
 all.onchange=()=>{selected.clear();if(all.checked)for(const t of data)if(allowed(t).length)selected.add(t.Token);paint()};
 $('#apply').onclick=()=>submit($('#operation').value,data.filter(t=>selected.has(t.Token)));
 document.addEventListener('visibilitychange',()=>{clearTimeout(timer);if(!document.hidden)refresh()});
+const initial=tabs.find(tab=>tab.dataset.tab===location.hash.slice(1));
+if(initial)filter=initial.dataset.tab;
 reset();
 })();
 </script>

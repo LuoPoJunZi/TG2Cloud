@@ -1,5 +1,11 @@
 # 更新记录
 
+## TG2Cloud v1.8.3
+
+2027-01-01，v1.8.3 完善 TG2Cloud Media 网页后台，并把 Media 入口与后台操作集中到浅色响应式管理壳层。安装入口增加 Media 第 3 项，CloudDrive2 与 OpenList 的既有安装、升级、监听、转存、队列和回退路径保持不变。网盘目录支持直接选择与取消选择，任务页显示真实进度和任务详情，后台导航按权限区分管理员与编辑者。
+
+详见[本版记录](docs/development/V183-ACCEPTANCE.md)。
+
 ## TG2Cloud v1.8.2
 
 2027-01-01，v1.8.2 优化 TG2Cloud Media 的首次访问和登录体验。首次访问根地址显示居中的浅色管理员创建页，创建后统一进入网页登录，未登录不能直接打开 `/setup`。反代、本机回环访问和旧版密码模式保持兼容，主界面、管理页、网盘页和监听页改为浅色背景。CloudDrive2 与 OpenList 的既有转存、安装、升级和 Compose 部署路径不变。见[本版记录](docs/development/V182-ACCEPTANCE.md)。

@@ -45,7 +45,7 @@
 {{if .Busy}}<p role="status">等待 Bot 确认，页面将自动刷新…</p>
 {{else if .Notice}}<p role="status">{{.Notice}}</p>{{end}}
 {{if and .Plans (not .Busy)}}
-<details class="review"><summary>待确认入库 · {{.Pending}} 项</summary>
+<details class="review" open><summary>待确认入库 · {{.Pending}} 项</summary>
 <small>按创建顺序显示前 12 项。处理后刷新补位，忽略只影响本次计划。确认后进入下载队列，网盘归档另行执行。</small>
 {{range .Plans}}
 <form class="options" action="/telegram" method="post">
@@ -57,10 +57,11 @@
 <button class="quiet" name="action" value="ignore">忽略</button>
 </form>{{end}}</details>{{end}}
 {{if not .Logged}}
-<p>请先在服务器终端登录专用监听账号。网站不接收 Telegram 验证码。管理员私聊转存仍可使用。</p>
+<p>请先在配置中心完成监听账号的网页授权。验证码和两步验证都在网页中分阶段提交，授权成功后再回到这里管理频道、群组和订阅规则。</p>
+<p><a href="/setup">打开配置中心 →</a></p>
 {{else if not .Busy}}
 {{if .Enabled}}
-<details><summary>账号管理</summary>
+<details open><summary>账号管理</summary>
 <form class="options" action="/telegram" method="post"><input type="hidden" name="epoch" value="{{.Epoch}}">
 <label><input type="checkbox" name="confirm" value="yes" required>停止所有来源的新接收，保留已排队任务</label>
 <button class="quiet" name="action" value="stop">停用监听账号</button></form></details>
@@ -74,12 +75,12 @@
 <p>仅添加已加入的来源。新来源默认暂停、需确认，默认筛选至少 50 MiB 的视频。</p>
 {{end}}
 <h2>监听来源</h2>
-<small>展开来源调整设置。复杂规则、命名、历史缺口和完整待确认列表可在 Bot 的 /status 管理。</small>
+<small>当前账号的来源、入库模式、大小门槛和排除词已直接展开。复杂规则、命名、历史缺口和完整待确认列表可在 Bot 的 /status 管理。</small>
 {{range .Sources}}
 <article>
 <div class="source"><b>{{.Title}}</b><span class="{{if .Enabled}}live{{end}}">{{if .Enabled}}已启用{{else}}已暂停{{end}}</span></div>
-<small>{{if .Auto}}自动入库{{else}}确认后入库{{end}} · 最小 {{size .Minimum}}{{if .Maximum}} · 最大 {{size .Maximum}}{{end}} · {{.Groups}} 组条件 · {{len .Excluded}} 个排除词{{if .Gap}} · <span class="note">有历史缺口</span>{{end}}</small>
-<details><summary>来源设置</summary>
+<small>来源 ID {{.ID}} · 规则版本 {{.Revision}} · {{if .Auto}}自动入库{{else}}确认后入库{{end}} · 最小 {{size .Minimum}}{{if .Maximum}} · 最大 {{size .Maximum}}{{end}} · {{.Groups}} 组条件 · {{len .Excluded}} 个排除词{{if .Gap}} · <span class="note">有历史缺口</span>{{end}}</small>
+<details open><summary>来源设置与规则</summary>
 <form class="options" method="post" action="/telegram">
 <input type="hidden" name="epoch" value="{{$.Epoch}}">{{template "source-key" .}}
 {{if .Enabled}}<button class="quiet" name="action" value="pause">暂停来源</button><small>已入队任务不受影响</small>
@@ -94,11 +95,11 @@
 <button name="action" value="auto">开启自动入库</button>{{end}}</form>
 <form class="options" method="post" action="/telegram">
 <input type="hidden" name="epoch" value="{{$.Epoch}}">{{template "source-key" .}}
-<label>最小文件大小 <input type="number" name="minimum" min="0" max="104857600" step="1" placeholder="整数" required> MiB</label>
+<label>最小文件大小 <input type="number" name="minimum" min="0" max="104857600" step="1" value="{{mib .Minimum}}" required> MiB</label>
 <button class="quiet" name="action" value="minimum">保存门槛</button><small>0 表示不限下限，其余规则不变</small></form>
 {{if eq $.Controls 1}}<form class="options" method="post" action="/telegram">
 <input type="hidden" name="epoch" value="{{$.Epoch}}">{{template "source-key" .}}
-<label>最大文件大小 <input type="number" name="maximum" min="0" max="104857600" step="1" required> MiB</label>
+<label>最大文件大小 <input type="number" name="maximum" min="0" max="104857600" step="1" value="{{mib .Maximum}}" required> MiB</label>
 <button class="quiet" name="action" value="maximum">保存上限</button><small>0 表示不限上限</small></form>{{end}}
 <form method="post" action="/telegram"><input type="hidden" name="epoch" value="{{$.Epoch}}">{{template "source-key" .}}
 <label>排除词 · 每行一个，最多 20 个<textarea name="exclude" rows="3">{{range .Excluded}}{{.}}{{"\n"}}{{end}}</textarea></label>

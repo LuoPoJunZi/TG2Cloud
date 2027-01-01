@@ -152,6 +152,18 @@ func TestDrivePortal(t *testing.T) {
 		t.Fatal("missing key accepted")
 	}
 }
+
+func TestAutomaticDriveAlias(t *testing.T) {
+	for _, tc := range []struct{ folder, want string }{{"103557254", "TG_103557254"}, {"", "TG_FOLDER"}, {"folder-name", "TG_FOLDER"}} {
+		got := automaticDriveAlias(tc.folder)
+		if got != tc.want {
+			t.Fatalf("automaticDriveAlias(%q)=%q, want %q", tc.folder, got, tc.want)
+		}
+		if err := (Drive{Name: got, Kind: "115", Folder: tc.folder}).validate(); cid.MatchString(tc.folder) && err != nil {
+			t.Fatalf("generated alias %q rejected: %v", got, err)
+		}
+	}
+}
 func TestRenewalStops(t *testing.T) {
 	for _, code := range []int{40140116, 40140119, 40140120, 40140137, 500} {
 		l := openTest(t, t.TempDir())

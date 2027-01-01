@@ -14,6 +14,21 @@ SYSTEMD = Path("/run/systemd/system")
 TIMER = "tg2cloud-media-renew.timer"
 SERVICE = "tg2cloud-media-renew.service"
 FILES = ("fullchain.pem", "privkey.pem")
+
+
+def secure_certificate_file(path, name):
+    """Keep proxy certificate files readable by root Nginx only."""
+    path.chmod(0o644 if name == "fullchain.pem" else 0o600)
+    chown = getattr(os, "chown", None)
+    getuid = getattr(os, "geteuid", getattr(os, "getuid", None))
+    getgid = getattr(os, "getgid", None)
+    if chown is None or getuid is None or getgid is None:
+        return
+    uid = getuid()
+    gid = getgid()
+    chown(path, 0, 0) if uid == 0 else chown(path, uid, gid)
+
+
 UNITS = {
     SERVICE: """[Unit]
 Description=Renew TG2Cloud Media HTTPS
@@ -145,7 +160,7 @@ def sync_files(plan, uid, gid, atomic):
             dst = rt.CONF / name
             rt.require_local(dst)
             atomic(dst, (folder / name).read_bytes())
-            os.chown(dst, uid, gid)
+            secure_certificate_file(dst, name)
     plan["certificate_sha"] = rt.digest(folder / FILES[0])
 
 
@@ -225,7 +240,7 @@ def renew(plan, atomic, record, user):
     except (OSError, RuntimeError, subprocess.CalledProcessError, KeyboardInterrupt):
         for path, data in previous.items():
             atomic(path, data)
-            os.chown(path, uid, gid)
+            secure_certificate_file(path, path.name)
         if previous and running:
             rt.restart_service(plan, "web")
         raise
