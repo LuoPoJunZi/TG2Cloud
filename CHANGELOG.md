@@ -16,7 +16,7 @@
 
 ## TG2Cloud v1.8.0
 
-2026-12-31，v1.8.0 将 TG2Cloud Media 纳入统一发布链路，同时保留 CloudDrive2 和 OpenList 两种既有部署方式。Media 支持独立的本地媒体库、视频信息与封面处理、网站播放、多网盘归档、断点续传、远端核验、自动释放本地副本，以及 Linux 与 Docker Compose 安装管理。发布包由同一 Tag 生成并包含 Linux AMD64、ARM64 和 Compose 资源。现有 Bot、监听、队列、失败保留、升级回退和两种网关路径保持兼容。见[本版记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/3b6de6204846e51e8bcd02ec3613b1cea3002129/docs/development/V180-ACCEPTANCE.md)。
+2026-12-31，v1.8.0 将 TG2Cloud Media 纳入统一发布链路，同时保留 CloudDrive2 和 OpenList 两种既有部署方式。Media 支持独立的本地媒体库、视频信息与封面处理、网站播放、多网盘归档、断点续传、远端核验、自动释放本地副本，以及 Linux 与 Docker Compose 安装管理。发布包由同一 Tag 生成并包含 Linux AMD64、ARM64 和 Compose 资源。现有 Bot、监听、队列、失败保留、升级回退和两种网关路径保持兼容。见[本版记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/2c17262cf9292460e29a20aca6c74befa6f4354f/docs/development/V180-ACCEPTANCE.md)。
 
 ## TG2Cloud v1.7.7
 
