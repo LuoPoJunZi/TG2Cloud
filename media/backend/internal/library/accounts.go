@@ -148,14 +148,19 @@ func (l *Library) changeMember(w http.ResponseWriter, r *http.Request) {
 	}
 	http.Redirect(w, r, "/accounts?saved=1", 303)
 }
-func validPassword(s string) bool { return len(strings.TrimSpace(s)) >= 16 && len(s) <= 256 }
+func validPassword(s string) bool      { return len(strings.TrimSpace(s)) >= 16 && len(s) <= 256 }
+func validAdminPassword(s string) bool { return len(strings.TrimSpace(s)) >= 8 && len(s) <= 256 }
 func (l *Library) authenticate(ctx context.Context, admin [32]byte, name, password string) (identity, error) {
 	var u identity
-	if !validUser.MatchString(name) || !validPassword(password) {
+	if !validUser.MatchString(name) {
 		return u, errLogin
 	}
+	adminName, _ := l.adminName(ctx)
 	var salt, digest []byte
-	if name == "admin" {
+	if name == adminName {
+		if !validAdminPassword(password) {
+			return u, errLogin
+		}
 		if encodedSalt, encodedDigest, configured, err := l.adminCredential(ctx); err == nil && configured {
 			if subtle.ConstantTimeCompare(derive(password, encodedSalt), encodedDigest) == 1 {
 				return identity{Name: name, Role: "admin"}, nil
@@ -167,6 +172,9 @@ func (l *Library) authenticate(ctx context.Context, admin [32]byte, name, passwo
 			return identity{Name: name, Role: "admin"}, nil
 		}
 	} else {
+		if !validPassword(password) {
+			return u, errLogin
+		}
 		err := l.db.QueryRowContext(ctx, "SELECT name,role,revision,salt,digest FROM members WHERE name=?", name).Scan(&u.Name, &u.Role, &u.Revision, &salt, &digest)
 		if err == nil && len(salt) == 16 && len(digest) == 32 {
 			match := subtle.ConstantTimeCompare(derive(password, salt), digest)

@@ -1,0 +1,25 @@
+{{define "onboarding"}}
+<style>
+body.onboarding{background:linear-gradient(135deg,#eef5f7 0%,#f7f9fb 48%,#e8eef4 100%);color:#17202b;min-height:100vh}
+body.onboarding .onboard{width:min(100% - 32px,440px);margin:clamp(8vh,18vh,20vh) auto 0;padding:34px 32px;background:#fff;border:1px solid #d9e2ea;border-radius:18px;box-shadow:0 18px 55px #20304024}
+.onboard .brand{display:inline-block;color:#173047;font-size:15px;font-weight:700;letter-spacing:.08em;text-transform:uppercase}
+.onboard h1{margin:24px 0 8px;font-size:28px;letter-spacing:-.03em}.onboard p{color:#607080;line-height:1.7}
+.onboard label{display:block;margin:20px 0 0;color:#344454;font-weight:600}.onboard input{display:block;width:100%;height:48px;margin-top:8px;padding:0 14px;border:1px solid #c8d4df;border-radius:10px;background:#fbfdff;color:#17202b;font:inherit}
+.onboard input:focus{outline:3px solid #9de8dc;outline-offset:1px;border-color:#43bca9}.onboard button{width:100%;height:48px;margin-top:24px;border:0;border-radius:10px;background:#1d8b7c;color:#fff;font:inherit;font-weight:700;cursor:pointer}.onboard button:hover{background:#166d62}
+.onboard [role=alert]{padding:10px 12px;border-radius:9px;background:#fff2ed;color:#a44828}.onboard small{display:block;margin-top:16px;color:#788899}
+@media(max-width:520px){body.onboarding .onboard{margin-top:8vh;padding:28px 22px}.onboard h1{font-size:24px}}
+</style>
+<section class="onboard" aria-labelledby="onboarding-title">
+<span class="brand">TG2Cloud Media</span>
+<h1 id="onboarding-title">创建管理员</h1>
+<p>首次访问先设置网站管理员。设置完成后，后续进入网站都需要登录，Bot、监听账号和网盘配置都在后台完成。</p>
+{{if .Message}}<p role="alert">{{.Message}}</p>{{end}}
+<form method="post" action="/" autocomplete="on">
+<label>管理员名称<input name="name" required pattern="[a-z][a-z0-9_-]{2,31}" maxlength="32" autocomplete="username" placeholder="例如 admin"></label>
+<label>管理员密码<input name="password" required type="password" minlength="8" maxlength="256" autocomplete="new-password" placeholder="至少 8 位"></label>
+<label>确认密码<input name="confirm" required type="password" minlength="8" maxlength="256" autocomplete="new-password" placeholder="再次输入密码"></label>
+<button type="submit">创建并进入登录</button>
+</form>
+<small>管理员创建后，此页面不再公开显示。</small>
+</section>
+{{end}}

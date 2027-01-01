@@ -26,8 +26,8 @@ sudo bash install.sh --edition media
 1. 选择 **1. 安装或恢复**。首次安装按回车选 Docker Compose，输入 2 选 systemd。
 2. 填写独立域名，按下方表格选择证书方式。只想本机试用时直接回车，不开放公网端口。
 3. 选择可信的同架构 Linux 程序，或留空由本机 Go 编译。
-4. 核对部署方式、地址和目录后确认。管理员进入网站后打开 `/setup`，在首次设置向导中保存管理员密码、Bot 凭据、监听账号、网盘和目录配置。
-5. 记下网站地址，先打开 `/setup` 完成向导，再使用 `admin` 登录。随后按下文「4. 验收与账号」检查播放与转存。
+4. 核对部署方式、地址和目录后确认。管理员首次打开网站根地址，在居中的页面创建管理员名称和密码，登录后再保存 Bot 凭据、监听账号、网盘和目录配置。
+5. 记下网站地址，首次访问根地址完成管理员创建，之后使用设置的账号登录。随后按下文「4. 验收与账号」检查播放与转存。
 
 ### 域名与自动 HTTPS
 
@@ -94,7 +94,7 @@ sudo python3 -B media/install.py uninstall
 ```bash
 cd /opt/tg2cloud-media
 sudo docker compose -p tg2cloud-media -f compose.yaml ps
-# 启动后打开网站 /setup，首次设置向导会保存 Bot 和监听账号
+# 启动后打开网站根地址，登录后在管理页保存 Bot 和监听账号
 ```
 
 网站使用专用证书副本，Nginx 只读取该副本并反代到 Media 回环端口。手动更新证书后可执行 `sudo tg2cloud-media renew` 同步副本并平滑重载 Nginx。不要手改受管 compose.yaml，不要将配置、证书或数据库放入 image 目录。
@@ -112,7 +112,7 @@ docker compose up -d --no-build --wait
 docker compose ps
 ```
 
-如需 Bot，生成时加 `--bot`，启动后从网站 `/setup` 保存管理员、Bot、监听账号和网盘配置。HTTPS 加 `--domain media.example.org`，启动前将证书链和私钥分别放入 `config/fullchain.pem` 和 `config/privkey.pem`，仅运行用户可读。证书必须与域名匹配。更新前停止服务并完整备份，使用新目录生成新包、保留原 config 和 data，确认配置一致再构建启动。停用使用 `docker compose down`，保留 config 和 data。此路线不受一键管理器接管。
+如需 Bot，生成时加 `--bot`，启动后从网站根地址创建管理员并登录，再保存 Bot、监听账号和网盘配置。HTTPS 加 `--domain media.example.org`，启动前将证书链和私钥分别放入 `config/fullchain.pem` 和 `config/privkey.pem`，仅运行用户可读。证书必须与域名匹配。更新前停止服务并完整备份，使用新目录生成新包、保留原 config 和 data，确认配置一致再构建启动。停用使用 `docker compose down`，保留 config 和 data。此路线不受一键管理器接管。
 
 ## 手动 systemd 部署参考
 
@@ -187,7 +187,7 @@ sudo systemctl is-active tg2cloud-media.service
 
 ## 4. 验收与账号
 
-1. 域名模式用另一台电脑或手机访问 `https://media.example.org/setup`，确认浏览器证书检查通过并完成管理员密码设置。随后使用账号 `admin` 登录。证书或域名错误时检查路径、系统时间、Nginx 状态和域名解析，不要关闭证书验证。仅本机模式使用 `http://127.0.0.1:17880/setup` 完成首次设置。
+1. 域名模式用另一台电脑或手机访问 `https://media.example.org/`，确认浏览器证书检查通过，在居中的页面创建管理员名称和密码，再登录。证书或域名错误时检查路径、系统时间、Nginx 状态和域名解析，不要关闭证书验证。仅本机模式使用 `http://127.0.0.1:17880/` 完成首次设置。
 2. 管理 → 账号管理 → 填写账号、初始密码 → 选择权限 → 添加账号。账号为 3–32 位，以小写英文字母开头，可含小写字母、数字、下划线和短横线。使用不同的随机长密码，16–256 字节。管理员密码在首次设置向导中创建，后续仍可使用网站中的管理员身份管理成员。
 3. 在另一浏览器登录只读成员，播放已授权的视频并拖动进度条。尝试访问 `/admin` 应返回 403。编辑可修改片名和分类，不能管理账号、查看归档异常摘要或访问归档管理 API。**两类成员均能观看库内全部视频**，不适合不同成员有不同保密范围的情况。
 4. 将测试成员设为停用并保存。修改权限或密码后旧登录会在下一次请求时失效。已返回的数据、已建立的传输及尚未到期的网盘直链无法撤回。HTTPS 会话最长 12 小时，退出或服务重启会失效。成员账号仅能通过 HTTPS 登录。

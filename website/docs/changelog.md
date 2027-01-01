@@ -1,5 +1,9 @@
 # 更新日志
 
+## TG2Cloud v1.8.2
+
+2027-01-01，v1.8.2 **待发布**，优化 TG2Cloud Media 的首次访问和登录体验。首次访问根地址显示居中的浅色管理员创建页，创建后统一进入网页登录，未登录不能直接打开 `/setup`。反代、本机回环访问和旧版密码模式保持兼容，主界面、管理页、网盘页和监听页改为浅色背景。CloudDrive2 与 OpenList 的既有部署路径不变。详见[仓库发布记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/docs/development/V182-ACCEPTANCE.md)与[完整更新记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/CHANGELOG.md)。
+
 ## TG2Cloud v1.8.1
 
 2026-12-31，[v1.8.1 正式版](https://github.com/LuoPoJunZi/TG2Cloud/releases/tag/v1.8.1)完善 Media 网页首次设置、个人监听授权与专属 Nginx HTTPS 反代。CloudDrive2 与 OpenList 的既有部署路径保持不变。发布与兼容边界见[本版记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/docs/development/V181-ACCEPTANCE.md)与[仓库更新记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/CHANGELOG.md)。
@@ -156,6 +160,7 @@ GitHub Releases 在完整正式发布后保留最近三个正式稳定版及其�
 
 | 版本 | 这一版主要做了什么 |
 | --- | --- |
+| [v1.8.2](#tg2cloud-v1-8-2) | Media 根地址管理员设置、网页登录和浅色界面。 |
 | [v1.8.1](#tg2cloud-v1-8-1) | Media 网页首次设置、个人监听授权与专属 Nginx HTTPS 反代。 |
 | [v1.8.0](#tg2cloud-v1-8-0) | TG2Cloud Media 独立媒体库、网站播放和统一发布链路。 |
 | [v1.7.7](#tg2cloud-v1-7-7) | 网关异常保护与管理员告警 |

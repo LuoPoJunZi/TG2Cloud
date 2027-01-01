@@ -22,7 +22,7 @@ go build -mod=readonly -o "$MEDIA_ROOT/media" ./cmd/media
 TG2CLOUD_MEDIA_ONBOARDING=1 "$MEDIA_ROOT/media" -data "$MEDIA_ROOT" serve
 ```
 
-打开 `http://127.0.0.1:17880/setup`，在首次设置向导中创建管理员密码。随后用账号 `admin` 登录，点封面进入播放器，拖动进度条，再返回列表搜索。按 Ctrl+C 停止服务。端口冲突时在 `serve` 前加 `-port 17881`。HTTP Basic 仅适合此回环入口，不要暴露公网。对外访问请使用部署器生成的 Media 专属 Nginx HTTPS 反向代理。
+打开 `http://127.0.0.1:17880/`，在居中的首次页面创建管理员名称和密码。创建后回到登录页，再进入后台配置 Bot、监听账号和网盘。点封面进入播放器，拖动进度条，再返回列表搜索。按 Ctrl+C 停止服务。端口冲突时在 `serve` 前加 `-port 17881`。本地入口只适合回环访问，不要暴露公网。对外访问请使用部署器生成的 Media 专属 Nginx HTTPS 反向代理。
 
 **入库**　可在另一终端使用同一个数据目录运行 `import`，一次传多个文件名，按顺序处理。只导入有权使用的本地视频，不接收网页提交的磁盘路径。建议先用短 MP4 或 WebM。使用 MP4/MOV 和 Matroska/WebM 解封装器，读取首个非封面视频流的尺寸、编码和时长。没有可靠时长时显示「时长未知」。网页使用原始文件，不转码，具体编码能否播放取决于浏览器。
 

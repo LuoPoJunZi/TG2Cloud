@@ -1,3 +1,15 @@
+## TG2Cloud v1.8.2
+
+本版本优化 TG2Cloud Media 的网站入口和视觉体验。
+
+- 首次访问根地址显示居中的浅色管理员创建页，管理员名称和密码由网页设置。
+- 创建管理员后统一进入网页登录，未登录访问 `/setup` 不再直接打开设置写入页面。
+- Nginx 反向代理、本机回环访问、旧版环境密码认证和健康检查保持兼容。
+- Media 首页、管理页、网盘页和监听页采用浅色背景，播放器区域保留深色视觉。
+- CloudDrive2、OpenList、一键安装和 Docker Compose 的既有部署边界保持不变。
+
+发布资产、同标签 CI 结果和正式验收记录见 [v1.8.2 发布与兼容记录](docs/development/V182-ACCEPTANCE.md)。
+
 ## TG2Cloud v1.8.1
 
 本版本完善 TG2Cloud Media 的网页首次设置流程，并使用 Media 专属 Nginx 反向代理承载 HTTPS。CloudDrive2 与 OpenList 的既有部署路径保持不变。

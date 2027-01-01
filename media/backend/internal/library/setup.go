@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -15,21 +16,22 @@ import (
 )
 
 type setupPage struct {
-	Done              bool
-	Drives            int
-	WebAccounts       int
-	BotPaired         bool
-	BotConfigured     bool
-	AdminConfigured   bool
+	Done               bool
+	Drives             int
+	WebAccounts        int
+	BotPaired          bool
+	BotConfigured      bool
+	AdminConfigured    bool
 	AdminWebConfigured bool
-	ListenerState     string
-	Notice            string
+	AdminName          string
+	ListenerState      string
+	Notice             string
 }
 
 var (
 	setupDigits = regexp.MustCompile(`^[1-9][0-9]*$`)
-	setupHash = regexp.MustCompile(`^[A-Za-z0-9]+$`)
-	setupToken = regexp.MustCompile(`^[0-9]+:[A-Za-z0-9_-]+$`)
+	setupHash   = regexp.MustCompile(`^[A-Za-z0-9]+$`)
+	setupToken  = regexp.MustCompile(`^[0-9]+:[A-Za-z0-9_-]+$`)
 )
 
 func (l *Library) setupComplete(ctx context.Context) (bool, error) {
@@ -75,12 +77,30 @@ func (l *Library) adminConfigured(ctx context.Context) (bool, error) {
 	return configured || strings.TrimSpace(os.Getenv("TG2CLOUD_MEDIA_PASSWORD")) != "", err
 }
 
-func (l *Library) setAdminPassword(ctx context.Context, password string) error {
+func (l *Library) adminName(ctx context.Context) (string, error) {
+	var name string
+	err := l.db.QueryRowContext(ctx, "SELECT value FROM media_setup WHERE key='admin_name'").Scan(&name)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "admin", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	if !validUser.MatchString(name) {
+		return "", errors.New("invalid Media admin name")
+	}
+	return name, nil
+}
+
+func (l *Library) setAdminPassword(ctx context.Context, name, password string) error {
 	if strings.TrimSpace(os.Getenv("TG2CLOUD_MEDIA_PASSWORD")) != "" {
 		return errors.New("当前实例仍由旧版配置管理管理员密码")
 	}
-	if !validPassword(password) {
-		return errors.New("管理员密码至少 16 位")
+	if !validUser.MatchString(name) {
+		return errors.New("管理员名称格式无效")
+	}
+	if !validAdminPassword(password) {
+		return errors.New("管理员密码至少 8 位")
 	}
 	salt := make([]byte, 16)
 	if _, err := rand.Read(salt); err != nil {
@@ -93,6 +113,7 @@ func (l *Library) setAdminPassword(ctx context.Context, password string) error {
 	}
 	defer tx.Rollback()
 	for key, value := range map[string]string{
+		"admin_name": name,
 		"admin_salt": hex.EncodeToString(salt), "admin_digest": hex.EncodeToString(digest),
 	} {
 		if _, err = tx.ExecContext(ctx, `INSERT INTO media_setup(key,value) VALUES(?,?)
@@ -113,7 +134,11 @@ func (l *Library) setupStatus(ctx context.Context, notice string) (*setupPage, e
 		return nil, err
 	}
 	adminConfigured := adminWebConfigured || strings.TrimSpace(os.Getenv("TG2CLOUD_MEDIA_PASSWORD")) != ""
-	p := &setupPage{Done: done, Notice: notice, BotPaired: l.panel.snapshot().Paired, BotConfigured: l.botConfigExists(), AdminConfigured: adminConfigured, AdminWebConfigured: adminWebConfigured, ListenerState: l.listenerState()}
+	adminName, err := l.adminName(ctx)
+	if err != nil {
+		return nil, err
+	}
+	p := &setupPage{Done: done, Notice: notice, BotPaired: l.panel.snapshot().Paired, BotConfigured: l.botConfigExists(), AdminConfigured: adminConfigured, AdminWebConfigured: adminWebConfigured, AdminName: adminName, ListenerState: l.listenerState()}
 	if err = l.db.QueryRowContext(ctx, "SELECT count(*) FROM drives").Scan(&p.Drives); err != nil {
 		return nil, err
 	}
@@ -136,7 +161,9 @@ func (l *Library) listenerState() string {
 	if err != nil {
 		return "idle"
 	}
-	var value struct{ State string `json:"state"` }
+	var value struct {
+		State string `json:"state"`
+	}
 	if json.Unmarshal(data, &value) != nil || value.State == "" {
 		return "idle"
 	}
@@ -184,10 +211,10 @@ func (l *Library) saveBotConfig(r *http.Request) error {
 		}
 	}
 	values := map[string]string{
-		"api_id": strings.TrimSpace(r.PostForm.Get("api_id")),
-		"api_hash": strings.TrimSpace(r.PostForm.Get("api_hash")),
+		"api_id":    strings.TrimSpace(r.PostForm.Get("api_id")),
+		"api_hash":  strings.TrimSpace(r.PostForm.Get("api_hash")),
 		"bot_token": strings.TrimSpace(r.PostForm.Get("bot_token")),
-		"admin_id": strings.TrimSpace(r.PostForm.Get("admin_id")),
+		"admin_id":  strings.TrimSpace(r.PostForm.Get("admin_id")),
 	}
 	if !setupDigits.MatchString(values["api_id"]) || !setupHash.MatchString(values["api_hash"]) || !setupToken.MatchString(values["bot_token"]) || !setupDigits.MatchString(values["admin_id"]) {
 		return http.ErrNotSupported
@@ -226,6 +253,39 @@ func (l *Library) setup(w http.ResponseWriter, r *http.Request) {
 	l.render(w, r, listing{Admin: true, Setup: p})
 }
 
+// createAdminAction is reachable only from the unauthenticated root while no
+// administrator exists. All later setup writes go through the session gate.
+func (l *Library) createAdminAction(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost || !sameSite(r) || r.ParseForm() != nil {
+		http.Error(w, "无效的管理员设置操作", http.StatusBadRequest)
+		return
+	}
+	for _, values := range r.PostForm {
+		if len(values) != 1 {
+			http.Error(w, "无效的管理员设置操作", http.StatusBadRequest)
+			return
+		}
+	}
+	if configured, err := l.adminConfigured(r.Context()); err != nil {
+		unavailable(w)
+		return
+	} else if configured {
+		http.Redirect(w, r, "/login", http.StatusSeeOther)
+		return
+	}
+	name := strings.TrimSpace(r.PostForm.Get("name"))
+	password := r.PostForm.Get("password")
+	if password != r.PostForm.Get("confirm") {
+		http.Error(w, "两次密码不一致", http.StatusBadRequest)
+		return
+	}
+	if err := l.setAdminPassword(r.Context(), name, password); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	http.Redirect(w, r, "/login?message="+url.QueryEscape("管理员已创建，请登录"), http.StatusSeeOther)
+}
+
 func (l *Library) setupAction(w http.ResponseWriter, r *http.Request) {
 	if !sameSite(r) || r.ParseForm() != nil {
 		http.Error(w, "无效的首次设置操作", http.StatusBadRequest)
@@ -258,12 +318,16 @@ func (l *Library) setupAction(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if action == "admin" {
+		name, _ := l.adminName(r.Context())
+		if raw := strings.TrimSpace(r.PostForm.Get("name")); raw != "" {
+			name = raw
+		}
 		password := r.PostForm.Get("password")
 		if password != r.PostForm.Get("confirm") {
 			http.Error(w, "两次管理员密码不一致", http.StatusBadRequest)
 			return
 		}
-		if err := l.setAdminPassword(r.Context(), password); err != nil {
+		if err := l.setAdminPassword(r.Context(), name, password); err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}

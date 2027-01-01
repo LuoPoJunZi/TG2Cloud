@@ -1,5 +1,9 @@
 # 更新记录
 
+## TG2Cloud v1.8.2
+
+2027-01-01，v1.8.2 优化 TG2Cloud Media 的首次访问和登录体验。首次访问根地址显示居中的浅色管理员创建页，创建后统一进入网页登录，未登录不能直接打开 `/setup`。反代、本机回环访问和旧版密码模式保持兼容，主界面、管理页、网盘页和监听页改为浅色背景。CloudDrive2 与 OpenList 的既有转存、安装、升级和 Compose 部署路径不变。见[本版记录](docs/development/V182-ACCEPTANCE.md)。
+
 ## TG2Cloud v1.8.1
 
 2026-12-31，v1.8.1 完善 TG2Cloud Media 的网页首次设置和 HTTPS 反向代理。Media 后端默认只监听回环 17880，systemd 与 Docker Compose 均使用 Media 专属 Nginx 终止 HTTPS 并代理到本机；CloudDrive2 与 OpenList 的共享代理和既有部署路径保持不变。新增反代同源校验、证书副本回退和 Compose Nginx 配置回归。见[本版记录](docs/development/V181-ACCEPTANCE.md)。
@@ -289,6 +293,7 @@
 
 | 版本 | 这一版主要做了什么 |
 | --- | --- |
+| [v1.8.2](#tg2cloud-v182) | Media 根地址管理员设置、网页登录和浅色界面。 |
 | [v1.8.1](#tg2cloud-v181) | Media 网页首次设置、个人监听授权与专属 Nginx HTTPS 反代。 |
 | [v1.8.0](#tg2cloud-v180) | TG2Cloud Media 独立媒体库、网站播放和统一发布链路。 |
 | [v1.7.7](#tg2cloud-v177) | 网关异常保护与管理员告警 |

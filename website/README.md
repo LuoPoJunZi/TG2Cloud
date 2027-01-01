@@ -1,6 +1,6 @@
 # TG2Cloud Docs
 
-**TG2Cloud v1.8.1**，资料核对日期为 2026-12-31。当前正式版与下载均以 [v1.8.1 Release](https://github.com/LuoPoJunZi/TG2Cloud/releases/tag/v1.8.1) 为准。
+**TG2Cloud v1.8.2**，资料核对日期为 2027-01-01。v1.8.2 待发布，当前正式版与下载仍以 [v1.8.1 Release](https://github.com/LuoPoJunZi/TG2Cloud/releases/tag/v1.8.1) 为准。
 
 这是静态文档网站，部署网站不会部署 TG2Cloud 服务。项目来源：[LuoPoJunZi/TG2Cloud](https://github.com/LuoPoJunZi/TG2Cloud)；上游致谢：[whyhhh20/TG115](https://github.com/whyhhh20/TG115)。完整版本事实见[更新日志](docs/changelog.md)。
 

@@ -162,7 +162,7 @@ def main():
         export(**vars(parser.parse_args()))
     except (ValueError, OSError) as exc:
         parser.error(str(exc))
-    print("已生成 Compose 目录。请构建并启动后打开 /setup，在网页中完成首次设置。")
+    print("已生成 Compose 目录。请构建并启动后打开网站根地址，创建管理员并登录，再完成网页设置。")
 
 
 if __name__ == "__main__":

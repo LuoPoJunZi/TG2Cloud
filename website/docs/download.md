@@ -1,6 +1,6 @@
 # 安装、下载与校验
 
-当前文档对应并已发布 **TG2Cloud v1.8.1**，核对日期为 2026-12-31。正式版与下载均以 [v1.8.1 Release](https://github.com/LuoPoJunZi/TG2Cloud/releases/tag/v1.8.1) 为准。v1.8.1 发布范围见[本版记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/docs/development/V181-ACCEPTANCE.md)。
+当前文档正在准备 **TG2Cloud v1.8.2**，核对日期为 2027-01-01。v1.8.2 待发布，当前可下载的正式版仍是 [v1.8.1 Release](https://github.com/LuoPoJunZi/TG2Cloud/releases/tag/v1.8.1)。v1.8.2 发布范围见[本版记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/docs/development/V182-ACCEPTANCE.md)，正式资产发布前请勿下载 v1.8.2。
 
 业务部署只使用正式稳定源码，部署平台为 Linux。已有外部 WebDAV 工具须在主菜单 11 的子菜单选择 9 升级维护组件，才会使用新向导。
 
@@ -86,9 +86,9 @@ tg2cloud uninstall --edition all --check
 sha256sum -c SHA256SUMS.txt
 ```
 
-v1.8.1 源码包的 SHA256 为 `13aaf114de41c899904634b83b97b78c35fbbb73b7413478ff25d50962f207ee`。校验不一致时停止，不混用其他版本的清单。校验和不是数字签名。
+v1.8.2 发布后会在这里补充源码包 SHA256。当前 v1.8.1 校验不一致时停止，不混用其他版本的清单。校验和不是数字签名。
 
-[本版 Release](https://github.com/LuoPoJunZi/TG2Cloud/releases/tag/v1.8.1) · [最新 Release](https://github.com/LuoPoJunZi/TG2Cloud/releases/latest) · [全部 Releases](https://github.com/LuoPoJunZi/TG2Cloud/releases)
+[当前 Release](https://github.com/LuoPoJunZi/TG2Cloud/releases/tag/v1.8.1) · [最新 Release](https://github.com/LuoPoJunZi/TG2Cloud/releases/latest) · [全部 Releases](https://github.com/LuoPoJunZi/TG2Cloud/releases)
 
 ### 在线入口与源码资产的区别
 
@@ -98,6 +98,6 @@ v1.8.1 源码包的 SHA256 为 `13aaf114de41c899904634b83b97b78c35fbbb73b7413478
 
 ## 发布与验收范围
 
-源码、镜像和两版 Compose 部署包须使用同一版本；Compose 下载和摘要核对见[完整教程](/deploy/compose/)。GitHub Releases 的三版自动清理默认仅预览；完整版本事实见[更新日志](/changelog/)，当前资产和实机验收范围见[发布记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/docs/development/V181-ACCEPTANCE.md)。
+源码、镜像和两版 Compose 部署包须使用同一版本；Compose 下载和摘要核对见[完整教程](/deploy/compose/)。GitHub Releases 的三版自动清理默认仅预览；完整版本事实见[更新日志](/changelog/)，当前资产和实机验收范围见[发布记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/docs/development/V182-ACCEPTANCE.md)。v1.8.2 正式资产发布前，下载入口仍保持 v1.8.1。
 
 发布及校验成功不等于真实 VPS、Telegram、DNS／ACME 或网盘转存已验收。测试结论按实际版本和范围理解，不提供 EXE 下载和桌面构建步骤。

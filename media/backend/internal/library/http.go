@@ -27,15 +27,17 @@ func (l *Library) Handler(password string) (http.Handler, error) {
 	if password == "" && os.Getenv("TG2CLOUD_MEDIA_ONBOARDING") != "1" {
 		return nil, errors.New("新安装需由部署包启用网站首次设置向导")
 	}
+	// A new Media deployment is reached through its local Nginx proxy. Use the
+	// same centered, cookie-based browser flow as the public HTTPS handler so
+	// the browser never falls back to a Basic Auth dialog. The legacy handler
+	// remains unchanged for older password-managed installations and loopback
+	// Bot tests.
+	if password == "" {
+		return l.webHandler("", true, "")
+	}
 	expected := sha256.Sum256([]byte(password))
 	site := l.routes()
 	return headers(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/" && os.Getenv("TG2CLOUD_MEDIA_ONBOARDING") == "1" && password == "" {
-			if configured, err := l.adminConfigured(r.Context()); err == nil && !configured {
-				http.Redirect(w, r, "/setup", http.StatusSeeOther)
-				return
-			}
-		}
 		// The service health probe uses a separate secret. It is only accepted
 		// on the loopback listener and never becomes a browser login credential.
 		if r.URL.Path == "/health" {
