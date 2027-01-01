@@ -2,7 +2,7 @@
 
 ## TG2Cloud v1.8.3
 
-2027-01-01，v1.8.3 待发布，已完善 TG2Cloud Media 响应式网页后台、网盘目录直接选择、归档任务详情与公开安装入口。CloudDrive2 与 OpenList 的既有部署路径保持不变。发布前请以 v1.8.2 下载资产为准，正式 Release 完成后再切换下载链接。详见[本版记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/docs/development/V183-ACCEPTANCE.md)与[完整更新记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/CHANGELOG.md)。
+2027-01-01，[v1.8.3 正式版](https://github.com/LuoPoJunZi/TG2Cloud/releases/tag/v1.8.3)已发布，完善 TG2Cloud Media 响应式网页后台、网盘目录直接选择、归档任务详情与公开安装入口。源码、CloudDrive2/OpenList Compose 包和 Media 资源均已由同标签 CI 验证。CloudDrive2 与 OpenList 的既有部署路径保持不变。详见[本版记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/docs/development/V183-ACCEPTANCE.md)与[完整更新记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/CHANGELOG.md)。
 
 ## TG2Cloud v1.8.2
 

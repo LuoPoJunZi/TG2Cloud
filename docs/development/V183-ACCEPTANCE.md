@@ -15,11 +15,24 @@
 - Media Go 定向回归、网页模板回归、任务与网盘回归已在交接记录中通过。
 - Media 生命周期回归覆盖 HTTPS 健康响应和证书权限。
 - Python 菜单回归确认序号 3 返回 `media`，仓库结构检查通过。
-- Windows 本地未安装 Go 工具链，Linux、Docker、ShellCheck 和真实 VPS 验收以 GitHub Actions 与发布后验收为准。
+- Windows 本地未安装 Go 工具链，Linux、Docker、ShellCheck 和真实 VPS 验收以 GitHub Actions 与发布后验收为准。发布前主分支的 tests、VPS installer checks、repository-quality、docs-quality 和 website-docs 工作流均通过。
 
 ## 发布状态
 
-本文件在候选提交阶段记录改动范围。当前状态为待发布，沿用 CloudDrive2/OpenList schema 3。同标签原生双架构 CI、真实用户 VPS 和公网服务尚未执行或完成。当前未生成 `TG2Cloud-v1.8.3-source.tar.gz`、`TG2Cloud-v1.8.3-compose-clouddrive2.tar.gz` 和 `TG2Cloud-v1.8.3-compose-openlist.tar.gz` 等官方资产。这里不填写虚构 SHA256、镜像摘要或 Actions 编号，不填写虚构摘要，正式 Release 完成后再补充实际结果。
+正式 Release [v1.8.3](https://github.com/LuoPoJunZi/TG2Cloud/releases/tag/v1.8.3) 已发布，沿用 CloudDrive2/OpenList schema 3。同标签原生双架构 CI [53128381149](https://github.com/LuoPoJunZi/TG2Cloud/actions/runs/53128381149) 通过，Compose 双架构打包与镜像摘要 [53129718450](https://github.com/LuoPoJunZi/TG2Cloud/actions/runs/53129718450) 通过。主分支发布前的 tests [53127924654](https://github.com/LuoPoJunZi/TG2Cloud/actions/runs/53127924654)、VPS installer checks [53127928190](https://github.com/LuoPoJunZi/TG2Cloud/actions/runs/53127928190)、repository-quality [53127814159](https://github.com/LuoPoJunZi/TG2Cloud/actions/runs/53127814159)、docs-quality [53127814162](https://github.com/LuoPoJunZi/TG2Cloud/actions/runs/53127814162) 和 website-docs [53127814193](https://github.com/LuoPoJunZi/TG2Cloud/actions/runs/53127814193) 均通过。Compose 多架构镜像为 `ghcr.io/luopojunzi/tg2cloud@sha256:d2a634a380f58b2c75724eb2be273df54c0e51f0916d2cc66c9fa90d60ae1e65`。
+
+正式资产 SHA256 如下：
+
+| 资产 | SHA256 |
+| --- | --- |
+| `TG2Cloud-v1.8.3-source.tar.gz` | `0729d59bf068e5e75598bff85d2b13ff82a86d687f06bc3bbb630a2699e5d14e` |
+| `TG2Cloud-v1.8.3-compose-clouddrive2.tar.gz` | `320995630842a514786cc10733eebacd707cb44228f63df2edc80ad296c6e0dd` |
+| `TG2Cloud-v1.8.3-compose-openlist.tar.gz` | `7c7b85caa4812df07d9508da1dad9284ea0d715ae99a8a704117b831615280ab` |
+| `TG2Cloud-v1.8.3-media-compose.tar.gz` | `9e4001e2c906cf62c3581304fae52ab3a6196aa91111ae2ce8a04f07393534e1` |
+| `TG2Cloud-v1.8.3-media-linux-amd64.tar.gz` | `5ef371acbabc99c4cb95c4cbf8635d83274b769c50902d0a2e485d4e09395379` |
+| `TG2Cloud-v1.8.3-media-linux-arm64.tar.gz` | `c5f9a604727fbd059c23b9cf08378b93951cd3d8f4275643e717bfa4433c372f` |
+
+真实用户 VPS、Telegram、115/其他网盘和公网服务人工验收尚未执行。本记录不把 CI、隔离测试或发布包核验当作真实用户 VPS 验收。
 
 ## 兼容边界
 
