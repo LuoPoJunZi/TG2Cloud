@@ -211,6 +211,13 @@ class BootstrapLayoutTests(unittest.TestCase):
             text=True,
         )
         self.assertIn('["install", "--edition", "media"]', helper_entry)
+        source_version = re.search(
+            r'^VERSION\s*=\s*"([0-9.]+)"$',
+            (ROOT / "src/tg2cloud/version.py").read_text(encoding="utf-8"),
+            re.MULTILINE,
+        ).group(1)
+        entry = (ROOT / "install.sh").read_text(encoding="utf-8")
+        self.assertIn(f'installer_version = "{source_version}"', entry)
         # Retain the actual v1.3.0 historical bundle check as pins advance.
         for pin in sorted({"ee6feef5cfd35e50c315cddf91ab0cb35c40a384", current[0]}):
             with self.subTest(pin=pin), tempfile.TemporaryDirectory() as private:
