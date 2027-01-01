@@ -337,6 +337,26 @@ jobs:
           test "$(git rev-parse HEAD)" = "$MEDIA_COMMIT"
           python3 .github/scripts/media_release.py verify --tag "$RELEASE_TAG" --commit "$MEDIA_COMMIT" --directory media-assets
 
+      - name: Extract the current version release notes
+        run: |
+          python3 - <<'PY'
+          import os
+          import re
+          from pathlib import Path
+
+          tag = os.environ["RELEASE_TAG"]
+          source = Path("RELEASE_NOTES.md").read_text(encoding="utf-8")
+          match = re.search(
+              rf"(?ms)^## TG2Cloud {re.escape(tag)}\s*$.*?(?=^## TG2Cloud |\Z)",
+              source,
+          )
+          if match is None:
+              raise SystemExit(f"missing release notes section for {tag}")
+          Path("release-notes-current.md").write_text(
+              match.group(0).strip() + "\n", encoding="utf-8"
+          )
+          PY
+
       - name: Create GitHub release from the same package
         env:
           GH_TOKEN: ${{ github.token }}
@@ -366,7 +386,7 @@ jobs:
             --repo "${GITHUB_REPOSITORY}" \
             --verify-tag \
             --title "${RELEASE_TITLE}" \
-            --notes-file RELEASE_NOTES.md "${prerelease_args[@]}"
+            --notes-file release-notes-current.md "${prerelease_args[@]}"
 
       - name: Verify published release and exact asset set
         env:
