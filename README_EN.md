@@ -33,7 +33,7 @@ Optional [administrator monitoring and transfer plans](docs/LISTENING.md) are di
 - Regular downloads and large-file streaming with adaptive concurrency and disk protection.
 - Public HTTPS / trusted LAN deployment, storage recommendations and configuration-preserving upgrades.
 
-Current stable version: **[v1.8.3](https://github.com/LuoPoJunZi/TG2Cloud/releases/tag/v1.8.3)**, for Linux. See the [v1.8.4 candidate release and compatibility record](docs/development/V184-ACCEPTANCE.md).
+Current stable version: **[v1.8.4](https://github.com/LuoPoJunZi/TG2Cloud/releases/tag/v1.8.4)**, for Linux. See the [v1.8.4 release and compatibility record](docs/development/V184-ACCEPTANCE.md).
 
 Stable maintenance and independent Media deployment. The script source, shared images, both Compose bundles and Media deployment packages are released and verified together.
 
