@@ -2,7 +2,7 @@
 
 ## TG2Cloud v1.8.4
 
-2027-01-01，v1.8.4 待发布，修复 Media 子安装器在脚本输入流或非交互外层会话中读取 EOF 的问题。菜单、安装参数、执行确认、卸载确认和监听登录统一从控制终端读取。发布前请以 v1.8.3 下载资产为准。详见[本版记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/docs/development/V184-ACCEPTANCE.md)与[完整更新记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/CHANGELOG.md)。
+2027-01-02，[v1.8.4 正式版](https://github.com/LuoPoJunZi/TG2Cloud/releases/tag/v1.8.4)已发布，修复 Media 子安装器在脚本输入流或非交互外层会话中读取 EOF 的问题。菜单、安装参数、执行确认、卸载确认和监听登录统一从控制终端读取。源码、Media 资源和两套 Compose 包均由同标签 CI 验证。详见[本版记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/docs/development/V184-ACCEPTANCE.md)与[完整更新记录](https://github.com/LuoPoJunZi/TG2Cloud/blob/main/CHANGELOG.md)。
 
 ## TG2Cloud v1.8.3
 
