@@ -6,7 +6,7 @@
   ".github/workflows/release-cleanup.yml": "132026e2831707e33c4a9016347ceabe142bf13313af047c05f0526c27b39073",
   ".github/workflows/repository.yml": "6c8733fd31617f50c494861c05b36bdbca22251d93e4e04652fa946cb61c25ed",
   ".github/workflows/tests.yml": "f13fd8c0c2db940ee11096e2a503076416a9f3649232e114f9496315c3662c8f",
-  ".github/workflows/vps-installer.yml": "d0db07cb4edfa50a5e7f0b0685f303890178d9d8838a5ddda3acec704c9cb2f7",
+  ".github/workflows/vps-installer.yml": "3529823a6b4f666ca5e78707e778f6e3e260c2b5492339c9d636fd60a5282c22",
   ".github/workflows/website-docs.yml": "3f79999f17d0fe9b2226560bd37be5fe464c1596aeb143084f52ed907ef60746",
   "media/backend/go.mod": "b18e46769f939d6a0017139ca95e59f3663a50e4290556ddb5bd7568884eb2da",
   "media/backend/go.sum": "1a1d3977e80e601a59f97b039319cd05d96a50327f18323727bab5864e142295",
